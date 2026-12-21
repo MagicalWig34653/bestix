@@ -31,7 +31,7 @@
           <Button variant="outline" class="min-h-11" onclick={reload}>Neu prüfen</Button>
         </Card.Content>
       </Card.Root>
-      <p class="text-sm text-muted-foreground">Version {status.version}</p>
+      <p class="mt-0 mb-4 text-sm text-muted-foreground">Version {status.version}</p>
     {/snippet}
   </Load>
   <Card.Root>
