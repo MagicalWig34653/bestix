@@ -91,7 +91,7 @@ await page.getByLabel('Einlass').click();
 await page.getByRole('button', { name: 'Einladen', exact: true }).click();
 const link = await page.getByRole('textbox', { name: 'Link zum Festlegen des Passworts' }).inputValue();
 assert.match(link, /\/#\/set-password\//);
-const dialogColour = await page.getByRole('dialog').evaluate((e) => getComputedStyle(e).backgroundColor);
+const dialogColour = await page.getByRole('dialog', { name: 'Link zum Festlegen des Passworts' }).evaluate((e) => getComputedStyle(e).backgroundColor);
 assert.notEqual(dialogColour, 'rgba(0, 0, 0, 0)', 'dialog has no background');
 await shot(page, 'invite-link-desktop-light');
 await page.getByRole('button', { name: 'Fertig' }).click();
