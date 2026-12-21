@@ -1,0 +1,44 @@
+# One server with its own MariaDB. Values come from .env in the project folder (created by setup.sh).
+name: ${COMPOSE_PROJECT_NAME:-bestix}
+
+services:
+  app:
+    image: ${BESTIX_IMAGE:-ghcr.io/magicalwig34653/bestix}:${BESTIX_IMAGE_TAG:?BESTIX_IMAGE_TAG is missing}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://bestix:${MARIADB_PASSWORD:?MARIADB_PASSWORD is missing}@db:3306/bestix
+      BESTIX_LISTEN: 0.0.0.0:8080
+      BESTIX_PUBLIC_URL: ${BESTIX_PUBLIC_URL:?BESTIX_PUBLIC_URL is missing}
+      BESTIX_TRUSTED_PROXIES: ${BESTIX_TRUSTED_PROXIES:-}
+    # Local only; the outside world comes in through your TLS reverse proxy.
+    ports:
+      - "127.0.0.1:${BESTIX_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/bestix", "healthcheck"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: bestix
+      MARIADB_USER: bestix
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?MARIADB_PASSWORD is missing}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?MARIADB_ROOT_PASSWORD is missing}
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  db-data:
