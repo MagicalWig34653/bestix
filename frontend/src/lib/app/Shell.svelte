@@ -50,6 +50,7 @@
         <li>
           <a
             href="#{e.route}"
+            onclick={() => (menuOpen = false)}
             class="flex min-h-11 items-center gap-3 rounded-md px-3 text-foreground no-underline hover:bg-muted aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
             aria-current={app.route === e.route ? 'page' : undefined}
           >

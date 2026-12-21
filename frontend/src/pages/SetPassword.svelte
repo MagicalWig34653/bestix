@@ -35,7 +35,8 @@
     busy = true;
     try {
       await api('/password-link/use', 'POST', { token, password });
-      app.signedIn(null);
+      // The service ended this person's sessions; someone else signed in here stays.
+      if (app.me?.email === email) app.signedIn(null);
       done = true;
     } catch (e) {
       error = (e as Error).message;
@@ -47,8 +48,8 @@
 
 <AuthFrame title="Passwort festlegen">
   {#if done}
-    <p class="mt-0">Das Passwort ist gespeichert. Sie können sich jetzt anmelden.</p>
-    <Button class="min-h-11 w-full" onclick={() => (location.hash = '/')}>Zur Anmeldung</Button>
+    <p class="mt-0">Das Passwort ist gespeichert.{app.me ? '' : ' Sie können sich jetzt anmelden.'}</p>
+    <Button class="min-h-11 w-full" onclick={() => (location.hash = '/')}>{app.me ? 'Zur Übersicht' : 'Zur Anmeldung'}</Button>
   {:else if invalid}
     <Alert.Root variant="destructive"><Alert.Description>{invalid}</Alert.Description></Alert.Root>
     <Button variant="outline" class="mt-4 min-h-11 w-full" onclick={() => (location.hash = '/')}>Zur Anmeldung</Button>

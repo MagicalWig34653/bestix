@@ -11,3 +11,5 @@ helle und dunkle Oberfläche, Betrieb mit Docker Compose.
 - Entscheidungen: [docs/entscheidungen.md](docs/entscheidungen.md)
 
 Lizenz: [AGPL-3.0](LICENSE), Hinweise zu übernommenen Teilen in [NOTICE](NOTICE).
+
+![Übersicht](docs/screenshots/overview-desktop-light.png)
