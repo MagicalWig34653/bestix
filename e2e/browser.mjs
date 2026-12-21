@@ -150,6 +150,21 @@ await page.unroute('**/api/users');
 await page.getByRole('button', { name: 'Erneut versuchen' }).click();
 await page.getByText('Sam Beispiel').waitFor();
 
+// A slow answer shows placeholders in the shape of the list, with heading and menu already there.
+await go(page, desktop, 'Übersicht');
+let release;
+const held = new Promise((resolve) => (release = resolve));
+await page.route('**/api/users', async (r) => {
+  await held;
+  await r.continue();
+});
+await go(page, desktop, 'Personen');
+await page.locator('[data-slot="skeleton"]').first().waitFor();
+await shot(page, 'loading-desktop-light');
+release();
+await page.getByText('Sam Beispiel').waitFor();
+await page.unroute('**/api/users');
+
 // Screenshots of every page, light and dark, desktop and 390 px.
 for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
@@ -182,6 +197,8 @@ for (const view of VIEWS) {
 await go(page, desktop, 'Gruppen');
 await go(page, desktop, 'Personen');
 await page.getByRole('button', { name: 'Löschen' }).click();
+await page.getByRole('dialog', { name: 'Sam Beispiel löschen?' }).waitFor();
+await shot(page, 'delete-confirm-desktop-light');
 await page.getByRole('button', { name: 'Endgültig löschen' }).click();
 await page.locator('main').getByRole('heading', { name: 'Sam Beispiel' }).waitFor({ state: 'detached' });
 
