@@ -1,0 +1,190 @@
+// Browser end to end: first person sets a password, signs in, sees a healthy service and uses every page.
+// Env: BASE_URL, ADMIN_LINK, SHOTS (folder for screenshots), PLAYWRIGHT_DIR (folder with node_modules/playwright).
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+
+const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`);
+const { chromium } = require('playwright');
+const { BASE_URL, ADMIN_LINK, SHOTS } = process.env;
+const PASSWORD = 'browser-password-1';
+const VIEWS = [
+  { name: 'desktop', viewport: { width: 1280, height: 860 } },
+  { name: 'mobile', viewport: { width: 390, height: 844 } },
+];
+mkdirSync(SHOTS, { recursive: true });
+
+const browser = await chromium.launch();
+const problems = [];
+
+async function open(view, scheme) {
+  const context = await browser.newContext({ viewport: view.viewport, colorScheme: scheme, locale: 'de-DE' });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => {
+    // Rejected requests (401 before sign-in) are expected; script and policy errors are not.
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) problems.push(m.text());
+  });
+  return page;
+}
+
+const shot = async (page, name) => {
+  await page.evaluate(() => document.fonts.ready);
+  const width = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  assert.ok(width[0] <= width[1], `${name}: horizontal scrolling (${width[0]} > ${width[1]})`);
+  const invisible = await page.evaluate(() =>
+    [...document.querySelectorAll('a, button')]
+      .filter((e) => e.offsetParent && e.textContent.trim())
+      .filter((e) => getComputedStyle(e).color === getComputedStyle(e).backgroundColor)
+      .map((e) => e.textContent.trim()),
+  );
+  assert.deepEqual(invisible, [], `${name}: text in the same colour as its background`);
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
+};
+
+async function go(page, view, title) {
+  if (view.name === 'mobile') await page.getByRole('button', { name: 'Menü' }).click();
+  await page.getByRole('navigation').getByRole('link', { name: title }).click();
+  await page.getByRole('heading', { level: 1, name: title }).waitFor();
+}
+
+async function signIn(page) {
+  await page.goto(BASE_URL);
+  await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+  await page.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Anmelden' }).click();
+  await page.getByText('Alles in Ordnung').waitFor();
+}
+
+// First run: the link from the server, password, sign-in, empty interface.
+let page = await open(VIEWS[0], 'light');
+await page.goto(ADMIN_LINK);
+await page.getByLabel('Neues Passwort').fill(PASSWORD);
+await page.getByLabel('Noch einmal').fill('something else 1');
+await page.getByRole('button', { name: 'Passwort speichern' }).click();
+await page.getByText('verschieden').waitFor();
+await page.getByLabel('Noch einmal').fill(PASSWORD);
+await shot(page, 'set-password-desktop-light');
+await page.getByRole('button', { name: 'Passwort speichern' }).click();
+await page.getByRole('button', { name: 'Zur Anmeldung' }).click();
+await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
+await page.getByRole('button', { name: 'Anmelden' }).click();
+await page.getByText('stimmen nicht').waitFor();
+await shot(page, 'login-error-desktop-light');
+await signIn(page);
+
+// Groups and people: create, edit, block, delete, hand over the link.
+const desktop = VIEWS[0];
+await go(page, desktop, 'Gruppen');
+await page.getByRole('button', { name: 'Neue Gruppe' }).click();
+await page.getByLabel('Name').fill('Einlass');
+await page.getByRole('button', { name: 'Speichern' }).click();
+await page.getByRole('heading', { name: 'Einlass' }).waitFor();
+await go(page, desktop, 'Personen');
+await page.getByRole('button', { name: 'Person einladen' }).click();
+await page.getByRole('button', { name: 'Einladen', exact: true }).click();
+await page.getByRole('dialog').getByText('E-Mail-Adresse sieht nicht richtig aus').waitFor();
+await page.getByLabel('Name').fill('Sam Beispiel');
+await page.getByLabel('E-Mail-Adresse').fill('sam@example.test');
+await page.getByLabel('Einlass').click();
+await page.getByRole('button', { name: 'Einladen', exact: true }).click();
+const link = await page.getByRole('textbox', { name: 'Link zum Festlegen des Passworts' }).inputValue();
+assert.match(link, /\/#\/set-password\//);
+const dialogColour = await page.getByRole('dialog').evaluate((e) => getComputedStyle(e).backgroundColor);
+assert.notEqual(dialogColour, 'rgba(0, 0, 0, 0)', 'dialog has no background');
+await shot(page, 'invite-link-desktop-light');
+await page.getByRole('button', { name: 'Fertig' }).click();
+await page.getByText('Eingeladen, noch kein Passwort').waitFor();
+
+await go(page, desktop, 'Assistent');
+await page.getByRole('button', { name: 'Zugang erstellen' }).click();
+await page.getByLabel('Wofür?').fill('Laptop');
+await page.getByRole('button', { name: 'Erstellen', exact: true }).click();
+assert.match(await page.getByRole('textbox', { name: 'Ihr Schlüssel' }).inputValue(), /^bx_/);
+await page.getByRole('button', { name: 'Fertig' }).click();
+await page.getByText('Noch nie benutzt').waitFor();
+
+await go(page, desktop, 'Einstellungen');
+await page.getByLabel('Name des Systems').fill('Kartenbüro');
+await page.getByRole('button', { name: 'Speichern' }).click();
+await page.getByText('Gespeichert.').waitFor();
+assert.equal(await page.title(), 'Kartenbüro');
+await page.getByLabel('Name des Systems').fill('Bestix');
+await page.getByRole('button', { name: 'Speichern' }).click();
+await page.getByText('Gespeichert.').waitFor();
+
+// Someone without rights sees no management and gets an explanation on a direct link.
+const guest = await open(VIEWS[1], 'light');
+await guest.goto(link);
+await guest.getByLabel('Neues Passwort').fill(PASSWORD);
+await guest.getByLabel('Noch einmal').fill(PASSWORD);
+await guest.getByRole('button', { name: 'Passwort speichern' }).click();
+await guest.getByRole('button', { name: 'Zur Anmeldung' }).click();
+await guest.getByLabel('E-Mail-Adresse').fill('sam@example.test');
+await guest.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+await guest.getByRole('button', { name: 'Anmelden' }).click();
+await guest.getByText('Alles in Ordnung').waitFor();
+assert.equal(await guest.getByRole('button', { name: 'Personen einladen' }).count(), 0);
+await guest.goto(`${BASE_URL}/#/people`);
+await guest.getByText('nicht freigeschaltet').waitFor();
+await shot(guest, 'no-rights-mobile-light');
+
+// Chosen colour scheme wins over the device and survives a reload.
+await go(page, desktop, 'Mein Konto');
+await page.getByRole('button', { name: 'Dunkel' }).click();
+await page.reload();
+await page.getByRole('heading', { level: 1, name: 'Mein Konto' }).waitFor();
+assert.ok(await page.evaluate(() => document.documentElement.classList.contains('dark')));
+await page.getByRole('button', { name: 'Wie das Gerät' }).click();
+await page.getByRole('button', { name: 'Abmelden' }).click();
+await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
+
+// Loading errors are explained and can be retried.
+await signIn(page);
+await page.route('**/api/users', (r) => r.abort());
+await go(page, desktop, 'Personen');
+await page.getByText('Keine Verbindung zum Server').waitFor();
+await shot(page, 'load-error-desktop-light');
+await page.unroute('**/api/users');
+await page.getByRole('button', { name: 'Erneut versuchen' }).click();
+await page.getByText('Sam Beispiel').waitFor();
+
+// Screenshots of every page, light and dark, desktop and 390 px.
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await p.goto(BASE_URL);
+    await p.getByRole('heading', { name: 'Anmelden' }).waitFor();
+    await shot(p, `login-${view.name}-${scheme}`);
+    await signIn(p);
+    await shot(p, `overview-${view.name}-${scheme}`);
+    for (const [title, file, ready] of [
+      ['Personen', 'people', 'Sam Beispiel'],
+      ['Gruppen', 'groups', 'Einlass'],
+      ['Assistent', 'assistant', 'Noch nie benutzt'],
+      ['Einstellungen', 'settings', 'Name des Systems'],
+      ['Mein Konto', 'account', 'Passwort ändern'],
+    ]) {
+      await go(p, view, title);
+      await p.getByText(ready).first().waitFor();
+      await shot(p, `${file}-${view.name}-${scheme}`);
+    }
+    if (view.name === 'mobile') {
+      await p.getByRole('button', { name: 'Menü' }).click();
+      await shot(p, `menu-mobile-${scheme}`);
+    }
+    await p.context().close();
+  }
+}
+
+// Delete again: the full lifecycle is reachable in the interface.
+await go(page, desktop, 'Gruppen');
+await go(page, desktop, 'Personen');
+await page.getByRole('button', { name: 'Löschen' }).click();
+await page.getByRole('button', { name: 'Endgültig löschen' }).click();
+await page.locator('main').getByRole('heading', { name: 'Sam Beispiel' }).waitFor({ state: 'detached' });
+
+await browser.close();
+assert.deepEqual(problems, []);
+console.log('browser e2e: ok');

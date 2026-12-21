@@ -382,6 +382,15 @@ pub async fn password_link(
     actor.require(USERS_MANAGE)?;
     let mut tx = db.begin().await?;
     target(&mut tx, actor, id).await?;
+    let disabled: bool = sqlx::query_scalar("SELECT disabled FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if disabled {
+        return Err(Error::Invalid(
+            "Diese Person ist gesperrt. Bitte heben Sie erst die Sperre auf.",
+        ));
+    }
     let link = new_link(&mut tx, id, public_url).await?;
     tx.commit().await?;
     Ok(link)

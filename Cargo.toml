@@ -31,3 +31,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json"] }
 [profile.release]
 strip = true
 lto = "thin"
+
+# Argon2 is unusably slow without optimisation; this keeps tests quick.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

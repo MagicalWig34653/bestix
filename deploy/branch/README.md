@@ -1,0 +1,11 @@
+# Bestix – Betrieb
+
+Dieser Branch enthält nur, was ein Server zum Betreiben braucht (wird aus `main` erzeugt, nicht hier ändern).
+
+```bash
+git clone --branch deploy https://github.com/MagicalWig34653/bestix.git
+cd bestix
+deploy/compose/setup.sh
+```
+
+Alles Weitere: [docs/BETRIEB.md](docs/BETRIEB.md)

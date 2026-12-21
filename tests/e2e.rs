@@ -470,6 +470,15 @@ async fn people_and_groups_have_a_full_lifecycle_with_rights() {
         .await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(kim.get("/api/me").await.0, 401);
+    // A blocked person gets no link that would not work anyway.
+    let link = a
+        .call(
+            Method::POST,
+            &format!("/api/users/{id}/password-link"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(link.0, 400, "{}", link.1);
     assert_eq!(
         s.login("kim@example.test", PASSWORD).await.err(),
         Some(StatusCode::UNAUTHORIZED)

@@ -1,0 +1,95 @@
+/* Tailwind, shadcn-svelte tokens and page colours. No external resources. From newsletter-rs (MIT, see NOTICE). */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant data-checked (&[data-state="checked"]);
+@custom-variant data-unchecked (&[data-state="unchecked"]);
+@custom-variant data-disabled (&[data-disabled]);
+
+@theme inline {
+  --color-background: var(--page);
+  --color-foreground: var(--text);
+  --color-card: var(--surface);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--text);
+  --color-secondary: var(--line);
+  --color-secondary-foreground: var(--text);
+  --color-card-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--on-accent);
+  --color-primary-hover: var(--accent-hover);
+  --color-muted: var(--page);
+  --color-muted-foreground: var(--text-muted);
+  --color-border: var(--line);
+  --color-input: var(--input-line);
+  --color-ring: var(--accent);
+  --color-destructive: var(--error);
+  --color-destructive-bg: var(--error-bg);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 8px;
+  --radius-xl: 14px;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --text: #252d35;
+  --text-muted: #4d5761;
+  --page: #f5f5f7;
+  --surface: #ffffff;
+  --line: #e1e4e8;
+  --input-line: #6b7580;
+  --error: #a4231b;
+  --error-bg: #fdeceb;
+  /* Border of invalid fields: at least 3:1 against the surface. */
+  --error-line: #c4291f;
+  --accent: #0054a3;
+  --on-accent: #ffffff;
+  --accent-hover: #00427f;
+  --shadow: 0 1px 3px rgba(37, 45, 53, 0.08), 0 10px 30px rgba(37, 45, 53, 0.07);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --accent: #6cb4ff;
+  --on-accent: #08131f;
+  --accent-hover: #93c9ff;
+  --text: #e9ecf0;
+  --text-muted: #b6bec8;
+  --page: #12171c;
+  --surface: #1d242b;
+  --line: #333e49;
+  --input-line: #8c97a3;
+  --error: #ffb3ab;
+  --error-bg: #3d1f1d;
+  --error-line: #ff6b5e;
+  --shadow: none;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* In the base layer so that buttons and menu entries keep their own text colour. */
+@layer base {
+  a {
+    color: var(--accent);
+  }
+}
