@@ -1,0 +1,458 @@
+//! HTTP: JSON API for the interface, the MCP endpoint and the embedded web interface.
+
+use crate::accounts::{self, Actor, UserChange};
+use crate::auth::{self, Throttle};
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::{mcp, settings};
+use axum::body::Body;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::MySqlPool;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+#[derive(rust_embed::RustEmbed)]
+#[folder = "frontend/dist"]
+#[allow_missing = true]
+struct Assets;
+
+pub struct App {
+    pub db: MySqlPool,
+    pub config: Config,
+    pub throttle: Throttle,
+}
+
+impl App {
+    pub fn new(db: MySqlPool, config: Config) -> Arc<Self> {
+        Arc::new(Self {
+            db,
+            config,
+            throttle: Throttle::default(),
+        })
+    }
+
+    /// The same health report for the interface and MCP.
+    pub async fn status(&self) -> Value {
+        let database = sqlx::query("SELECT 1").execute(&self.db).await.is_ok();
+        json!({"database": database, "version": crate::version()})
+    }
+}
+
+type Shared = State<Arc<App>>;
+type Answer = Result<Json<Value>>;
+
+const COOKIE: &str = "bestix_session";
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status =
+            StatusCode::from_u16(self.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, Json(json!({"error": self.message()}))).into_response()
+    }
+}
+
+/// A signed-in browser. Changing requests also need the CSRF token of the session.
+struct Signed {
+    actor: Actor,
+    token: String,
+    csrf: String,
+}
+
+fn cookie(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|p| {
+            p.trim()
+                .strip_prefix(COOKIE)?
+                .strip_prefix('=')
+                .map(str::to_string)
+        })
+}
+
+impl FromRequestParts<Arc<App>> for Signed {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
+        let token = cookie(&parts.headers).ok_or(Error::NotSignedIn)?;
+        let (user_id, csrf) = auth::session(&app.db, &token).await?;
+        if parts.method != Method::GET {
+            let sent = parts
+                .headers
+                .get("x-csrf-token")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            if auth::digest(sent) != auth::digest(&csrf) {
+                return Err(Error::Forbidden(
+                    "Die Seite ist veraltet. Bitte laden Sie sie neu.",
+                ));
+            }
+        }
+        Ok(Signed {
+            actor: accounts::actor(&app.db, user_id).await?,
+            token,
+            csrf,
+        })
+    }
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
+async fn ready(State(app): Shared) -> Response {
+    match sqlx::query("SELECT 1").execute(&app.db).await {
+        Ok(_) => "ok".into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response(),
+    }
+}
+
+async fn meta(State(app): Shared) -> Answer {
+    Ok(Json(
+        json!({"app_name": settings::app_name(&app.db).await?}),
+    ))
+}
+
+fn session_cookie(app: &App, value: &str, max_age: u32) -> (header::HeaderName, String) {
+    let secure = if app.config.public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    (
+        header::SET_COOKIE,
+        format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"),
+    )
+}
+
+async fn me_json(app: &App, actor: &Actor, csrf: &str) -> Result<Value> {
+    let u = accounts::user(&app.db, actor.user_id).await?;
+    Ok(json!({
+        "id": u.id, "email": u.email, "name": u.name, "group_ids": u.group_ids,
+        "rights": actor.rights, "csrf": csrf,
+        "mcp_url": format!("{}/mcp", app.config.public_url),
+    }))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    email: String,
+    password: String,
+}
+
+fn client_ip(app: &App, peer: SocketAddr, headers: &HeaderMap) -> String {
+    let forwarded = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok());
+    let forwarded: Vec<&str> = forwarded.collect();
+    app.config
+        .trusted_proxies
+        .client_ip(peer.ip(), forwarded.into_iter())
+        .to_string()
+}
+
+async fn login(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Login>,
+) -> Result<Response> {
+    let ip = client_ip(&app, peer, &headers);
+    app.throttle.attempt(&ip, &body.email)?;
+    let user_id = match accounts::check_login(&app.db, &body.email, &body.password).await {
+        Err(Error::Invalid(m)) => {
+            return Ok((StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response());
+        }
+        other => other?,
+    };
+    app.throttle.succeeded(&ip, &body.email);
+    let (token, csrf) = auth::start_session(&app.db, user_id).await?;
+    let me = me_json(&app, &accounts::actor(&app.db, user_id).await?, &csrf).await?;
+    Ok(([session_cookie(&app, &token, 30 * 24 * 3600)], Json(me)).into_response())
+}
+
+async fn logout(State(app): Shared, s: Signed) -> Result<Response> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(auth::digest(&s.token))
+        .execute(&app.db)
+        .await?;
+    Ok(([session_cookie(&app, "", 0)], Json(json!({"ok": true}))).into_response())
+}
+
+async fn me(State(app): Shared, s: Signed) -> Answer {
+    Ok(Json(me_json(&app, &s.actor, &s.csrf).await?))
+}
+
+#[derive(Deserialize)]
+struct LinkToken {
+    token: String,
+    #[serde(default)]
+    password: String,
+}
+
+async fn link_check(State(app): Shared, Json(b): Json<LinkToken>) -> Answer {
+    let (_, email) = accounts::link_owner(&app.db, &b.token).await?;
+    Ok(Json(json!({"email": email})))
+}
+
+async fn link_use(State(app): Shared, Json(b): Json<LinkToken>) -> Answer {
+    accounts::use_link(&app.db, &b.token, &b.password).await?;
+    ok()
+}
+
+fn ok() -> Answer {
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+
+async fn account_name(State(app): Shared, s: Signed, Json(b): Json<Name>) -> Answer {
+    accounts::rename_self(&app.db, s.actor.user_id, &b.name).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct PasswordChange {
+    current: String,
+    password: String,
+}
+
+async fn account_password(State(app): Shared, s: Signed, Json(b): Json<PasswordChange>) -> Answer {
+    accounts::change_password(&app.db, s.actor.user_id, &b.current, &b.password, &s.token).await?;
+    ok()
+}
+
+async fn status(State(app): Shared, _: Signed) -> Answer {
+    Ok(Json(app.status().await))
+}
+
+async fn settings_read(State(app): Shared, s: Signed) -> Answer {
+    s.actor.require(accounts::SETTINGS_MANAGE)?;
+    Ok(Json(
+        json!({"app_name": settings::app_name(&app.db).await?}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Settings {
+    app_name: String,
+}
+
+async fn settings_save(State(app): Shared, s: Signed, Json(b): Json<Settings>) -> Answer {
+    settings::set_app_name(&app.db, &s.actor, &b.app_name).await?;
+    ok()
+}
+
+async fn users(State(app): Shared, s: Signed) -> Answer {
+    Ok(Json(json!(accounts::users(&app.db, &s.actor).await?)))
+}
+
+#[derive(Deserialize)]
+struct NewUser {
+    email: String,
+    name: String,
+    #[serde(default)]
+    group_ids: Vec<u64>,
+}
+
+async fn user_create(State(app): Shared, s: Signed, Json(b): Json<NewUser>) -> Result<Response> {
+    let url = &app.config.public_url;
+    let (id, link) =
+        accounts::create_user(&app.db, &s.actor, &b.email, &b.name, &b.group_ids, url).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id, "link": link}))).into_response())
+}
+
+#[derive(Deserialize)]
+struct UserBody {
+    email: String,
+    name: String,
+    disabled: bool,
+    group_ids: Vec<u64>,
+}
+
+async fn user_update(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<UserBody>,
+) -> Answer {
+    let change = UserChange {
+        email: &b.email,
+        name: &b.name,
+        disabled: b.disabled,
+        group_ids: &b.group_ids,
+    };
+    accounts::update_user(&app.db, &s.actor, id, change).await?;
+    ok()
+}
+
+async fn user_delete(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    accounts::delete_user(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn user_link(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let link = accounts::password_link(&app.db, &s.actor, id, &app.config.public_url).await?;
+    Ok(Json(json!({"link": link})))
+}
+
+async fn groups(State(app): Shared, s: Signed) -> Answer {
+    let groups = accounts::groups(&app.db, &s.actor).await?;
+    Ok(Json(json!(groups)))
+}
+
+async fn rights(_: Signed) -> Json<Value> {
+    let all: Vec<Value> = accounts::RIGHTS
+        .iter()
+        .map(|(id, label)| json!({"id": id, "label": label}))
+        .collect();
+    Json(json!(all))
+}
+
+#[derive(Deserialize)]
+struct GroupBody {
+    name: String,
+    rights: Vec<String>,
+}
+
+async fn group_create(State(app): Shared, s: Signed, Json(b): Json<GroupBody>) -> Result<Response> {
+    let id = accounts::save_group(&app.db, &s.actor, None, &b.name, &b.rights).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
+}
+
+async fn group_update(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<GroupBody>,
+) -> Answer {
+    accounts::save_group(&app.db, &s.actor, Some(id), &b.name, &b.rights).await?;
+    ok()
+}
+
+async fn group_delete(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    accounts::delete_group(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn tokens(State(app): Shared, s: Signed) -> Answer {
+    Ok(Json(json!(
+        accounts::tokens(&app.db, s.actor.user_id).await?
+    )))
+}
+
+async fn token_create(State(app): Shared, s: Signed, Json(b): Json<Name>) -> Result<Response> {
+    let (id, token) = accounts::create_token(&app.db, s.actor.user_id, &b.name).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id, "token": token}))).into_response())
+}
+
+async fn token_revoke(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    accounts::revoke_token(&app.db, s.actor.user_id, id).await?;
+    ok()
+}
+
+async fn assistant(
+    State(app): Shared,
+    headers: HeaderMap,
+    Json(message): Json<Value>,
+) -> Result<Response> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(Error::NotSignedIn)?;
+    let actor = accounts::actor(&app.db, auth::token_user(&app.db, token.trim()).await?).await?;
+    Ok(match mcp::handle(&app, &actor, &message).await {
+        Some(answer) => Json(answer).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    })
+}
+
+/// Embedded interface. Routes live in the fragment, so only files are looked up here.
+async fn asset(uri: Uri) -> Response {
+    let path = match uri.path().trim_start_matches('/') {
+        "" => "index.html",
+        p => p,
+    };
+    let Some(file) = Assets::get(path) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let kind = mime_guess::from_path(path).first_or_octet_stream();
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind.as_ref()),
+            (header::CACHE_CONTROL, cache),
+        ],
+        Body::from(file.data),
+    )
+        .into_response()
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let api = !request.uri().path().starts_with("/assets/");
+    let mut response = next.run(request).await;
+    let h = response.headers_mut();
+    for (name, value) in [
+        (
+            "content-security-policy",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+             frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        ),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "DENY"),
+    ] {
+        h.insert(name, HeaderValue::from_static(value));
+    }
+    if api && !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/ready", get(ready))
+        .route("/mcp", post(assistant))
+        .route("/api/meta", get(meta))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/me", get(me))
+        .route("/api/password-link/check", post(link_check))
+        .route("/api/password-link/use", post(link_use))
+        .route("/api/account/name", put(account_name))
+        .route("/api/account/password", put(account_password))
+        .route("/api/status", get(status))
+        .route("/api/settings", get(settings_read).put(settings_save))
+        .route("/api/rights", get(rights))
+        .route("/api/users", get(users).post(user_create))
+        .route("/api/users/{id}", put(user_update).delete(user_delete))
+        .route("/api/users/{id}/password-link", post(user_link))
+        .route("/api/groups", get(groups).post(group_create))
+        .route("/api/groups/{id}", put(group_update).delete(group_delete))
+        .route("/api/tokens", get(tokens).post(token_create))
+        .route("/api/tokens/{id}", delete(token_revoke))
+        .fallback(get(asset))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn(security_headers))
+        .with_state(app)
+}

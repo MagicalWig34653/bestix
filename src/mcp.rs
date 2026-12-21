@@ -1,0 +1,312 @@
+//! MCP over HTTP (JSON-RPC, stateless) with a personal access token. Every tool calls the same function as the
+//! web interface, with the rights of the token's owner. To add a tool: one entry in `TOOLS`, one arm in `call`.
+//! Protocol handling follows newsletter-rs (MIT, see NOTICE).
+
+use crate::accounts::{self, Actor, SETTINGS_MANAGE, USERS_MANAGE, UserChange};
+use crate::error::{Error, Result};
+use crate::settings;
+use crate::web::App;
+use serde_json::{Value, json};
+
+struct Tool {
+    name: &'static str,
+    /// Right needed to see and call it.
+    right: Option<&'static str>,
+    description: &'static str,
+    /// JSON schema properties and the required ones.
+    params: &'static str,
+    required: &'static [&'static str],
+}
+
+const ID: &str = r#"{"id":{"type":"integer"}}"#;
+const CONFIRM: &str = r#"{"id":{"type":"integer"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#;
+
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "service_status",
+        right: None,
+        description: "Health of the service: database and version.",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "account_read",
+        right: None,
+        description: "Who this token acts for, with rights.",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "account_rename",
+        right: None,
+        description: "Change the own display name.",
+        params: r#"{"name":{"type":"string"}}"#,
+        required: &["name"],
+    },
+    Tool {
+        name: "tokens_list",
+        right: None,
+        description: "Own assistant access tokens (without secrets).",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "token_revoke",
+        right: None,
+        description: "Revoke an own access token. Ask the person first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "settings_read",
+        right: Some(SETTINGS_MANAGE),
+        description: "Read the settings.",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "settings_save",
+        right: Some(SETTINGS_MANAGE),
+        description: "Change the display name of the system.",
+        params: r#"{"app_name":{"type":"string"}}"#,
+        required: &["app_name"],
+    },
+    Tool {
+        name: "users_list",
+        right: Some(USERS_MANAGE),
+        description: "All people with their groups.",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "user_create",
+        right: Some(USERS_MANAGE),
+        description: "Add a person. Returns a one-time link to choose a password; hand it to that person only.",
+        params: r#"{"email":{"type":"string"},"name":{"type":"string"},"group_ids":{"type":"array","items":{"type":"integer"}}}"#,
+        required: &["email", "name"],
+    },
+    Tool {
+        name: "user_update",
+        right: Some(USERS_MANAGE),
+        description: "Change name, email, groups or block a person. Omitted fields stay.",
+        params: r#"{"id":{"type":"integer"},"email":{"type":"string"},"name":{"type":"string"},"group_ids":{"type":"array","items":{"type":"integer"}},"disabled":{"type":"boolean"}}"#,
+        required: &["id"],
+    },
+    Tool {
+        name: "user_delete",
+        right: Some(USERS_MANAGE),
+        description: "Delete a person for good. Ask first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "user_password_link",
+        right: Some(USERS_MANAGE),
+        description: "New one-time password link for a person; older links stop working.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "groups_list",
+        right: Some(USERS_MANAGE),
+        description: "Groups with rights and number of members, plus all available rights.",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "group_save",
+        right: Some(USERS_MANAGE),
+        description: "Create a group, or change it when id is given.",
+        params: r#"{"id":{"type":"integer"},"name":{"type":"string"},"rights":{"type":"array","items":{"type":"string"}}}"#,
+        required: &["name", "rights"],
+    },
+    Tool {
+        name: "group_delete",
+        right: Some(USERS_MANAGE),
+        description: "Delete a group. Ask first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+];
+
+const PROTOCOL: &str = "2025-06-18";
+
+/// Answer for one JSON-RPC message; `None` for notifications.
+pub async fn handle(app: &App, actor: &Actor, message: &Value) -> Option<Value> {
+    let id = message.get("id")?.clone();
+    let params = &message["params"];
+    let result = match message["method"].as_str().unwrap_or_default() {
+        "initialize" => {
+            let title = settings::app_name(&app.db)
+                .await
+                .unwrap_or_else(|_| settings::DEFAULT_APP_NAME.into());
+            Ok(json!({
+                "protocolVersion": PROTOCOL,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "bestix", "title": title, "version": crate::version()},
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": list(actor)})),
+        "tools/call" => {
+            let name = params["name"].as_str().unwrap_or_default();
+            let (text, failed) = match call(app, actor, name, &params["arguments"]).await {
+                Ok(v) => (v.to_string(), false),
+                Err(e) => (e.message().to_string(), true),
+            };
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": failed}))
+        }
+        _ => Err(json!({"code": -32601, "message": "method not found"})),
+    };
+    Some(match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
+    })
+}
+
+fn visible<'a>(actor: &'a Actor) -> impl Iterator<Item = &'static Tool> + 'a {
+    TOOLS
+        .iter()
+        .filter(|t| t.right.is_none_or(|r| actor.rights.contains(r)))
+}
+
+fn list(actor: &Actor) -> Vec<Value> {
+    visible(actor)
+        .map(|t| {
+            let properties: Value = serde_json::from_str(t.params).unwrap_or_default();
+            json!({
+                "name": t.name,
+                "description": t.description,
+                "inputSchema": {"type": "object", "properties": properties, "required": t.required},
+            })
+        })
+        .collect()
+}
+
+fn text<'a>(a: &'a Value, field: &str) -> Result<&'a str> {
+    a[field]
+        .as_str()
+        .ok_or(Error::Invalid("Eine Angabe fehlt."))
+}
+
+fn number(a: &Value, field: &str) -> Result<u64> {
+    a[field]
+        .as_u64()
+        .ok_or(Error::Invalid("Eine Nummer fehlt."))
+}
+
+fn numbers(v: &Value) -> Result<Vec<u64>> {
+    let list = v.as_array().ok_or(Error::Invalid("Eine Liste fehlt."))?;
+    list.iter()
+        .map(|x| x.as_u64().ok_or(Error::Invalid("Eine Nummer fehlt.")))
+        .collect()
+}
+
+fn confirmed(a: &Value) -> Result<()> {
+    if a["confirm"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "Bitte erst mit der Person klären und dann mit confirm: true wiederholen.",
+        ))
+    }
+}
+
+async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> {
+    if !visible(actor).any(|t| t.name == name) {
+        return Err(Error::Forbidden(
+            "Dieses Werkzeug gibt es nicht oder das Recht dafür fehlt.",
+        ));
+    }
+    let (db, url) = (&app.db, app.config.public_url.as_str());
+    Ok(match name {
+        "service_status" => app.status().await,
+        "account_read" => json!(accounts::user(db, actor.user_id).await?),
+        "account_rename" => {
+            accounts::rename_self(db, actor.user_id, text(a, "name")?).await?;
+            json!({"ok": true})
+        }
+        "tokens_list" => json!(accounts::tokens(db, actor.user_id).await?),
+        "token_revoke" => {
+            confirmed(a)?;
+            accounts::revoke_token(db, actor.user_id, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "settings_read" => json!({"app_name": settings::app_name(db).await?}),
+        "settings_save" => {
+            settings::set_app_name(db, actor, text(a, "app_name")?).await?;
+            json!({"ok": true})
+        }
+        "users_list" => json!(accounts::users(db, actor).await?),
+        "user_create" => {
+            let groups = if a["group_ids"].is_null() {
+                Vec::new()
+            } else {
+                numbers(&a["group_ids"])?
+            };
+            let (id, link) =
+                accounts::create_user(db, actor, text(a, "email")?, text(a, "name")?, &groups, url)
+                    .await?;
+            json!({"id": id, "link": link})
+        }
+        "user_update" => {
+            let id = number(a, "id")?;
+            actor.require(USERS_MANAGE)?;
+            let old = accounts::user(db, id).await?;
+            let groups = if a["group_ids"].is_null() {
+                old.group_ids
+            } else {
+                numbers(&a["group_ids"])?
+            };
+            let change = UserChange {
+                email: a["email"].as_str().unwrap_or(&old.email),
+                name: a["name"].as_str().unwrap_or(&old.name),
+                disabled: a["disabled"].as_bool().unwrap_or(old.disabled),
+                group_ids: &groups,
+            };
+            accounts::update_user(db, actor, id, change).await?;
+            json!({"ok": true})
+        }
+        "user_delete" => {
+            confirmed(a)?;
+            accounts::delete_user(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "user_password_link" => {
+            json!({"link": accounts::password_link(db, actor, number(a, "id")?, url).await?})
+        }
+        "groups_list" => json!({
+            "groups": accounts::groups(db, actor).await?,
+            "rights": accounts::RIGHTS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
+        }),
+        "group_save" => {
+            let rights: Vec<String> = serde_json::from_value(a["rights"].clone())
+                .map_err(|_| Error::Invalid("Die Rechte fehlen."))?;
+            let id = accounts::save_group(db, actor, a["id"].as_u64(), text(a, "name")?, &rights)
+                .await?;
+            json!({"id": id})
+        }
+        "group_delete" => {
+            confirmed(a)?;
+            accounts::delete_group(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        _ => return Err(Error::NotFound),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_has_a_valid_schema() {
+        for t in TOOLS {
+            let p: Value =
+                serde_json::from_str(t.params).unwrap_or_else(|e| panic!("{}: {e}", t.name));
+            for r in t.required {
+                assert!(p.get(r).is_some(), "{}: {r}", t.name);
+            }
+        }
+    }
+}
