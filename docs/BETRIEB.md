@@ -69,3 +69,15 @@ Name, steht in der Oberfläche unter „Einstellungen“.
 ## Reverse-Proxy
 Beispiel für nginx: [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) (TLS, Weiterleitung auf
 `127.0.0.1:8080`, Bremse für Anmeldungen).
+
+## Eigene Domain für den Shop
+Jeder Veranstalter kann seinen Shop unter einer eigenen Domain zeigen:
+
+1. DNS: Die Domain (zum Beispiel `tickets.example.test`) auf den Server zeigen lassen.
+2. Proxy: einen weiteren `server`-Block mit eigenem Zertifikat anlegen, sonst wie im Beispiel. Wichtig ist
+   `proxy_set_header Host $host;`, denn daran erkennt Bestix, welcher Shop gemeint ist.
+3. Bestix: unter „Einstellungen“ → „Shop“ die Domain eintragen, speichern und „Domain prüfen“ wählen. Die Prüfung
+   zeigt Namensauflösung, Zertifikat und ob unter der Domain dieser Shop erscheint. Der Dienst ruft die Domain
+   dafür per https selbst auf.
+
+Ohne eigene Domain ist der Shop unter der Adresse der Verwaltung erreichbar („Shop öffnen“).
