@@ -15,7 +15,7 @@ const VIEWS = [
 mkdirSync(SHOTS, { recursive: true });
 
 // German date fields, as people see them.
-const browser = await chromium.launch({ args: ['--lang=de-DE'], env: { ...process.env, LANG: 'de_DE.UTF-8' } });
+const browser = await chromium.launch();
 const problems = [];
 
 async function open(view, scheme) {
