@@ -20,12 +20,15 @@ const RESERVATION_DAYS: u32 = 14;
 pub struct NewOrder {
     pub event_id: u64,
     pub name: String,
+    /// Empty for a private buyer; the invoice then names the person.
+    pub company: String,
     pub email: String,
     /// The postal address is optional; authorities also give a reference (routing id).
     pub street: String,
     pub postal_code: String,
     pub city: String,
     pub buyer_reference: String,
+    pub newsletter: bool,
     /// (ticket type, quantity)
     pub items: Vec<(u64, u32)>,
 }
@@ -87,6 +90,12 @@ pub async fn place(db: &MySqlPool, key: &DataKey, new: NewOrder) -> Result<Place
 
 async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Placed> {
     let name = field(&new.name, 100, true, "Bitte geben Sie Ihren Namen an.")?;
+    let company = field(&new.company, 100, false, "Der Firmenname ist zu lang.")?;
+    let name = match company {
+        "" => name.to_string(),
+        company => format!("{company} ({name})"),
+    };
+    let name = name.as_str();
     let email = new.email.trim();
     let street = field(&new.street, 200, false, "Die Anschrift ist zu lang.")?;
     let postal_code = field(&new.postal_code, 12, false, "Die Postleitzahl ist zu lang.")?;
@@ -191,8 +200,8 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     let status = if total == 0 { "paid" } else { "reserved" };
     let id = sqlx::query(
         concat!("INSERT INTO orders (organizer_id, event_id, token_hash, status, buyer_name, buyer_email, buyer_address, \
-         email_lookup, total_cents, created_at, reserved_until, paid_at) \
-         SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), \
+         email_lookup, total_cents, newsletter, created_at, reserved_until, paid_at) \
+         SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), \
          GREATEST(UTC_TIMESTAMP() + INTERVAL 1 HOUR, \
                   LEAST(UTC_TIMESTAMP() + INTERVAL ? DAY, \
                         SUBTIME(starts_at - INTERVAL 1 DAY, TIMEDIFF(", venue_now!(), ", UTC_TIMESTAMP())))), \
@@ -206,6 +215,7 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     .bind(key.encrypt(organizer, "buyer_address", address)?)
     .bind(key.lookup(organizer, email).as_slice())
     .bind(total)
+    .bind(new.newsletter)
     .bind(RESERVATION_DAYS)
     .bind(status)
     .bind(new.event_id)

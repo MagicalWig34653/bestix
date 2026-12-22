@@ -109,6 +109,7 @@ export interface EventDetail {
   starts_at: string;
   location: string;
   status: 'draft' | 'published';
+  max_per_order: number;
   ticket_types: TicketType[];
 }
 

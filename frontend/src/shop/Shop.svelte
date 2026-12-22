@@ -1,0 +1,73 @@
+<script lang="ts">
+  import { api } from '$lib/api';
+  import Load from '$lib/app/Load.svelte';
+  import { app } from '$lib/app/state.svelte';
+  import type { Front, ShopOrganizer } from '$lib/shop/shop.svelte';
+  import CheckoutPage from './Checkout.svelte';
+  import EventPage from './EventPage.svelte';
+  import FrontPage from './Front.svelte';
+  import OrderPage from './Order.svelte';
+
+  // On the organizer's own domain the routes start at "/", on the system address at "/shop/<organizer>".
+  const match = $derived(app.route.match(/^\/shop\/(\d+)(\/.*)?$/));
+  const organizerId = $derived(app.shop ?? Number(match?.[1] ?? 0));
+  const base = $derived(app.shop ? '' : `/shop/${organizerId}`);
+  const path = $derived((app.shop ? app.route : (match?.[2] ?? '/')) || '/');
+  const eventId = $derived(Number(path.match(/^\/event\/(\d+)$/)?.[1] ?? 0));
+  const checkoutId = $derived(Number(path.match(/^\/event\/(\d+)\/checkout$/)?.[1] ?? 0));
+  const orderToken = $derived(path.match(/^\/order\/([\w-]+)$/)?.[1] ?? '');
+
+  const load = () => api<Front>(`/shop?organizer=${organizerId}`);
+
+  function title(organizer: ShopOrganizer) {
+    document.title = organizer.name;
+    return '';
+  }
+
+  $effect(() => {
+    void path;
+    window.scrollTo(0, 0);
+  });
+</script>
+
+{#key organizerId}
+  <Load {load}>
+    {#snippet children(front)}
+      {title(front.organizer)}
+      <header class="glass sticky top-0 z-20 rounded-none border-x-0 border-t-0">
+        <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2">
+          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 items-center gap-2 font-semibold text-foreground no-underline">
+            <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden="true">
+              {front.organizer.name.slice(0, 1)}
+            </span>
+            <span class="line-clamp-2 min-w-0 leading-tight break-words">{front.organizer.name}</span>
+          </a>
+          {#if path !== '/'}
+            <a href="#{base || '/'}" class="inline-flex min-h-11 shrink-0 items-center text-sm font-medium text-ink">Alle Veranstaltungen</a>
+          {/if}
+        </div>
+      </header>
+      <main class="mx-auto max-w-5xl px-4 pt-4 pb-36">
+        {#key path}
+          {#if eventId}
+            <EventPage id={eventId} {base} />
+          {:else if checkoutId}
+            <CheckoutPage id={checkoutId} {base} />
+          {:else if orderToken}
+            <OrderPage token={orderToken} {base} />
+          {:else}
+            <FrontPage {front} {base} />
+          {/if}
+        {/key}
+      </main>
+      <footer class="mx-auto flex max-w-5xl flex-wrap justify-center gap-x-6 px-4 pb-32 text-sm">
+        {#if front.organizer.imprint_url}
+          <a class="inline-flex min-h-11 items-center" href={front.organizer.imprint_url} target="_blank" rel="noopener">Impressum</a>
+        {/if}
+        {#if front.organizer.privacy_url}
+          <a class="inline-flex min-h-11 items-center" href={front.organizer.privacy_url} target="_blank" rel="noopener">Datenschutz</a>
+        {/if}
+      </footer>
+    {/snippet}
+  </Load>
+{/key}

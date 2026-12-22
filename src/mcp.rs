@@ -8,7 +8,7 @@ use crate::accounts::{
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::web::App;
-use crate::{organizers, settings};
+use crate::{organizers, settings, shop};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -77,6 +77,27 @@ const TOOLS: &[Tool] = &[
         required: &["id", "name"],
     },
     Tool {
+        name: "organizer_shop_read",
+        right: Some(SETTINGS_MANAGE),
+        description: "Shop of an organizer: own domain, legal links, invoice data, shop address.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "organizer_shop_save",
+        right: Some(SETTINGS_MANAGE),
+        description: "Change shop domain (host name, empty for none), imprint and privacy links, and what invoices state. Omitted fields stay.",
+        params: r#"{"id":{"type":"integer"},"shop_domain":{"type":"string"},"imprint_url":{"type":"string"},"privacy_url":{"type":"string"},"address":{"type":"string"},"postal_code":{"type":"string"},"city":{"type":"string"},"tax_number":{"type":"string"},"iban":{"type":"string"},"bic":{"type":"string"},"contact_name":{"type":"string"},"contact_phone":{"type":"string"},"contact_email":{"type":"string"}}"#,
+        required: &["id"],
+    },
+    Tool {
+        name: "organizer_domain_check",
+        right: Some(SETTINGS_MANAGE),
+        description: "Check DNS, certificate and reachability of the organizer's shop domain.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
         name: "events_list",
         right: Some(EVENTS_VIEW),
         description: "Events of an organizer with status, sold places and capacity.",
@@ -93,8 +114,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "event_save",
         right: Some(EVENTS_MANAGE),
-        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited.",
-        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"}},"required":["name","price_cents"]}}}"#,
+        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited, max_per_order is the most tickets in one order (default 10).",
+        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"max_per_order":{"type":"integer"},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"}},"required":["name","price_cents"]}}}"#,
         required: &["name", "starts_at", "location", "ticket_types"],
     },
     Tool {
@@ -283,6 +304,21 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             organizers::rename(db, actor, number(a, "id")?, text(a, "name")?).await?;
             json!({"ok": true})
         }
+        "organizer_shop_read" => shop::settings_view(db, actor, number(a, "id")?, url).await?,
+        "organizer_shop_save" => {
+            let id = number(a, "id")?;
+            let mut current = json!(shop::settings(db, actor, id).await?);
+            for (field, value) in current.as_object_mut().into_iter().flatten() {
+                if !a[field.as_str()].is_null() {
+                    *value = a[field.as_str()].clone();
+                }
+            }
+            let new = shop::Settings::deserialize(&current)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            shop::save_settings(db, actor, id, url, &new).await?;
+            json!({"ok": true})
+        }
+        "organizer_domain_check" => shop::check_domain(db, actor, number(a, "id")?, url).await?,
         "events_list" => json!(events::list(db, actor, number(a, "organizer_id")?).await?),
         "event_read" => json!(events::get(db, actor, number(a, "id")?).await?),
         "event_save" => {

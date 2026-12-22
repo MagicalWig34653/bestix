@@ -1504,7 +1504,11 @@ async fn on_sale(a: &Session, name: &str, price_cents: u64, capacity: u32, max: 
     assert_eq!(status, 201, "{v}");
     let id = v["id"].as_u64().unwrap();
     let (status, v) = a
-        .call(Method::POST, &format!("/api/events/{id}/publish"), json!({}))
+        .call(
+            Method::POST,
+            &format!("/api/events/{id}/publish"),
+            json!({}),
+        )
         .await;
     assert_eq!(status, 200, "{v}");
     let (_, event) = a.get(&format!("/api/events/{id}")).await;
@@ -1532,7 +1536,10 @@ async fn a_guest_orders_tickets_and_sees_how_to_pay() {
 
     let (_, v) = shop_get(&s, "/api/shop?organizer=1").await;
     assert_eq!(v["organizer"]["name"], "Mein Veranstalter");
-    assert_eq!(v["organizer"]["imprint_url"], "https://www.example.test/imprint");
+    assert_eq!(
+        v["organizer"]["imprint_url"],
+        "https://www.example.test/imprint"
+    );
     assert_eq!(v["events"][0]["name"], "Fachtag Herbst 2027");
     assert_eq!(v["events"][0]["from_cents"], 12900);
     assert_eq!(v["events"][0]["sold_out"], false);
@@ -1564,7 +1571,12 @@ async fn a_guest_orders_tickets_and_sees_how_to_pay() {
     assert_eq!(v["items"][0]["quantity"], 2);
     assert_eq!(v["payment"]["recipient"], "Mein Veranstalter");
     assert_eq!(v["payment"]["iban"], "DE02120300000000202051");
-    assert!(v["payment"]["reference"].as_str().unwrap().starts_with("RE-"));
+    assert!(
+        v["payment"]["reference"]
+            .as_str()
+            .unwrap()
+            .starts_with("RE-")
+    );
     assert!(v["payment"]["qr_svg"].as_str().unwrap().contains("<svg"));
     assert!(v["reserved_until"].as_str().unwrap().ends_with('Z'));
     let pdf = Client::new()
@@ -1618,7 +1630,10 @@ async fn the_shop_refuses_bots_and_wrong_orders() {
     assert_eq!(send(body.clone()).await.0, 201);
     let (status, v) = send(body).await;
     assert_eq!(status, 400, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("Sicherheitsprüfung"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("Sicherheitsprüfung"),
+        "{v}"
+    );
 
     // More than allowed at once, more than are left, then sold out.
     let (status, v) = order(&s, buyer(event, ticket, 3)).await;
@@ -1640,7 +1655,10 @@ async fn the_shop_refuses_bots_and_wrong_orders() {
         )
         .await;
     let draft = v["id"].as_u64().unwrap();
-    assert_eq!(shop_get(&s, &format!("/api/shop/events/{draft}")).await.0, 404);
+    assert_eq!(
+        shop_get(&s, &format!("/api/shop/events/{draft}")).await.0,
+        404
+    );
 }
 
 #[tokio::test]
@@ -1670,7 +1688,9 @@ async fn an_organizers_own_domain_shows_its_shop_and_its_state() {
     );
     let mut data = organizer_data();
     data["shop_domain"] = json!("https://Shop.localhost/");
-    let (status, v) = a.call(Method::PUT, "/api/organizers/1/shop", data.clone()).await;
+    let (status, v) = a
+        .call(Method::PUT, "/api/organizers/1/shop", data.clone())
+        .await;
     assert_eq!(status, 200, "{v}");
     let (_, v) = a.get("/api/organizers/1/shop").await;
     assert_eq!(v["shop_domain"], "shop.localhost");
@@ -1740,15 +1760,30 @@ async fn an_assistant_sets_up_the_shop() {
     assert_eq!(status, 201, "{v}");
     let token = v["token"].as_str().unwrap().to_string();
     let (ok, out) = s
-        .tool(&token, "organizer_shop_save", json!({"id": 1, "city": "Musterdorf"}))
+        .tool(
+            &token,
+            "organizer_shop_save",
+            json!({"id": 1, "city": "Musterdorf"}),
+        )
         .await;
     assert!(ok, "{out}");
     let (ok, out) = s
-        .tool(&token, "organizer_shop_save", json!({"id": 1, "shop_domain": "nothing.invalid"}))
+        .tool(
+            &token,
+            "organizer_shop_save",
+            json!({"id": 1, "shop_domain": "nothing.invalid"}),
+        )
         .await;
     assert!(ok, "{out}");
-    let (ok, out) = s.tool(&token, "organizer_shop_read", json!({"id": 1})).await;
-    assert!(ok && out.contains("Musterdorf") && out.contains("nothing.invalid"), "{out}");
-    let (ok, out) = s.tool(&token, "organizer_domain_check", json!({"id": 1})).await;
+    let (ok, out) = s
+        .tool(&token, "organizer_shop_read", json!({"id": 1}))
+        .await;
+    assert!(
+        ok && out.contains("Musterdorf") && out.contains("nothing.invalid"),
+        "{out}"
+    );
+    let (ok, out) = s
+        .tool(&token, "organizer_domain_check", json!({"id": 1}))
+        .await;
     assert!(ok && out.contains("\"dns\""), "{out}");
 }

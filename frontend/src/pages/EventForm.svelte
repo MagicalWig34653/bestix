@@ -30,6 +30,7 @@
   let startsAt = $state('');
   let location_ = $state('');
   let rows = $state<Row[]>([row('Teilnahmekarte')]);
+  let most = $state('10');
   let error = $state('');
   let message = $state('');
   let busy = $state(false);
@@ -45,6 +46,7 @@
     name = event.name;
     startsAt = event.starts_at;
     location_ = event.location;
+    most = String(event.max_per_order);
     rows = event.ticket_types.map((t) =>
       row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? ''),
     );
@@ -60,7 +62,9 @@
       if (places && !/^\d{1,6}$/.test(places)) throw new Error('Bitte geben Sie die Plätze als ganze Zahl an.');
       return { name: r.name, price_cents, capacity: places ? Number(places) : null };
     });
-    return { organizer_id: app.organizer!.id, name, starts_at: startsAt, location: location_, ticket_types };
+    if (!/^\d{1,3}$/.test(most.trim())) throw new Error('Bitte geben Sie die Höchstmenge als ganze Zahl an.');
+    const max_per_order = Number(most);
+    return { organizer_id: app.organizer!.id, name, starts_at: startsAt, location: location_, max_per_order, ticket_types };
   }
 
   async function save() {
@@ -115,6 +119,7 @@
       {#if status === 'published'}
         <Notice kind="success" title="Veröffentlicht" class="mb-4">
           Eine veröffentlichte Veranstaltung lässt sich noch nicht ändern.
+          <a class="block min-h-11 py-2 font-medium" href="#/shop/{app.organizer?.id}/event/{id}">Im Shop ansehen</a>
         </Notice>
       {/if}
       <div class="grid items-start gap-4 lg:grid-cols-[1.5fr_1fr]">
@@ -147,6 +152,12 @@
               </Card.Content>
             </Card.Root>
           {/each}
+          <details class="rounded-xl border bg-card px-4">
+            <summary class="min-h-11 cursor-pointer py-2 font-medium">Weitere Einstellungen</summary>
+            <div class="pb-4">
+              <Field id="event-most" label="Höchstmenge je Bestellung" inputmode="numeric" autocomplete="off" disabled={!editable} bind:value={most} />
+            </div>
+          </details>
           {#if editable}
             <Button type="button" variant="ghost" class="min-h-11 self-start text-ink" onclick={() => (rows = [...rows, row()])}>
               <Plus size={18} aria-hidden="true" />Weitere Kartenart

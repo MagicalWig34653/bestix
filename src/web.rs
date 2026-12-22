@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{mcp, organizers, settings};
+use crate::{mcp, organizers, settings, shop};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
@@ -113,9 +113,96 @@ async fn ready(State(app): Shared) -> Response {
     }
 }
 
-async fn meta(State(app): Shared) -> Answer {
+/// The host the request came in on, which decides whether it is a shop's own domain.
+fn host(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+}
+
+async fn meta(State(app): Shared, headers: HeaderMap) -> Answer {
+    Ok(Json(json!({
+        "app_name": settings::app_name(&app.db).await?,
+        "shop": shop::of_host(&app.db, host(&headers)).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ShopQuery {
+    organizer: Option<u64>,
+}
+
+/// A shop's own domain shows only its organizer; the system address names one.
+async fn shop_front(State(app): Shared, headers: HeaderMap, Query(q): Query<ShopQuery>) -> Answer {
+    let own = shop::of_host(&app.db, host(&headers)).await?;
+    let id = own.or(q.organizer).ok_or(Error::NotFound)?;
+    let mut front = shop::front(&app.db, id).await?;
+    front["own_domain"] = json!(own.is_some());
+    Ok(Json(front))
+}
+
+async fn shop_event(State(app): Shared, headers: HeaderMap, Path(id): Path<u64>) -> Answer {
+    let own = shop::of_host(&app.db, host(&headers)).await?;
+    Ok(Json(shop::event(&app.db, id, own).await?))
+}
+
+async fn shop_challenge(State(app): Shared) -> Answer {
+    Ok(Json(shop::challenge(&app.config.data_key)?))
+}
+
+async fn shop_order(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<shop::Purchase>,
+) -> Result<Response> {
+    let ip = client_ip(&app, peer, &headers);
+    let own = shop::of_host(&app.db, host(&headers)).await?;
+    let token = shop::order(&app.db, &app.config.data_key, &ip, own, body).await?;
+    Ok((StatusCode::CREATED, Json(json!({"token": token}))).into_response())
+}
+
+async fn shop_confirmation(State(app): Shared, Path(token): Path<String>) -> Answer {
     Ok(Json(
-        json!({"app_name": settings::app_name(&app.db).await?}),
+        shop::confirmation(&app.db, &app.config.data_key, &token).await?,
+    ))
+}
+
+async fn shop_invoice(State(app): Shared, Path(token): Path<String>) -> Result<Response> {
+    let (name, pdf) = shop::invoice_pdf(&app.db, &app.config.data_key, &token).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        pdf,
+    )
+        .into_response())
+}
+
+async fn shop_settings(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    Ok(Json(
+        shop::settings_view(&app.db, &s.actor, id, &app.config.public_url).await?,
+    ))
+}
+
+async fn shop_settings_save(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<shop::Settings>,
+) -> Answer {
+    shop::save_settings(&app.db, &s.actor, id, &app.config.public_url, &b).await?;
+    ok()
+}
+
+async fn shop_check(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    Ok(Json(
+        shop::check_domain(&app.db, &s.actor, id, &app.config.public_url).await?,
     ))
 }
 
@@ -601,6 +688,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/organizers", get(organizer_list))
         .route("/api/organizers/all", get(organizer_names))
         .route("/api/organizers/{id}", put(organizer_update))
+        .route(
+            "/api/organizers/{id}/shop",
+            get(shop_settings).put(shop_settings_save),
+        )
+        .route("/api/organizers/{id}/shop/check", post(shop_check))
+        .route("/api/shop", get(shop_front))
+        .route("/api/shop/events/{id}", get(shop_event))
+        .route("/api/shop/challenge", get(shop_challenge))
+        .route("/api/shop/orders", post(shop_order))
+        .route("/api/shop/orders/{token}", get(shop_confirmation))
+        .route("/api/shop/orders/{token}/invoice", get(shop_invoice))
         .route("/api/events", get(event_list).post(event_create))
         .route("/api/events/{id}", get(event_read).put(event_update))
         .route("/api/events/{id}/publish", post(event_publish))
