@@ -56,5 +56,5 @@ ablehnt, hält ihn nach `--redeploy` an.
 
 ## 2026-12-22 · Konzept zuerst als Entwurfsbilder
 Verwaltung, Shop und Mini-Shop liegen als statische Seite mit Beispieldaten in `docs/concept/mockups.html`
-(`render.mjs` macht daraus Bilder und eine PDF), damit Aufbau und Hauptfarbe vor dem Bau entschieden werden.
+(`render.py` macht daraus mit einem Headless-Chromium Bilder und eine PDF, ohne weitere Pakete), damit Aufbau und Hauptfarbe vor dem Bau entschieden werden.
 Die fachlichen Bausteine folgen erst nach dem Konzept.

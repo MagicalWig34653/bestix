@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- Static design mockups with example data only. ?screen=dash|event|orders|shop|checkout|done|mini|minidone|colors
-     &theme=light|dark &accent=red|mustard|green. Rendered by render.mjs. -->
+     &theme=light|dark &accent=red|mustard|green. Rendered by render.py. -->
 <html lang="de">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -47,11 +47,15 @@ svg.i{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .kpi b{font-size:30px;display:block;letter-spacing:-.02em;line-height:1.2}
 .tabbar,.mtop{display:none}
 
+.narrow{display:none}
+
 /* Shop */
-.shophead{position:fixed;top:0;left:0;right:0;height:62px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;border-width:0 0 1px;z-index:3}
+.shophead{position:fixed;top:0;left:0;right:0;height:62px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;border-width:0 0 1px;z-index:3;background:color-mix(in srgb,var(--surface) 86%,transparent)}
 .logo{display:flex;align-items:center;gap:10px;font-weight:700}
 .logo i{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-style:normal}
 .hero{height:230px;background:linear-gradient(160deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#3a1f10));position:relative;overflow:hidden}
+.dark .hero{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 48%,#140a07),color-mix(in srgb,var(--accent) 22%,#140a07))}
+.dark .hero::before,.dark .hero::after{background:rgba(255,255,255,.07)}
 .hero::before,.hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.16)}
 .hero::before{width:380px;height:380px;right:8%;top:-150px}.hero::after{width:220px;height:220px;left:14%;bottom:-130px}
 .wrap{max-width:1040px;margin:0 auto;padding:0 24px}
@@ -75,7 +79,7 @@ svg.i{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stro
   .tabbar div{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted)}.tabbar div.on{color:var(--ink)}
   .head{flex-direction:column;align-items:flex-start;margin-bottom:14px}h1{font-size:28px}
   .cols{grid-template-columns:1fr!important}
-  .wide{display:none!important}
+  .wide{display:none!important}.narrow{display:inline;font-size:22px}
   .shophead{padding:0 16px}.hero{height:170px}.wrap{padding:0 14px}
   .order{bottom:10px;padding-left:16px}
   .sitenav{padding:14px 18px}.sitebody{display:block;padding:18px 18px}.intro{margin-bottom:34px}.intro .long{display:none}
@@ -121,13 +125,13 @@ const kpi = (label, value, hint) => `<div class="card kpi"><span class="small mu
 const chart = `<svg viewBox="0 0 600 150" width="100%" height="150" preserveAspectRatio="none">
   <path d="M0 140H600M0 90H600M0 40H600" stroke="var(--line)" fill="none"/>
   <path d="M0 138C80 134 130 120 200 112S330 100 400 72S520 36 600 24" stroke="var(--muted)" stroke-width="2.500" stroke-dasharray="6 6" fill="none"/>
-  <path d="M0 136C70 124 120 96 200 90S300 70 380 42" stroke="var(--accent)" stroke-width="4" fill="none"/><circle cx="380" cy="42" r="6" fill="var(--accent)"/></svg>`;
+  <path d="M0 136C70 124 120 96 200 90S300 70 380 42" stroke="var(--accent)" stroke-width="4" fill="none"/><path d="M380 42h0" stroke="var(--accent)" stroke-width="12" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 const eventRow = (name, when, sold, max, state) => `<div class="row"><div class="grow"><h3>${name}</h3><div class="small muted">${when}</div></div>
   <div class="wide" style="width:220px"><div class="small num">${sold} von ${max} Karten</div><div class="bar"><i style="width:${sold / max * 100}%"></i></div></div>
   <span class="badge ${state === 'Entwurf' ? 'grey' : ''}">${state}</span></div>`;
 
 const screens = {
-  dash: () => admin('Übersicht', 'Übersicht', 'Fachtag Frühjahr 2027 · noch 38 Tage', '<span class="btn quiet">Kacheln anpassen</span>', `<div class="stack">
+  dash: () => admin('Übersicht', 'Übersicht', 'Fachtag Frühjahr 2027 · noch 81 Tage', '<span class="btn quiet">Kacheln anpassen</span>', `<div class="stack">
     <div class="grid cols" style="grid-template-columns:repeat(3,1fr)">
       ${kpi('Verkaufte Karten', '84 <span class="muted small">von 120</span>', '<span class="ink">+12 diese Woche</span>')}
       ${kpi('Noch nicht bezahlt', '3.240 €', '12 Bestellungen, 2 bald fällig')}
@@ -158,7 +162,7 @@ const screens = {
       <div class="row"><span class="ink">${icon('warn')}</span><div class="grow"><b class="num">129,00 € von Kim Muster</b><div class="small muted">Verwendungszweck ohne Rechnungsnummer. Passt zu RE-2027-0043.</div></div><span class="btn">Zuordnen</span></div>
       <div class="row"><span class="ink">${icon('warn')}</span><div class="grow"><b class="num">200,00 € von Praxis Beispiel</b><div class="small muted">RE-2027-0051 ist 258,00 €. Es fehlen 58,00 €.</div></div><span class="btn quiet">Ansehen</span></div></div></div>
     <div class="card"><div class="row between"><h2>Offen</h2><span class="badge grey">12 Bestellungen · 3.240 €</span></div><div class="list">
-      ${[['RE-2027-0058','Robin Beispiel','258,00 €','noch 12 Tage'],['RE-2027-0049','Sam Probe','129,00 €','noch 3 Tage'],['RE-2027-0044','Toni Muster','387,00 €','erinnert, läuft morgen ab']].map(([n, p, a, d]) => `<div class="row"><div class="grow"><b>${p}</b><div class="small muted">${n} · ${d}</div></div><b class="num">${a}</b><span class="btn quiet wide">Als bezahlt markieren</span></div>`).join('')}
+      ${[['RE-2027-0058','Robin Beispiel','258,00 €','noch 12 Tage'],['RE-2027-0049','Sam Probe','129,00 €','noch 3 Tage'],['RE-2027-0044','Toni Muster','387,00 €','erinnert, läuft morgen ab']].map(([n, p, a, d]) => `<div class="row"><div class="grow"><b>${p}</b><div class="small muted">${n} · ${d}</div></div><b class="num">${a}</b><span class="btn quiet wide">Als bezahlt markieren</span><span class="narrow muted">›</span></div>`).join('')}
     </div></div></div>`),
 
   // ---------- Shop ----------
@@ -177,7 +181,7 @@ const screens = {
   checkout: () => `${shopHead()}<div class="wrap" style="padding-top:82px;max-width:900px"><div class="steps"><span>Karten</span><span class="on">Ihre Angaben</span><span>Fertig</span></div>
     <div class="grid cols" style="grid-template-columns:1.5fr 1fr;align-items:start;margin-top:16px">
       <div class="card stack"><h2 style="margin:0">Ihre Angaben</h2><label class="field"><b>Name</b><div class="input">Robin Beispiel</div></label><label class="field"><b>E-Mail</b><div class="input">robin@example.test</div></label>
-        <label class="field wide"><b>Anschrift für die Rechnung</b><div class="input">Musterstraße 4, 12345 Beispielstadt</div></label>
+        <label class="field"><b>Anschrift für die Rechnung</b><div class="input">Musterstraße 4, 12345 Beispielstadt</div></label>
         <div class="row">${icon('check')}<span class="small">Kein Konto nötig. <span class="ink">Anmelden</span>, wenn Sie schon eins haben.</span></div>
         <span class="btn full">Zahlungspflichtig bestellen</span></div>
       <div class="card stack"><h2 style="margin:0">Ihre Bestellung</h2><div class="row between"><span>2 × Teilnahmekarte</span><b class="num">258,00 €</b></div><div class="row"><div class="input grow muted">Gutschein-Code</div><span class="btn quiet">Einlösen</span></div>
@@ -208,7 +212,7 @@ function qr() {
   return `<svg class="qr" viewBox="0 0 29 29" shape-rendering="crispEdges"><path d="${cells}" fill="#000"/>${eye(0, 0)}${eye(22, 0)}${eye(0, 22)}</svg>`;
 }
 function pay(narrow) {
-  const amount = narrow ? '129,00 €' : '258,00 €';
+  const amount = narrow ? '164,00 €' : '258,00 €';
   return `<div class="row" style="gap:18px;flex-wrap:wrap;justify-content:center">${qr()}<div class="grow" style="min-width:190px"><div class="small muted">Mit der Banking-App scannen oder überweisen</div><b class="num" style="font-size:24px">${amount}</b>
     <div class="small" style="margin-top:6px">Akademie Beispielstadt<br><span class="num">DE00 0000 0000 0000 0000 00</span><br>Zweck: <b>RE-2027-0058</b></div></div></div>
     <div class="small" style="background:var(--tint);border-radius:12px;padding:10px 14px">Bitte bis <b>5. Januar</b> überweisen. Die Karten kommen per Mail, sobald das Geld da ist.</div>`;
