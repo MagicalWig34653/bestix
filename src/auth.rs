@@ -137,8 +137,20 @@ pub mod brake {
         digest(&format!("{ip} {}", email.trim().to_lowercase()))
     }
 
+    /// An IPv6 client owns a whole /64, so that counts as one address.
+    pub(super) fn network(ip: &str) -> String {
+        match ip.parse::<std::net::Ipv6Addr>() {
+            Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+            _ => ip.to_owned(),
+        }
+    }
+
     /// Counts the attempt before the password is checked, so parallel guesses cannot slip through.
     pub async fn attempt(db: &MySqlPool, ip: &str, email: &str) -> Result<()> {
+        let ip = &network(ip);
         sqlx::query(
             "DELETE FROM login_attempts WHERE attempted < UTC_TIMESTAMP() - INTERVAL 15 MINUTE",
         )
@@ -176,8 +188,14 @@ pub mod brake {
     }
 
     pub async fn succeeded(db: &MySqlPool, ip: &str, email: &str) -> Result<()> {
+        let ip = &network(ip);
         sqlx::query("DELETE FROM login_attempts WHERE key_hash = ?")
             .bind(pair(ip, email))
+            .execute(db)
+            .await?;
+        // A successful sign-in does not count against the address either.
+        sqlx::query("DELETE FROM login_attempts WHERE key_hash = ? ORDER BY id DESC LIMIT 1")
+            .bind(digest(ip))
             .execute(db)
             .await?;
         Ok(())
@@ -186,6 +204,20 @@ pub mod brake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_ipv6_network_counts_as_one_address() {
+        assert_eq!(
+            brake::network("2001:db8:1:2::1"),
+            brake::network("2001:db8:1:2:ffff::9")
+        );
+        assert_ne!(
+            brake::network("2001:db8:1:2::1"),
+            brake::network("2001:db8:1:3::1")
+        );
+        assert_eq!(brake::network("192.0.2.7"), "192.0.2.7");
+        assert_eq!(brake::network("::ffff:192.0.2.7"), "::ffff:192.0.2.7");
+    }
 
     #[tokio::test]
     async fn passwords_round_trip() {

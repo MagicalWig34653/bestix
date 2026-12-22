@@ -207,6 +207,18 @@ async fn paying_and_cancelling_move_an_order_once() {
 
 #[tokio::test]
 async fn orders_follow_the_rules_of_the_event() {
+    let past = shop(None).await;
+    // Half an hour ahead in UTC is already over on the clocks at the venue.
+    sqlx::query("UPDATE events SET starts_at = UTC_TIMESTAMP() + INTERVAL 30 MINUTE")
+        .execute(&past.db)
+        .await
+        .unwrap();
+    let e = orders::place(&past.db, &key(), order(&past, 1, "a@example.test"))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e.status(), 400, "{}", e.message());
+
     let s = shop(None).await;
     let k = key();
     for bad in [

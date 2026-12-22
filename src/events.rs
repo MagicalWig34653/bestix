@@ -10,6 +10,19 @@ const MAX_PRICE_CENTS: u64 = 10_000_000;
 const MAX_CAPACITY: u32 = 100_000;
 const PUBLISHED: &str = "Eine veröffentlichte Veranstaltung kann noch nicht geändert werden.";
 
+/// What the clocks at a venue show now (Central European Time with summer time), to compare with `starts_at`.
+macro_rules! venue_now {
+    () => {
+        "(UTC_TIMESTAMP() + INTERVAL IF(\
+    UTC_TIMESTAMP() >= TIMESTAMP(CONCAT(YEAR(UTC_TIMESTAMP()), '-03-31')) \
+    - INTERVAL DAYOFWEEK(CONCAT(YEAR(UTC_TIMESTAMP()), '-03-31')) - 1 DAY + INTERVAL 1 HOUR \
+    AND UTC_TIMESTAMP() < TIMESTAMP(CONCAT(YEAR(UTC_TIMESTAMP()), '-10-31')) \
+    - INTERVAL DAYOFWEEK(CONCAT(YEAR(UTC_TIMESTAMP()), '-10-31')) - 1 DAY + INTERVAL 1 HOUR, \
+    2, 1) HOUR)"
+    };
+}
+pub(crate) use venue_now;
+
 #[derive(Debug, Deserialize)]
 pub struct EventInput {
     pub name: String,
@@ -258,10 +271,11 @@ pub async fn publish(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
             "Diese Veranstaltung ist schon veröffentlicht.",
         ));
     }
-    let done = sqlx::query(
+    let done = sqlx::query(concat!(
         "UPDATE events SET status = 'published', published_at = UTC_TIMESTAMP() \
-         WHERE id = ? AND starts_at > UTC_TIMESTAMP()",
-    )
+             WHERE id = ? AND starts_at > ",
+        venue_now!()
+    ))
     .bind(id)
     .execute(&mut *tx)
     .await?;

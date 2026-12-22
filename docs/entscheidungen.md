@@ -93,7 +93,12 @@ geändert; Ablauf und Storno erzeugen eine Stornorechnung. PDF, ZUGFeRD, XRechnu
 Rechnungs-Designer. Steuersatz vorerst 19 %, bis er je Kartenart einstellbar ist (vor dem ersten Verkauf klären).
 
 ## 2026-12-22 · Beginn einer Veranstaltung ist Ortszeit
-`events.starts_at` ist die Uhrzeit am Veranstaltungsort, alle anderen Zeiten sind UTC.
+`events.starts_at` ist die Uhrzeit am Veranstaltungsort, alle anderen Zeiten sind UTC. Verglichen wird vorerst mit
+mitteleuropäischer Zeit (mit Sommerzeit); eine Zeitzone je Veranstaltung folgt, wenn sie gebraucht wird.
 
 ## 2026-12-22 · Veröffentlichte Veranstaltungen sind vorerst unveränderlich
 Änderungen im laufenden Verkauf (mit Bestätigung bei Preisen) brauchen eigene Regeln und folgen.
+
+## 2026-12-22 · Älteres Programm startet auf neuerer Datenbank
+Unbekannte Migrationen werden ignoriert (Migrationen sind nur ergänzend). Der Stand vor 0002 kann das noch nicht,
+dorthin führt nur die Sicherung zurück.

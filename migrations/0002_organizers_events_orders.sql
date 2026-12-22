@@ -1,5 +1,5 @@
 -- Organizers, roles per organizer and event, events with ticket types and quotas, orders, invoices and payments.
--- Additive only: the previous program keeps working against this schema. Times are UTC, except an event's
+-- Only adds to the schema (going back to the program before: docs/BETRIEB.md). Times are UTC, except an event's
 -- start, which is the local time at its venue. Money is in cents. Buyer data is stored encrypted.
 
 CREATE TABLE organizers (

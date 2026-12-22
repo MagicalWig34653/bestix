@@ -19,7 +19,10 @@ pub mod web;
 
 /// Brings the database to the current schema. Safe to call from every replica at once.
 pub async fn migrate(db: &sqlx::MySqlPool) -> Result<(), sqlx::migrate::MigrateError> {
-    sqlx::migrate!().run(db).await
+    // A rolled back program must start on a database a newer one has already migrated.
+    let mut migrator = sqlx::migrate!();
+    migrator.set_ignore_missing(true);
+    migrator.run(db).await
 }
 
 /// Version with the commit of the build (`BESTIX_REVISION` at compile time).

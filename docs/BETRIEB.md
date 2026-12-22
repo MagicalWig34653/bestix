@@ -39,6 +39,12 @@ Geschichte; auch ein früher vollständig geklonter Ordner wird verkleinert) und
 Eigene Änderungen oder Commits an den Betriebsdateien brechen das Update ab, `.env` und `backups/` bleiben.
 Installationen von vor dieser Funktion holen die Skripte einmalig mit `git pull && deploy/compose/update.sh`.
 
+## Rückweg vor die Veranstalter-Version
+
+Die Version mit Veranstaltern ändert die Datenbank. Der Stand davor startet darauf nicht: Für diesen einen Schritt
+zurück erst `deploy/compose/update.sh --rollback` und dann die vor dem Update angelegte Sicherung mit
+`deploy/compose/restore.sh` zurückspielen. Spätere Stände starten auch auf einer neueren Datenbank.
+
 ## Datenschlüssel
 Käuferdaten liegen verschlüsselt in der Datenbank. Der Schlüssel steht als `BESTIX_DATA_KEY` in `.env`
 (`setup.sh` erzeugt ihn, `update.sh` legt ihn bei älteren Installationen an); alternativ liest der Dienst ihn aus

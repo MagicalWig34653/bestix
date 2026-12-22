@@ -6,6 +6,7 @@ use crate::accounts::{Actor, ORDERS_VIEW, PAYMENTS_MANAGE};
 use crate::auth;
 use crate::crypto::DataKey;
 use crate::error::{Error, Result};
+use crate::events::venue_now;
 use crate::invoices::{self, Details, Line, Seller};
 use serde::Serialize;
 use sqlx::pool::PoolConnection;
@@ -108,8 +109,12 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     let mut c = committed(db).await?;
     let mut tx = c.begin().await?;
     let event = sqlx::query(
-        "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), max_per_order FROM events \
-         WHERE id = ? AND status = 'published' AND starts_at > UTC_TIMESTAMP() LOCK IN SHARE MODE",
+        concat!(
+            "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), max_per_order FROM events \
+             WHERE id = ? AND status = 'published' AND starts_at > ",
+            venue_now!(),
+            " LOCK IN SHARE MODE"
+        ),
     )
     .bind(new.event_id)
     .fetch_optional(&mut *tx)
@@ -171,12 +176,13 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     // Free tickets need neither payment nor invoice. The reservation ends the day before the event at the latest.
     let status = if total == 0 { "paid" } else { "reserved" };
     let id = sqlx::query(
-        "INSERT INTO orders (organizer_id, event_id, token_hash, status, buyer_name, buyer_email, buyer_address, \
+        concat!("INSERT INTO orders (organizer_id, event_id, token_hash, status, buyer_name, buyer_email, buyer_address, \
          email_lookup, total_cents, created_at, reserved_until, paid_at) \
          SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), \
          GREATEST(UTC_TIMESTAMP() + INTERVAL 1 HOUR, \
-                  LEAST(UTC_TIMESTAMP() + INTERVAL ? DAY, starts_at - INTERVAL 1 DAY)), \
-         IF(? = 'paid', UTC_TIMESTAMP(), NULL) FROM events WHERE id = ?",
+                  LEAST(UTC_TIMESTAMP() + INTERVAL ? DAY, \
+                        SUBTIME(starts_at - INTERVAL 1 DAY, TIMEDIFF(", venue_now!(), ", UTC_TIMESTAMP())))), \
+         IF(? = 'paid', UTC_TIMESTAMP(), NULL) FROM events WHERE id = ?"),
     )
     .bind(organizer)
     .bind(auth::digest(&token))
@@ -255,16 +261,21 @@ pub async fn expire_due(db: &MySqlPool) -> Result<u64> {
     .fetch_all(db)
     .await?;
     let mut expired = 0;
+    let mut failed = None;
     for id in due {
         match expire(db, id).await {
             Ok(true) => expired += 1,
             Ok(false) => {}
             // Picked up again in the next run.
             Err(e) if deadlock(&e) => {}
-            Err(e) => return Err(e),
+            // One broken order must not keep the places of all later ones.
+            Err(e) => failed = failed.or(Some(e)),
         }
     }
-    Ok(expired)
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(expired),
+    }
 }
 
 async fn expire(db: &MySqlPool, id: u64) -> Result<bool> {
