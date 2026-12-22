@@ -3,7 +3,7 @@
 Dieser Branch enthält nur, was ein Server zum Betreiben braucht (wird aus `main` erzeugt, nicht hier ändern).
 
 ```bash
-git clone --branch deploy https://github.com/MagicalWig34653/bestix.git
+git clone --depth 1 --single-branch --branch deploy https://github.com/MagicalWig34653/bestix.git
 cd bestix
 deploy/compose/setup.sh
 ```
