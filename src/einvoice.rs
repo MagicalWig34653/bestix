@@ -1,0 +1,597 @@
+//! Electronic invoices from the stored invoice data: the XML of EN 16931 (UN/CEFACT CII), as XRechnung for
+//! authorities, and ZUGFeRD / Factur-X, which is that XML inside a PDF/A-3 people can read.
+//! `scripts/einvoice-check.sh` validates the results against the official rules.
+
+use crate::error::{Error, Result};
+use crate::invoices::{Invoice, Line};
+use krilla::Document;
+use krilla::SerializeSettings;
+use krilla::configure::{Archival, ConfigurationBuilder};
+use krilla::embed::{AssociationKind, EmbeddedFile, MimeType};
+use krilla::geom::Point;
+use krilla::metadata::{DateTime, Metadata};
+use krilla::page::PageSettings;
+use krilla::text::{Font, TextDirection};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Profile {
+    /// EN 16931 as used inside ZUGFeRD.
+    Zugferd,
+    /// The German rules for invoices to public bodies, with the buyer's routing id.
+    XRechnung,
+}
+
+const FAILED: Error = Error::Invalid("Die elektronische Rechnung ließ sich nicht erstellen.");
+
+/// One line with the amounts EN 16931 wants: without tax. Prices are stored with tax.
+struct Position<'a> {
+    line: &'a Line,
+    quantity: i64,
+    net_cents: i64,
+}
+
+struct Amounts<'a> {
+    positions: Vec<Position<'a>>,
+    /// Tax rate (basis points) to (net, tax).
+    taxes: BTreeMap<u32, (i64, i64)>,
+    net: i64,
+    tax: i64,
+    /// What makes net plus tax equal the price people saw.
+    rounding: i64,
+    due: i64,
+}
+
+/// Division rounded half away from zero.
+fn divide(value: i64, by: i64) -> i64 {
+    (value + value.signum() * (by / 2)) / by
+}
+
+fn amounts(invoice: &Invoice) -> Amounts<'_> {
+    let sign = if invoice.kind == "cancellation" {
+        -1
+    } else {
+        1
+    };
+    let positions: Vec<Position> = invoice
+        .details
+        .lines
+        .iter()
+        .map(|line| {
+            let quantity = sign * i64::from(line.quantity);
+            let gross = quantity * line.unit_price_cents as i64;
+            let net_cents = divide(gross * 10_000, 10_000 + i64::from(line.tax_rate_bp));
+            Position {
+                line,
+                quantity,
+                net_cents,
+            }
+        })
+        .collect();
+    let mut taxes: BTreeMap<u32, (i64, i64)> = BTreeMap::new();
+    for p in &positions {
+        taxes.entry(p.line.tax_rate_bp).or_default().0 += p.net_cents;
+    }
+    for (rate, (net, tax)) in &mut taxes {
+        *tax = divide(*net * i64::from(*rate), 10_000);
+    }
+    let net = taxes.values().map(|t| t.0).sum();
+    let tax = taxes.values().map(|t| t.1).sum();
+    Amounts {
+        positions,
+        taxes,
+        net,
+        tax,
+        rounding: invoice.total_cents - net - tax,
+        due: invoice.total_cents,
+    }
+}
+
+/// "-387.00"
+fn money(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    format!("{sign}{}.{:02}", cents / 100, cents % 100)
+}
+
+fn percent(basis_points: u32) -> String {
+    money(i64::from(basis_points))
+}
+
+fn escape(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// `<tag>text</tag>`, or nothing for an empty text.
+fn tag(name: &str, text: &str) -> String {
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    format!("<{name}>{}</{name}>", escape(text.trim()))
+}
+
+/// YYYYMMDD from anything that starts with YYYY-MM-DD.
+fn date(value: &str) -> String {
+    value
+        .chars()
+        .take(10)
+        .filter(char::is_ascii_digit)
+        .collect()
+}
+
+fn date_time(name: &str, value: &str) -> String {
+    format!(
+        "<{name}><udt:DateTimeString format=\"102\">{}</udt:DateTimeString></{name}>",
+        date(value)
+    )
+}
+
+fn category(rate: u32) -> &'static str {
+    if rate == 0 { "Z" } else { "S" }
+}
+
+fn address(postal_code: &str, street: &str, city: &str) -> String {
+    format!(
+        "<ram:PostalTradeAddress>{}{}{}<ram:CountryID>DE</ram:CountryID></ram:PostalTradeAddress>",
+        tag("ram:PostcodeCode", postal_code),
+        tag("ram:LineOne", street),
+        tag("ram:CityName", city),
+    )
+}
+
+fn email(value: &str) -> String {
+    format!(
+        "<ram:URIUniversalCommunication><ram:URIID schemeID=\"EM\">{}</ram:URIID></ram:URIUniversalCommunication>",
+        escape(value)
+    )
+}
+
+pub fn xml(invoice: &Invoice, profile: Profile) -> Result<String> {
+    let d = &invoice.details;
+    let s = &d.seller;
+    if profile == Profile::XRechnung
+        && [&d.buyer_reference, &d.buyer_postal_code, &d.buyer_city]
+            .iter()
+            .any(|v| v.is_empty())
+    {
+        return Err(Error::Invalid(
+            "Für eine XRechnung fehlen Angaben: Leitweg-ID, Postleitzahl und Ort der Rechnungsanschrift.",
+        ));
+    }
+    let a = amounts(invoice);
+    let cancellation = invoice.kind == "cancellation";
+    let guideline = match profile {
+        Profile::Zugferd => "urn:cen.eu:en16931:2017",
+        Profile::XRechnung => {
+            "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+        }
+    };
+    let mut lines = String::new();
+    for (n, p) in a.positions.iter().enumerate() {
+        // Four decimals, so quantity times price gives the line amount again.
+        let price = divide(p.net_cents * 100, p.quantity.max(1).max(-p.quantity));
+        let price = price.unsigned_abs();
+        lines.push_str(&format!(
+            "<ram:IncludedSupplyChainTradeLineItem>\
+             <ram:AssociatedDocumentLineDocument><ram:LineID>{}</ram:LineID></ram:AssociatedDocumentLineDocument>\
+             <ram:SpecifiedTradeProduct><ram:Name>{}</ram:Name></ram:SpecifiedTradeProduct>\
+             <ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{}.{:04}</ram:ChargeAmount>\
+             </ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>\
+             <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"C62\">{}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>\
+             <ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode>\
+             <ram:CategoryCode>{}</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax>\
+             <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount>\
+             </ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement>\
+             </ram:IncludedSupplyChainTradeLineItem>",
+            n + 1,
+            escape(&format!("{} – {}", p.line.name, d.event_name)),
+            price / 10_000,
+            price % 10_000,
+            p.quantity,
+            category(p.line.tax_rate_bp),
+            percent(p.line.tax_rate_bp),
+            money(p.net_cents),
+        ));
+    }
+    let taxes: String = a
+        .taxes
+        .iter()
+        .map(|(rate, (net, tax))| {
+            format!(
+                "<ram:ApplicableTradeTax><ram:CalculatedAmount>{}</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode>\
+                 <ram:BasisAmount>{}</ram:BasisAmount><ram:CategoryCode>{}</ram:CategoryCode>\
+                 <ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax>",
+                money(*tax),
+                money(*net),
+                category(*rate),
+                percent(*rate),
+            )
+        })
+        .collect();
+    let registration = s.tax_number.replace(' ', "");
+    let scheme = if registration.starts_with("DE") {
+        "VA"
+    } else {
+        "FC"
+    };
+    let terms = if cancellation {
+        "<ram:SpecifiedTradePaymentTerms><ram:Description>Stornorechnung: Es ist nichts zu zahlen.</ram:Description>\
+         </ram:SpecifiedTradePaymentTerms>"
+            .to_string()
+    } else {
+        format!(
+            "<ram:SpecifiedTradePaymentTerms><ram:Description>Zahlbar per Überweisung bis {}.</ram:Description>{}\
+             </ram:SpecifiedTradePaymentTerms>",
+            german_date(&d.due_date),
+            date_time("ram:DueDateDateTime", &d.due_date),
+        )
+    };
+    let previous = invoice
+        .cancels
+        .as_deref()
+        .map_or_else(String::new, |number| {
+            format!(
+                "<ram:InvoiceReferencedDocument>{}</ram:InvoiceReferencedDocument>",
+                tag("ram:IssuerAssignedID", number)
+            )
+        });
+    let bic = if s.bic.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<ram:PayeeSpecifiedCreditorFinancialInstitution>{}</ram:PayeeSpecifiedCreditorFinancialInstitution>",
+            tag("ram:BICID", &s.bic)
+        )
+    };
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<rsm:CrossIndustryInvoice xmlns:rsm=\"urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100\" \
+xmlns:ram=\"urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100\" \
+xmlns:udt=\"urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100\">\
+<rsm:ExchangedDocumentContext>\
+<ram:BusinessProcessSpecifiedDocumentContextParameter><ram:ID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</ram:ID>\
+</ram:BusinessProcessSpecifiedDocumentContextParameter>\
+<ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>{guideline}</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter>\
+</rsm:ExchangedDocumentContext>\
+<rsm:ExchangedDocument><ram:ID>{number}</ram:ID><ram:TypeCode>{kind}</ram:TypeCode>{issued}</rsm:ExchangedDocument>\
+<rsm:SupplyChainTradeTransaction>{lines}\
+<ram:ApplicableHeaderTradeAgreement>{reference}\
+<ram:SellerTradeParty><ram:ID>{seller}</ram:ID><ram:Name>{seller}</ram:Name>\
+<ram:DefinedTradeContact>{contact}<ram:TelephoneUniversalCommunication>{phone}</ram:TelephoneUniversalCommunication>\
+<ram:EmailURIUniversalCommunication>{mail}</ram:EmailURIUniversalCommunication></ram:DefinedTradeContact>\
+{seller_address}{seller_email}\
+<ram:SpecifiedTaxRegistration><ram:ID schemeID=\"{scheme}\">{registration}</ram:ID></ram:SpecifiedTaxRegistration>\
+</ram:SellerTradeParty>\
+<ram:BuyerTradeParty><ram:Name>{buyer}</ram:Name>{buyer_address}{buyer_email}</ram:BuyerTradeParty>\
+</ram:ApplicableHeaderTradeAgreement>\
+<ram:ApplicableHeaderTradeDelivery><ram:ActualDeliverySupplyChainEvent>{delivery}</ram:ActualDeliverySupplyChainEvent>\
+</ram:ApplicableHeaderTradeDelivery>\
+<ram:ApplicableHeaderTradeSettlement><ram:PaymentReference>{number}</ram:PaymentReference>\
+<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>\
+<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode>\
+<ram:PayeePartyCreditorFinancialAccount>{iban}</ram:PayeePartyCreditorFinancialAccount>{bic}\
+</ram:SpecifiedTradeSettlementPaymentMeans>\
+{taxes}{terms}\
+<ram:SpecifiedTradeSettlementHeaderMonetarySummation>\
+<ram:LineTotalAmount>{net}</ram:LineTotalAmount><ram:TaxBasisTotalAmount>{net}</ram:TaxBasisTotalAmount>\
+<ram:TaxTotalAmount currencyID=\"EUR\">{tax}</ram:TaxTotalAmount><ram:RoundingAmount>{rounding}</ram:RoundingAmount>\
+<ram:GrandTotalAmount>{grand}</ram:GrandTotalAmount><ram:DuePayableAmount>{due}</ram:DuePayableAmount>\
+</ram:SpecifiedTradeSettlementHeaderMonetarySummation>{previous}\
+</ram:ApplicableHeaderTradeSettlement>\
+</rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>",
+        number = escape(&invoice.number),
+        kind = if cancellation { 384 } else { 380 },
+        issued = date_time("ram:IssueDateTime", &invoice.issued_at),
+        reference = tag("ram:BuyerReference", &d.buyer_reference),
+        seller = escape(&s.name),
+        contact = tag("ram:PersonName", &s.contact_name),
+        phone = tag("ram:CompleteNumber", &s.contact_phone),
+        mail = tag("ram:URIID", &s.contact_email),
+        seller_address = address(&s.postal_code, &s.address, &s.city),
+        seller_email = email(&s.contact_email),
+        registration = escape(&registration),
+        buyer = escape(&d.buyer_name),
+        buyer_address = address(&d.buyer_postal_code, &d.buyer_address, &d.buyer_city),
+        buyer_email = email(&d.buyer_email),
+        delivery = date_time("ram:OccurrenceDateTime", &d.event_starts_at),
+        iban = tag("ram:IBANID", &s.iban.replace(' ', "")),
+        net = money(a.net),
+        tax = money(a.tax),
+        rounding = money(a.rounding),
+        grand = money(a.net + a.tax),
+        due = money(a.due),
+    ))
+}
+
+/// 2027-03-05 to 05.03.2027.
+fn german_date(value: &str) -> String {
+    let mut parts = value.get(..10).unwrap_or(value).split('-');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(y), Some(m), Some(d)) => format!("{d}.{m}.{y}"),
+        _ => value.to_string(),
+    }
+}
+
+/// 129,00 €
+fn euro(cents: i64) -> String {
+    format!("{} €", money(cents).replace('.', ","))
+}
+
+/// Text in two columns, one row per entry; a plain layout until invoices get their designer.
+struct Row {
+    left: String,
+    right: String,
+    bold: bool,
+}
+
+fn rows(invoice: &Invoice) -> Vec<Row> {
+    let d = &invoice.details;
+    let s = &d.seller;
+    let a = amounts(invoice);
+    let mut out = Vec::new();
+    let mut add = |left: String, right: String, bold: bool| out.push(Row { left, right, bold });
+    let plain = |text: &str| (text.to_string(), String::new());
+    for (text, bold) in [
+        (s.name.clone(), true),
+        (s.address.clone(), false),
+        (format!("{} {}", s.postal_code, s.city), false),
+        (String::new(), false),
+        (d.buyer_name.clone(), false),
+        (d.buyer_address.clone(), false),
+        (format!("{} {}", d.buyer_postal_code, d.buyer_city), false),
+        (String::new(), false),
+    ] {
+        let (left, right) = plain(&text);
+        add(left, right, bold);
+    }
+    let title = if invoice.kind == "cancellation" {
+        "Stornorechnung"
+    } else {
+        "Rechnung"
+    };
+    add(format!("{title} {}", invoice.number), String::new(), true);
+    add(
+        format!("Rechnungsdatum: {}", german_date(&invoice.issued_at)),
+        String::new(),
+        false,
+    );
+    if let Some(number) = &invoice.cancels {
+        add(format!("Zu Rechnung {number}"), String::new(), false);
+    }
+    add(
+        format!("{}, {}", d.event_name, german_date(&d.event_starts_at)),
+        String::new(),
+        false,
+    );
+    add(String::new(), String::new(), false);
+    add("Leistung".into(), "Betrag".into(), true);
+    for p in &a.positions {
+        add(
+            format!(
+                "{} × {} zu {}",
+                p.quantity,
+                p.line.name,
+                euro(p.line.unit_price_cents as i64)
+            ),
+            euro(p.quantity * p.line.unit_price_cents as i64),
+            false,
+        );
+    }
+    add(String::new(), String::new(), false);
+    add("Summe netto".into(), euro(a.net), false);
+    for (rate, (_, tax)) in &a.taxes {
+        add(
+            format!("Umsatzsteuer {} %", percent(*rate).replace('.', ",")),
+            euro(*tax),
+            false,
+        );
+    }
+    if a.rounding != 0 {
+        add("Rundung".into(), euro(a.rounding), false);
+    }
+    add("Gesamtbetrag".into(), euro(a.due), true);
+    add(String::new(), String::new(), false);
+    if invoice.kind != "cancellation" {
+        add(
+            format!(
+                "Bitte überweisen Sie bis {} mit dem Verwendungszweck {}.",
+                german_date(&d.due_date),
+                invoice.number
+            ),
+            String::new(),
+            false,
+        );
+        add(
+            format!("IBAN {}  BIC {}", s.iban, s.bic),
+            String::new(),
+            false,
+        );
+    }
+    let kind = if s.tax_number.starts_with("DE") {
+        "USt-IdNr."
+    } else {
+        "Steuernummer"
+    };
+    add(format!("{kind}: {}", s.tax_number), String::new(), false);
+    add(
+        format!(
+            "Kontakt: {}, {}, {}",
+            s.contact_name, s.contact_phone, s.contact_email
+        ),
+        String::new(),
+        false,
+    );
+    out
+}
+
+/// Breaks a long line between words.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let last = lines.last_mut().expect("never empty");
+        if !last.is_empty() && last.chars().count() + word.chars().count() >= width {
+            lines.push(word.to_string());
+        } else {
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(word);
+        }
+    }
+    lines
+}
+
+/// The XMP properties that tell a program which file in the PDF is the invoice.
+const FACTUR_X: &str = r#"<rdf:Description rdf:about="" xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#">
+<fx:DocumentType>INVOICE</fx:DocumentType><fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>
+<fx:Version>1.0</fx:Version><fx:ConformanceLevel>EN 16931</fx:ConformanceLevel></rdf:Description>
+<rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">
+<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource">
+<pdfaSchema:schema>Factur-X PDFA Extension Schema</pdfaSchema:schema>
+<pdfaSchema:namespaceURI>urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#</pdfaSchema:namespaceURI>
+<pdfaSchema:prefix>fx</pdfaSchema:prefix>
+<pdfaSchema:property><rdf:Seq>
+<rdf:li rdf:parseType="Resource"><pdfaProperty:name>DocumentFileName</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>name of the embedded XML invoice file</pdfaProperty:description></rdf:li>
+<rdf:li rdf:parseType="Resource"><pdfaProperty:name>DocumentType</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>INVOICE</pdfaProperty:description></rdf:li>
+<rdf:li rdf:parseType="Resource"><pdfaProperty:name>Version</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>version of the Factur-X XML schema</pdfaProperty:description></rdf:li>
+<rdf:li rdf:parseType="Resource"><pdfaProperty:name>ConformanceLevel</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>conformance level of the XML invoice</pdfaProperty:description></rdf:li>
+</rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>
+"#;
+
+fn add_factur_x(pdf: &[u8]) -> Option<Vec<u8>> {
+    let mut doc = lopdf::Document::load_mem(pdf).ok()?;
+    let id = doc
+        .catalog()
+        .ok()?
+        .get(b"Metadata")
+        .ok()?
+        .as_reference()
+        .ok()?;
+    let stream = doc.get_object_mut(id).ok()?.as_stream_mut().ok()?;
+    let xmp = String::from_utf8(stream.content.clone()).ok()?;
+    let at = xmp.rfind("</rdf:RDF>")?;
+    let xmp = format!("{}{FACTUR_X}{}", &xmp[..at], &xmp[at..]);
+    stream.set_plain_content(xmp.into_bytes());
+    let mut out = Vec::new();
+    doc.save_to(&mut out).ok()?;
+    Some(out)
+}
+
+/// ZUGFeRD: a readable PDF/A-3 with the same invoice as XML inside.
+pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
+    let xml = xml(invoice, Profile::Zugferd)?;
+    let regular = Font::new(
+        include_bytes!("fonts/LiberationSans-Regular.ttf")
+            .as_slice()
+            .into(),
+        0,
+    )
+    .ok_or(FAILED)?;
+    let bold = Font::new(
+        include_bytes!("fonts/LiberationSans-Bold.ttf")
+            .as_slice()
+            .into(),
+        0,
+    )
+    .ok_or(FAILED)?;
+    let configuration = ConfigurationBuilder::new()
+        .with_archival_validator(Archival::A3_B)
+        .finish()
+        .map_err(|_| FAILED)?;
+    let mut document = Document::new_with(SerializeSettings {
+        configuration,
+        enable_tagging: false,
+        ..Default::default()
+    });
+    let part = |from: usize, to: usize| -> u16 {
+        invoice
+            .issued_at
+            .get(from..to)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_default()
+    };
+    let issued = DateTime::new(part(0, 4))
+        .month(part(5, 7) as u8)
+        .day(part(8, 10) as u8)
+        .hour(part(11, 13) as u8)
+        .minute(part(14, 16) as u8)
+        .second(part(17, 19) as u8)
+        .utc_offset_hour(0)
+        .utc_offset_minute(0);
+    document.set_metadata(
+        Metadata::new()
+            .title(format!("Rechnung {}", invoice.number))
+            .language("de-DE".into())
+            .creator("Bestix".into())
+            .creation_date(issued),
+    );
+    document
+        .embed_file(EmbeddedFile {
+            path: "factur-x.xml".into(),
+            mime_type: MimeType::new("text/xml"),
+            description: Some("Rechnungsdaten (Factur-X / ZUGFeRD)".into()),
+            association_kind: AssociationKind::Alternative,
+            data: xml.into_bytes().into(),
+            modification_date: Some(issued),
+            compress: None,
+            location: None,
+        })
+        .ok_or(FAILED)?;
+
+    let mut rows = rows(invoice).into_iter().peekable();
+    while rows.peek().is_some() {
+        let mut page = document.start_page_with(PageSettings::from_wh(595.0, 842.0).ok_or(FAILED)?);
+        let mut surface = page.surface();
+        let mut y = 70.0;
+        while y < 790.0 {
+            let Some(row) = rows.next() else { break };
+            let font = if row.bold { &bold } else { &regular };
+            for line in wrap(&row.left, if row.right.is_empty() { 90 } else { 70 }) {
+                surface.draw_text(
+                    Point::from_xy(60.0, y),
+                    font.clone(),
+                    10.5,
+                    &line,
+                    false,
+                    TextDirection::Auto,
+                );
+                y += 15.0;
+            }
+            if !row.right.is_empty() {
+                surface.draw_text(
+                    Point::from_xy(455.0, y - 15.0),
+                    font.clone(),
+                    10.5,
+                    &row.right,
+                    false,
+                    TextDirection::Auto,
+                );
+            }
+        }
+        surface.finish();
+        page.finish();
+    }
+    let pdf = document.finish().map_err(|error| {
+        tracing::error!(?error, "invoice PDF");
+        FAILED
+    })?;
+    add_factur_x(&pdf).ok_or(FAILED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_read_as_money() {
+        assert_eq!(money(38700), "387.00");
+        assert_eq!(money(-5), "-0.05");
+        assert_eq!(divide(-12900 * 10_000, 11_900), -10840);
+    }
+}

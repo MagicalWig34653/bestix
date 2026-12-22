@@ -4,9 +4,10 @@
 
 use bestix::accounts::{self, Actor};
 use bestix::crypto::DataKey;
+use bestix::einvoice::{self, Profile};
 use bestix::events::{self, EventInput, TicketTypeInput};
 use bestix::orders::{self, NewOrder};
-use bestix::{organizers, payments};
+use bestix::{invoices, organizers, payments};
 use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -61,6 +62,7 @@ async fn shop(capacity: Option<u32>) -> Shop {
         .await
         .unwrap();
     let owner = accounts::actor(&db, id).await.unwrap();
+    seller_data(&db).await;
     let (event, ticket) = published_event(&db, &owner, 1, capacity).await;
     Shop {
         url,
@@ -69,6 +71,18 @@ async fn shop(capacity: Option<u32>) -> Shop {
         event,
         ticket,
     }
+}
+
+/// What an organizer has to state on an invoice.
+async fn seller_data(db: &MySqlPool) {
+    sqlx::query(
+        "UPDATE organizers SET address = 'Beispielweg 1', postal_code = '54321', city = 'Musterdorf', \
+         tax_number = 'DE123456789', iban = 'DE02120300000000202051', bic = 'BYLADEM1001', \
+         contact_name = 'Kim Beispiel', contact_phone = '+49 30 1234567', contact_email = 'billing@example.test'",
+    )
+    .execute(db)
+    .await
+    .unwrap();
 }
 
 async fn published_event(
@@ -100,7 +114,10 @@ fn order(shop: &Shop, quantity: u32, email: &str) -> NewOrder {
         event_id: shop.event,
         name: "Robin Beispiel".into(),
         email: email.into(),
-        address: "Musterstraße 4, 12345 Beispielstadt".into(),
+        street: "Musterstraße 4".into(),
+        postal_code: "12345".into(),
+        city: "Beispielstadt".into(),
+        buyer_reference: String::new(),
         items: vec![(shop.ticket, quantity)],
     }
 }
@@ -349,6 +366,7 @@ async fn orders_of_one_organizer_stay_hidden_from_another() {
             .is_err()
     );
     // Numbers count per organizer.
+    seller_data(&s.db).await;
     let (event, ticket) = published_event(&s.db, &stranger, other, None).await;
     let new = NewOrder {
         event_id: event,
@@ -376,4 +394,78 @@ fn giro_code_follows_the_epc_layout() {
     );
     assert!(payments::giro_code("A", "", "", 100, "x").is_err());
     assert!(payments::giro_code("A", "DE02120300000000202051", "", 0, "x").is_err());
+}
+
+/// Kept for `scripts/einvoice-check.sh`, which validates the files against the official rules.
+fn keep(name: &str, bytes: &[u8]) {
+    if let Ok(folder) = std::env::var("EINVOICE_OUT") {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(format!("{folder}/{name}"), bytes).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn invoices_are_written_as_zugferd_and_xrechnung() {
+    let s = shop(None).await;
+    let k = key();
+    let mut new = order(&s, 3, "a@example.test");
+    new.buyer_reference = "04011000-12345-34".into();
+    let placed = orders::place(&s.db, &k, new).await.unwrap();
+    orders::cancel(&s.db, &s.owner, placed.id).await.unwrap();
+    let invoices = invoices::of_order(&s.db, &k, &s.owner, placed.id)
+        .await
+        .unwrap();
+    assert_eq!(invoices.len(), 2);
+    for (invoice, name) in invoices.iter().zip(["invoice", "cancellation"]) {
+        let xml = einvoice::xml(invoice, Profile::XRechnung).unwrap();
+        assert!(xml.contains("urn:xeinkauf.de:kosit:xrechnung_3.0"), "{xml}");
+        assert!(xml.contains("04011000-12345-34"));
+        assert!(xml.contains(&invoice.number));
+        let pdf = einvoice::pdf(invoice).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        keep(&format!("xrechnung-{name}.xml"), xml.as_bytes());
+        keep(&format!("zugferd-{name}.pdf"), &pdf);
+    }
+    let total = einvoice::xml(&invoices[0], Profile::XRechnung).unwrap();
+    assert!(
+        total.contains("<ram:DuePayableAmount>387.00</ram:DuePayableAmount>"),
+        "{total}"
+    );
+    let back = einvoice::xml(&invoices[1], Profile::XRechnung).unwrap();
+    assert!(
+        back.contains("<ram:DuePayableAmount>-387.00</ram:DuePayableAmount>"),
+        "{back}"
+    );
+    assert!(
+        back.contains(&invoices[0].number),
+        "names the invoice it takes back"
+    );
+
+    // A private buyer without reference and address: ZUGFeRD works, XRechnung says what is missing.
+    let mut new = order(&s, 1, "b@example.test");
+    new.street = String::new();
+    new.postal_code = String::new();
+    new.city = String::new();
+    let placed = orders::place(&s.db, &k, new).await.unwrap();
+    let invoice = invoices::of_order(&s.db, &k, &s.owner, placed.id)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(einvoice::xml(&invoice, Profile::XRechnung).is_err());
+    keep("zugferd-private.pdf", &einvoice::pdf(&invoice).unwrap());
+}
+
+#[tokio::test]
+async fn no_invoice_without_the_sellers_data() {
+    let s = shop(None).await;
+    sqlx::query("UPDATE organizers SET iban = ''")
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let e = orders::place(&s.db, &key(), order(&s, 1, "a@example.test"))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e.status(), 400, "{}", e.message());
+    assert_eq!(used(&s.db).await, 0);
 }

@@ -16,7 +16,10 @@ argon2 = "0.5"
 axum = "0.8.9"
 base64 = "0.22"
 hmac = { version = "0.13", default-features = false }
+krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
+lopdf = { version = "0.48", default-features = false }
 mime_guess = "2"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
 rand = "0.9"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }

@@ -11,13 +11,20 @@ use sqlx::{MySqlConnection, MySqlPool, Row};
 /// Bound into the encryption, so a snapshot cannot be moved to another field.
 const FIELD: &str = "invoice";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Seller {
     pub name: String,
+    /// Street and number.
     pub address: String,
+    pub postal_code: String,
+    pub city: String,
     pub tax_number: String,
     pub iban: String,
     pub bic: String,
+    pub contact_name: String,
+    pub contact_phone: String,
+    pub contact_email: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,7 +43,18 @@ pub struct Details {
     pub seller: Seller,
     pub buyer_name: String,
     pub buyer_email: String,
+    /// Street and number; may be empty.
     pub buyer_address: String,
+    #[serde(default)]
+    pub buyer_postal_code: String,
+    #[serde(default)]
+    pub buyer_city: String,
+    /// What the buyer wants quoted, e.g. the routing id of an authority.
+    #[serde(default)]
+    pub buyer_reference: String,
+    /// Latest day of payment (YYYY-MM-DD).
+    #[serde(default)]
+    pub due_date: String,
     pub event_name: String,
     pub event_starts_at: String,
     pub lines: Vec<Line>,
@@ -54,18 +72,43 @@ pub struct Invoice {
     pub details: Details,
 }
 
+/// The organizer's own data; an invoice is never issued with gaps in it, because it cannot be changed later.
 pub(crate) async fn seller(c: &mut MySqlConnection, organizer: u64) -> Result<Seller> {
-    let r = sqlx::query("SELECT name, address, tax_number, iban, bic FROM organizers WHERE id = ?")
-        .bind(organizer)
-        .fetch_one(c)
-        .await?;
-    Ok(Seller {
+    let r = sqlx::query(
+        "SELECT name, address, postal_code, city, tax_number, iban, bic, contact_name, contact_phone, \
+         contact_email FROM organizers WHERE id = ?",
+    )
+    .bind(organizer)
+    .fetch_one(c)
+    .await?;
+    let seller = Seller {
         name: r.try_get(0)?,
         address: r.try_get(1)?,
-        tax_number: r.try_get(2)?,
-        iban: r.try_get(3)?,
-        bic: r.try_get(4)?,
-    })
+        postal_code: r.try_get(2)?,
+        city: r.try_get(3)?,
+        tax_number: r.try_get(4)?,
+        iban: r.try_get(5)?,
+        bic: r.try_get(6)?,
+        contact_name: r.try_get(7)?,
+        contact_phone: r.try_get(8)?,
+        contact_email: r.try_get(9)?,
+    };
+    let needed = [
+        &seller.address,
+        &seller.postal_code,
+        &seller.city,
+        &seller.tax_number,
+        &seller.iban,
+        &seller.contact_name,
+        &seller.contact_phone,
+        &seller.contact_email,
+    ];
+    if needed.iter().any(|v| v.trim().is_empty()) {
+        return Err(Error::Invalid(
+            "Bezahlte Karten gibt es noch nicht: Beim Veranstalter fehlen Angaben für die Rechnung.",
+        ));
+    }
+    Ok(seller)
 }
 
 /// `{year}` and `{number}` or `{number:4}` (at least four digits).

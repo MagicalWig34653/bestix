@@ -25,7 +25,12 @@ if [ -z "${TEST_DATABASE_URL:-}" ]; then
 fi
 
 [ -f frontend/dist/index.html ] || (cd frontend && npm ci --no-audit --no-fund && npm run build)
+EINVOICE_OUT="$PWD/test-results/einvoice"
+export EINVOICE_OUT
+rm -rf "$EINVOICE_OUT"
 cargo test --features e2e --test e2e --test store
+# The electronic invoices written by the tests, against the official rules.
+scripts/einvoice-check.sh "$EINVOICE_OUT"
 cargo build
 
 # A fresh database for the browser run.
@@ -34,7 +39,8 @@ cargo run --quiet --example create_database -- "$name"
 port="${E2E_PORT:-$((20000 + RANDOM % 20000))}"
 BESTIX_DATA_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export BESTIX_DATA_KEY
-export DATABASE_URL="$TEST_DATABASE_URL/$name" BESTIX_LISTEN="127.0.0.1:$port" BESTIX_PUBLIC_URL="http://127.0.0.1:$port"
+# Passkeys need a host name, not an address.
+export DATABASE_URL="$TEST_DATABASE_URL/$name" BESTIX_LISTEN="127.0.0.1:$port" BESTIX_PUBLIC_URL="http://localhost:$port"
 RUST_LOG=warn target/debug/bestix &
 app=$!
 for _ in $(seq 1 100); do curl -fs "$BESTIX_PUBLIC_URL/ready" >/dev/null 2>&1 && break; sleep 0.1; done

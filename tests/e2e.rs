@@ -1199,3 +1199,226 @@ async fn a_wrong_data_key_stops_the_start() {
     assert!(replica(&s, &"2".repeat(64)).await.is_none());
     assert!(replica(&s, "short").await.is_none());
 }
+
+/// A passkey in software: what a phone or security key does, so the server side can be tested byte by byte.
+struct Authenticator {
+    key: p256::ecdsa::SigningKey,
+    id: Vec<u8>,
+    counter: u32,
+}
+
+fn b64(bytes: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
+}
+
+fn client_data(kind: &str, challenge: &str, origin: &str) -> Vec<u8> {
+    json!({"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": false})
+        .to_string()
+        .into_bytes()
+}
+
+/// User present and verified.
+const VERIFIED: u8 = 0x05;
+
+impl Authenticator {
+    fn new(seed: u8) -> Self {
+        Self {
+            key: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(),
+            id: vec![seed; 16],
+            counter: 0,
+        }
+    }
+
+    fn data(&self, rp_id: &str, flags: u8) -> Vec<u8> {
+        let mut data = sha2::Digest::finalize(sha2::Digest::chain_update(
+            <sha2::Sha256 as sha2::Digest>::new(),
+            rp_id,
+        ))
+        .to_vec();
+        data.push(flags);
+        data.extend(self.counter.to_be_bytes());
+        data
+    }
+
+    fn register(&self, challenge: &Value, origin: &str) -> Value {
+        use p256::pkcs8::EncodePublicKey;
+        let mut data = self.data(challenge["rp_id"].as_str().unwrap(), VERIFIED | 0x40);
+        data.extend([0; 16]);
+        data.extend((self.id.len() as u16).to_be_bytes());
+        data.extend(&self.id);
+        let public = self.key.verifying_key().to_public_key_der().unwrap();
+        json!({
+            "name": "Laptop", "public_key": b64(public.as_bytes()),
+            "authenticator_data": b64(&data),
+            "client_data_json": b64(&client_data("webauthn.create", challenge["challenge"].as_str().unwrap(), origin)),
+        })
+    }
+
+    fn assert(&mut self, challenge: &Value, origin: &str, flags: u8) -> Value {
+        use p256::ecdsa::signature::Signer;
+        self.counter += 1;
+        let data = self.data(challenge["rp_id"].as_str().unwrap(), flags);
+        let client = client_data(
+            "webauthn.get",
+            challenge["challenge"].as_str().unwrap(),
+            origin,
+        );
+        let mut signed = data.clone();
+        signed.extend(sha2::Digest::finalize(sha2::Digest::chain_update(
+            <sha2::Sha256 as sha2::Digest>::new(),
+            &client,
+        )));
+        let signature: p256::ecdsa::Signature = self.key.sign(&signed);
+        json!({
+            "credential_id": b64(&self.id), "authenticator_data": b64(&data),
+            "client_data_json": b64(&client), "signature": b64(signature.to_der().as_bytes()),
+        })
+    }
+}
+
+async fn post(base: &str, path: &str, body: &Value) -> reqwest::Response {
+    Client::new()
+        .post(format!("{base}{path}"))
+        .json(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn passkey_challenge(base: &str) -> Value {
+    let r = post(base, "/api/login/passkey/challenge", &json!({})).await;
+    assert_eq!(r.status(), 200);
+    r.json().await.unwrap()
+}
+
+async fn register_challenge(a: &Session) -> Value {
+    let (code, c) = a
+        .call(
+            Method::POST,
+            "/api/account/passkeys/challenge",
+            json!({"password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(code, 200, "{c}");
+    c
+}
+
+#[tokio::test]
+async fn a_passkey_signs_in_on_any_replica_and_only_with_everything_right() {
+    let s = start().await;
+    let a = s.admin().await;
+    let other = replica(&s, DATA_KEY).await.expect("second replica");
+    let mut key = Authenticator::new(7);
+    let list = "/api/account/passkeys";
+
+    // Adding one needs the own password.
+    let (code, refused) = a
+        .call(
+            Method::POST,
+            "/api/account/passkeys/challenge",
+            json!({"password": "not my password"}),
+        )
+        .await;
+    assert_eq!(code, 400, "{refused}");
+    let c = register_challenge(&a).await;
+    let elsewhere = key.register(&c, "https://evil.example.test");
+    assert_eq!(a.call(Method::POST, list, elsewhere).await.0, 400);
+    let c = register_challenge(&a).await;
+    let right = key.register(&c, &s.base);
+    assert_eq!(a.call(Method::POST, list, right.clone()).await.0, 201);
+    // The challenge is used up.
+    assert_eq!(a.call(Method::POST, list, right).await.0, 400);
+    let listed = a.get(list).await.1;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["name"], "Laptop");
+    assert_eq!(listed[0]["last_used_at"], Value::Null);
+
+    // The challenge of one replica is answered to another one.
+    let c = passkey_challenge(&s.base).await;
+    let answer = key.assert(&c, &s.base, VERIFIED);
+    let r = post(&other.base, "/api/login/passkey", &answer).await;
+    assert_eq!(r.status(), 200);
+    let cookie = r.headers()["set-cookie"].to_str().unwrap().to_string();
+    assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["email"],
+        "admin@example.test"
+    );
+    assert!(a.get(list).await.1[0]["last_used_at"].is_string());
+
+    // Replayed, wrong origin, without verification, another key, a counter that goes back: all refused.
+    let login = "/api/login/passkey";
+    assert_eq!(post(&s.base, login, &answer).await.status(), 401);
+    let c = passkey_challenge(&s.base).await;
+    let phished = key.assert(&c, "https://evil.example.test", VERIFIED);
+    assert_eq!(post(&s.base, login, &phished).await.status(), 401);
+    let c = passkey_challenge(&s.base).await;
+    let touched_only = key.assert(&c, &s.base, 0x01);
+    assert_eq!(post(&s.base, login, &touched_only).await.status(), 401);
+    let c = passkey_challenge(&s.base).await;
+    let mut forger = Authenticator::new(9);
+    forger.id = key.id.clone();
+    forger.counter = 100;
+    assert_eq!(
+        post(&s.base, login, &forger.assert(&c, &s.base, VERIFIED))
+            .await
+            .status(),
+        401
+    );
+    let c = passkey_challenge(&s.base).await;
+    key.counter = 0;
+    assert_eq!(
+        post(&s.base, login, &key.assert(&c, &s.base, VERIFIED))
+            .await
+            .status(),
+        401
+    );
+    key.counter = 50;
+
+    // A new password through a link removes the passkeys: whoever recovers the account starts clean.
+    let id = a.get("/api/me").await.1["id"].as_u64().unwrap();
+    let (_, link) = a
+        .call(
+            Method::POST,
+            &format!("/api/users/{id}/password-link"),
+            json!({}),
+        )
+        .await;
+    s.set_password(&token_in(link["link"].as_str().unwrap()), PASSWORD)
+        .await;
+    let c = passkey_challenge(&s.base).await;
+    assert_eq!(
+        post(&s.base, login, &key.assert(&c, &s.base, VERIFIED))
+            .await
+            .status(),
+        401
+    );
+
+    // Removing one.
+    let a = s
+        .login("admin@example.test", PASSWORD)
+        .await
+        .expect("login");
+    let c = register_challenge(&a).await;
+    assert_eq!(
+        a.call(Method::POST, list, key.register(&c, &s.base))
+            .await
+            .0,
+        201
+    );
+    let pid = a.get(list).await.1[0]["id"].as_u64().unwrap();
+    assert_eq!(
+        a.call(Method::DELETE, &format!("{list}/{pid}"), json!({}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(a.get(list).await.1, json!([]));
+    let c = passkey_challenge(&s.base).await;
+    assert_eq!(
+        post(&s.base, login, &key.assert(&c, &s.base, VERIFIED))
+            .await
+            .status(),
+        401
+    );
+}
