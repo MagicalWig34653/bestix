@@ -29,6 +29,8 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Bot protection for the shop: the core of torwache (public repository), pinned to a fixed state.
+verification = { git = "https://github.com/MagicalWig34653/torwache", rev = "657ea25e8182ad0cc6da2d349391f3439f7a4f3d" }
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json"] }

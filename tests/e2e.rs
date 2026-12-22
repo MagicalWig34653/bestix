@@ -1422,3 +1422,333 @@ async fn a_passkey_signs_in_on_any_replica_and_only_with_everything_right() {
         401
     );
 }
+
+// ---- Shop ---------------------------------------------------------------------------------------------------
+
+/// A public request, as a buyer's browser sends it: no session. `host` stands for the shop's own domain.
+async fn public(
+    s: &Service,
+    method: Method,
+    path: &str,
+    host: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut r = Client::new().request(method.clone(), format!("{}{path}", s.base));
+    if let Some(host) = host {
+        r = r.header("host", host);
+    }
+    if method != Method::GET {
+        r = r.json(&body);
+    }
+    let r = r.send().await.unwrap();
+    (r.status(), r.json().await.unwrap_or(Value::Null))
+}
+
+async fn shop_get(s: &Service, path: &str) -> (StatusCode, Value) {
+    public(s, Method::GET, path, None, Value::Null).await
+}
+
+/// Solves a fresh task of the bot protection the way the shop page does.
+async fn solved(s: &Service) -> (String, u64) {
+    let (status, task) = shop_get(s, "/api/shop/challenge").await;
+    assert_eq!(status, 200, "{task}");
+    let challenge = task["challenge"].as_str().unwrap().to_string();
+    let bits = task["bits"].as_u64().unwrap() as u32;
+    let nonce = (0u64..)
+        .find(|n| verification::leading_zero_bits(&challenge, *n) >= bits)
+        .unwrap();
+    (challenge, nonce)
+}
+
+fn buyer(event: u64, ticket: u64, quantity: u32) -> Value {
+    json!({
+        "event_id": event,
+        "items": [{"ticket_type_id": ticket, "quantity": quantity}],
+        "name": "Robin Beispiel",
+        "email": "robin@example.test",
+    })
+}
+
+async fn order(s: &Service, mut body: Value) -> (StatusCode, Value) {
+    let (challenge, nonce) = solved(s).await;
+    body["challenge"] = json!(challenge);
+    body["nonce"] = json!(nonce);
+    public(s, Method::POST, "/api/shop/orders", None, body).await
+}
+
+fn organizer_data() -> Value {
+    json!({
+        "shop_domain": "",
+        "imprint_url": "https://www.example.test/imprint",
+        "privacy_url": "https://www.example.test/privacy",
+        "address": "Beispielweg 1", "postal_code": "54321", "city": "Musterdorf",
+        "tax_number": "DE123456789", "iban": "DE02120300000000202051", "bic": "BYLADEM1001",
+        "contact_name": "Alex Beispiel", "contact_phone": "+49 30 1234567",
+        "contact_email": "tickets@example.test",
+    })
+}
+
+/// A published event of organizer 1: (event id, ticket type id).
+async fn on_sale(a: &Session, name: &str, price_cents: u64, capacity: u32, max: u32) -> (u64, u64) {
+    let (status, v) = a
+        .call(
+            Method::POST,
+            "/api/events",
+            json!({
+                "organizer_id": 1, "name": name, "starts_at": "2027-09-18T09:00",
+                "location": "Stadthalle Beispielstadt", "max_per_order": max,
+                "ticket_types": [{"name": "Teilnahmekarte", "price_cents": price_cents, "capacity": capacity}],
+            }),
+        )
+        .await;
+    assert_eq!(status, 201, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let (status, v) = a
+        .call(Method::POST, &format!("/api/events/{id}/publish"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (_, event) = a.get(&format!("/api/events/{id}")).await;
+    assert_eq!(event["max_per_order"], max);
+    (id, event["ticket_types"][0]["id"].as_u64().unwrap())
+}
+
+#[tokio::test]
+async fn a_guest_orders_tickets_and_sees_how_to_pay() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (status, v) = shop_get(&s, "/api/shop?organizer=1").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["events"], json!([]));
+
+    let (event, ticket) = on_sale(&a, "Fachtag Herbst 2027", 12900, 5, 4).await;
+    // Without the seller's data no paid order is taken, and the place stays free.
+    let (status, v) = order(&s, buyer(event, ticket, 1)).await;
+    assert_eq!(status, 400, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("Rechnung"), "{v}");
+    let (status, v) = a
+        .call(Method::PUT, "/api/organizers/1/shop", organizer_data())
+        .await;
+    assert_eq!(status, 200, "{v}");
+
+    let (_, v) = shop_get(&s, "/api/shop?organizer=1").await;
+    assert_eq!(v["organizer"]["name"], "Mein Veranstalter");
+    assert_eq!(v["organizer"]["imprint_url"], "https://www.example.test/imprint");
+    assert_eq!(v["events"][0]["name"], "Fachtag Herbst 2027");
+    assert_eq!(v["events"][0]["from_cents"], 12900);
+    assert_eq!(v["events"][0]["sold_out"], false);
+    let (status, v) = shop_get(&s, &format!("/api/shop/events/{event}")).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["max_per_order"], 4);
+    assert_eq!(v["ticket_types"][0]["remaining"], 5);
+
+    // Two tickets for a company: over 250 € the invoice needs the address.
+    let mut body = buyer(event, ticket, 2);
+    body["company"] = json!("Praxis Beispiel");
+    body["newsletter"] = json!(true);
+    let (status, v) = order(&s, body.clone()).await;
+    assert_eq!(status, 400, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("Anschrift"), "{v}");
+    body["street"] = json!("Musterstraße 4");
+    body["postal_code"] = json!("12345");
+    body["city"] = json!("Beispielstadt");
+    let (status, v) = order(&s, body).await;
+    assert_eq!(status, 201, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+
+    let (status, v) = shop_get(&s, &format!("/api/shop/orders/{token}")).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["status"], "reserved");
+    assert_eq!(v["total_cents"], 25800);
+    assert_eq!(v["email"], "robin@example.test");
+    assert_eq!(v["event"]["name"], "Fachtag Herbst 2027");
+    assert_eq!(v["items"][0]["quantity"], 2);
+    assert_eq!(v["payment"]["recipient"], "Mein Veranstalter");
+    assert_eq!(v["payment"]["iban"], "DE02120300000000202051");
+    assert!(v["payment"]["reference"].as_str().unwrap().starts_with("RE-"));
+    assert!(v["payment"]["qr_svg"].as_str().unwrap().contains("<svg"));
+    assert!(v["reserved_until"].as_str().unwrap().ends_with('Z'));
+    let pdf = Client::new()
+        .get(format!("{}/api/shop/orders/{token}/invoice", s.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pdf.status(), 200);
+    assert_eq!(pdf.headers()["content-type"], "application/pdf");
+    assert!(pdf.bytes().await.unwrap().starts_with(b"%PDF"));
+    assert_eq!(shop_get(&s, "/api/shop/orders/unknown").await.0, 404);
+    let (_, list) = a.get("/api/events?organizer=1").await;
+    assert_eq!(list[0]["sold"], 2);
+
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    let consent: bool = sqlx::query_scalar("SELECT newsletter FROM orders")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert!(consent);
+}
+
+#[tokio::test]
+async fn the_shop_refuses_bots_and_wrong_orders() {
+    let s = start().await;
+    let a = s.admin().await;
+    a.call(Method::PUT, "/api/organizers/1/shop", organizer_data())
+        .await;
+    let (event, ticket) = on_sale(&a, "Austauschabend", 3500, 3, 2).await;
+
+    // No solution, a wrong one, and one that was already used.
+    let (status, _) = public(&s, Method::POST, "/api/shop/orders", None, {
+        let mut b = buyer(event, ticket, 1);
+        b["challenge"] = json!("made.up");
+        b["nonce"] = json!(1);
+        b
+    })
+    .await;
+    assert_eq!(status, 400);
+    let (challenge, nonce) = solved(&s).await;
+    let mut body = buyer(event, ticket, 1);
+    body["challenge"] = json!(challenge);
+    body["nonce"] = json!(nonce);
+    let send = |body: Value| public(&s, Method::POST, "/api/shop/orders", None, body);
+    // A mistake in the form does not use up the solved task.
+    let mut wrong = body.clone();
+    wrong["email"] = json!("no-address");
+    let (status, v) = send(wrong).await;
+    assert_eq!(status, 400);
+    assert!(v["error"].as_str().unwrap().contains("E-Mail"), "{v}");
+    assert_eq!(send(body.clone()).await.0, 201);
+    let (status, v) = send(body).await;
+    assert_eq!(status, 400, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("Sicherheitsprüfung"), "{v}");
+
+    // More than allowed at once, more than are left, then sold out.
+    let (status, v) = order(&s, buyer(event, ticket, 3)).await;
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(order(&s, buyer(event, ticket, 2)).await.0, 201);
+    let (status, v) = order(&s, buyer(event, ticket, 1)).await;
+    assert_eq!(status, 400);
+    assert!(v["error"].as_str().unwrap().contains("ausverkauft"), "{v}");
+    let (_, v) = shop_get(&s, "/api/shop?organizer=1").await;
+    assert_eq!(v["events"][0]["sold_out"], true);
+
+    // A draft is not for sale.
+    let (_, v) = a
+        .call(
+            Method::POST,
+            "/api/events",
+            json!({"organizer_id": 1, "name": "Entwurf", "starts_at": "2027-10-01T10:00", "location": "Ort",
+                   "ticket_types": [{"name": "Karte", "price_cents": 0}]}),
+        )
+        .await;
+    let draft = v["id"].as_u64().unwrap();
+    assert_eq!(shop_get(&s, &format!("/api/shop/events/{draft}")).await.0, 404);
+}
+
+#[tokio::test]
+async fn one_address_cannot_reserve_without_end() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (event, ticket) = on_sale(&a, "Kostenfrei", 0, 100, 10).await;
+    for _ in 0..10 {
+        assert_eq!(order(&s, buyer(event, ticket, 1)).await.0, 201);
+    }
+    assert_eq!(order(&s, buyer(event, ticket, 1)).await.0, 429);
+}
+
+#[tokio::test]
+async fn an_organizers_own_domain_shows_its_shop_and_its_state() {
+    let s = start().await;
+    let a = s.admin().await;
+    let port = s.base.rsplit(':').next().unwrap().to_string();
+    let (event, _) = on_sale(&a, "Fachtag", 0, 10, 10).await;
+    let host = format!("shop.localhost:{port}");
+
+    assert_eq!(
+        public(&s, Method::GET, "/api/shop", Some(&host), Value::Null)
+            .await
+            .0,
+        404
+    );
+    let mut data = organizer_data();
+    data["shop_domain"] = json!("https://Shop.localhost/");
+    let (status, v) = a.call(Method::PUT, "/api/organizers/1/shop", data.clone()).await;
+    assert_eq!(status, 200, "{v}");
+    let (_, v) = a.get("/api/organizers/1/shop").await;
+    assert_eq!(v["shop_domain"], "shop.localhost");
+    assert_eq!(v["shop_url"], format!("http://shop.localhost:{port}/"));
+    let (status, v) = public(&s, Method::GET, "/api/shop", Some(&host), Value::Null).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["events"][0]["id"], event);
+    assert_eq!(v["own_domain"], true);
+
+    // Name and certificate of the domain, as the service itself can see them.
+    let (status, v) = a
+        .call(Method::POST, "/api/organizers/1/shop/check", json!({}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["dns"]["ok"], true, "{v}");
+    assert_eq!(v["reachable"]["ok"], true, "{v}");
+    data["shop_domain"] = json!("nothing.invalid");
+    a.call(Method::PUT, "/api/organizers/1/shop", data.clone())
+        .await;
+    let (_, v) = a
+        .call(Method::POST, "/api/organizers/1/shop/check", json!({}))
+        .await;
+    assert_eq!(v["dns"]["ok"], false, "{v}");
+    assert_eq!(v["reachable"]["ok"], false, "{v}");
+    data["shop_domain"] = json!("not a domain");
+    assert_eq!(
+        a.call(Method::PUT, "/api/organizers/1/shop", data.clone())
+            .await
+            .0,
+        400
+    );
+
+    // The other organizer keeps its events to itself and cannot take the same domain.
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Andere"]);
+    assert!(ok, "{out}");
+    data["shop_domain"] = json!("other.example.test");
+    assert_eq!(
+        a.call(Method::PUT, "/api/organizers/2/shop", data.clone())
+            .await
+            .0,
+        200
+    );
+    let other = Some("other.example.test");
+    let (_, v) = public(&s, Method::GET, "/api/shop", other, Value::Null).await;
+    assert_eq!(v["events"], json!([]));
+    let path = format!("/api/shop/events/{event}");
+    assert_eq!(
+        public(&s, Method::GET, &path, other, Value::Null).await.0,
+        404
+    );
+    assert_eq!(
+        a.call(Method::PUT, "/api/organizers/1/shop", data).await.0,
+        400
+    );
+
+    // Only with the right to change settings.
+    assert_eq!(shop_get(&s, "/api/organizers/1/shop").await.0, 401);
+}
+
+#[tokio::test]
+async fn an_assistant_sets_up_the_shop() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (status, v) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "test"}))
+        .await;
+    assert_eq!(status, 201, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    let (ok, out) = s
+        .tool(&token, "organizer_shop_save", json!({"id": 1, "city": "Musterdorf"}))
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(&token, "organizer_shop_save", json!({"id": 1, "shop_domain": "nothing.invalid"}))
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s.tool(&token, "organizer_shop_read", json!({"id": 1})).await;
+    assert!(ok && out.contains("Musterdorf") && out.contains("nothing.invalid"), "{out}");
+    let (ok, out) = s.tool(&token, "organizer_domain_check", json!({"id": 1})).await;
+    assert!(ok && out.contains("\"dns\""), "{out}");
+}
