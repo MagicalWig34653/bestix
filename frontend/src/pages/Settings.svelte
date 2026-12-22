@@ -7,6 +7,7 @@
   import Load from '$lib/app/Load.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+  import ShopSettings from './ShopSettings.svelte';
 
   let name = $state('');
   let organizers = $state<{ id: number; name: string }[]>([]);
@@ -59,6 +60,9 @@
           </form>
         </Card.Content>
       </Card.Root>
+      {#each organizers as organizer (organizer.id)}
+        <ShopSettings id={organizer.id} title={organizers.length === 1 ? 'Shop' : `Shop von ${organizer.name}`} />
+      {/each}
     {/snippet}
   </Load>
 </Page>

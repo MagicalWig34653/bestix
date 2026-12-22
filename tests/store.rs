@@ -95,6 +95,7 @@ async fn published_event(
         name: "Fachtag".into(),
         starts_at: "2099-03-13T09:00".into(),
         location: "Stadthalle".into(),
+        max_per_order: None,
         ticket_types: vec![TicketTypeInput {
             name: "Teilnahmekarte".into(),
             price_cents: 12900,
@@ -118,6 +119,8 @@ fn order(shop: &Shop, quantity: u32, email: &str) -> NewOrder {
         postal_code: "12345".into(),
         city: "Beispielstadt".into(),
         buyer_reference: String::new(),
+        company: String::new(),
+        newsletter: false,
         items: vec![(shop.ticket, quantity)],
     }
 }

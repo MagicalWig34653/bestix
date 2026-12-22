@@ -46,6 +46,11 @@ impl DataKey {
         })
     }
 
+    /// A further key for another purpose, the same in every replica.
+    pub fn derived(&self, purpose: &str) -> [u8; 32] {
+        mac(&self.lookup, purpose.as_bytes())
+    }
+
     /// Tells two keys apart without revealing either.
     pub fn fingerprint(&self) -> String {
         mac(&self.lookup, b"fingerprint")

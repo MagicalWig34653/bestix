@@ -116,3 +116,29 @@ Leitweg-ID und Anschrift des Käufers. Preise sind Bruttopreise: Netto wird je P
 Cent-Differenz steht als Rundungsbetrag da. Ohne vollständige Angaben des Veranstalters (Anschrift,
 Steuernummer, IBAN, Ansprechperson) gibt es keine bezahlten Bestellungen, weil eine Rechnung nicht mehr geändert
 wird. Herunterladen und die Eingabe dieser Angaben kommen mit den Ansichten für Bestellungen und Veranstalter.
+
+## 2026-12-22 · Shop unter eigener Domain oder unter der Adresse der Verwaltung
+Ein Programm für beides: Der Aufruf unter der eingetragenen Domain (Kopfzeile `Host`) zeigt den Shop des
+Veranstalters, sonst ist er unter `…/#/shop/<Nummer>` erreichbar. Kein zweiter Dienst, kein zweites Bauwerk.
+DNS und Zertifikat richtet der Betrieb im Proxy ein; „Domain prüfen“ liest nur nach (Namensauflösung und ein
+Abruf per https), deshalb braucht der Dienst dafür Zugriff nach außen.
+
+## 2026-12-22 · Bot-Schutz mit dem Kern von Torwache, plus Grenze je Adresse
+Wie beim Newsletter ist Torwache als Modul eingebaut (Rechenaufgabe, 15 Bit, einmal gültig, in der Datenbank
+entwertet). Zusätzlich höchstens 10 Bestellungen je Netzadresse in 15 Minuten, damit niemand das Kontingent durch
+Reservieren leert; gescheiterte Bestellungen zählen nicht. Kein Dienst eines Dritten, keine Cookies.
+
+## 2026-12-22 · Gäste bestellen nur in der Oberfläche
+Für die Bestellung im Shop gibt es kein MCP-Werkzeug: Sie ist der Weg von Käuferinnen und Käufern ohne Konto,
+ein Assistent hat die Rechte seiner Person. Einrichten, Prüfen und Höchstmenge gibt es in Oberfläche und MCP.
+
+## 2026-12-22 · Angaben im Shop
+Anschrift wird erst über 250 € (keine Kleinbetragsrechnung mehr) oder bei Bestellung als Firma verlangt. Eine
+Firma steht als „Firma (Person)“ auf der Rechnung. Freie Plätze werden nur unbezahlt reserviert, gezahlt wird per
+Überweisung (QR-Code auf der Bestätigungsseite).
+
+## 2026-12-22 · Bestätigung vorerst nur als Seite
+Ohne Mailversand zeigt die Bestätigungsseite Zahlungsangaben und die Rechnung als PDF; ihre Adresse ist der
+Zugang. Der Haken für Neuigkeiten wird nur gespeichert. Bestätigungsmail (auch für kostenlose Karten) und die
+Bestätigung der Neuigkeiten per Mail folgen mit dem Mailversand; vorher wird niemandem etwas geschickt.
+

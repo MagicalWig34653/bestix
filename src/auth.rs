@@ -138,7 +138,7 @@ pub mod brake {
     }
 
     /// An IPv6 client owns a whole /64, so that counts as one address.
-    pub(super) fn network(ip: &str) -> String {
+    pub(crate) fn network(ip: &str) -> String {
         match ip.parse::<std::net::Ipv6Addr>() {
             Ok(v6) if v6.to_ipv4_mapped().is_none() => {
                 let s = v6.segments();

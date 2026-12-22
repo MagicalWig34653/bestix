@@ -214,12 +214,22 @@ pub async fn of_order(
 ) -> Result<Vec<Invoice>> {
     let mut c = db.acquire().await?;
     let (organizer, _) = orders::scope(&mut c, actor, order).await?;
+    read(&mut c, key, organizer, order).await
+}
+
+/// The invoices of an order, for callers that have already decided who may see them.
+pub(crate) async fn read(
+    c: &mut MySqlConnection,
+    key: &DataKey,
+    organizer: u64,
+    order: u64,
+) -> Result<Vec<Invoice>> {
     let rows = sqlx::query(
         "SELECT i.number, i.kind, i.total_cents, o.number, DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), i.data \
          FROM invoices i LEFT JOIN invoices o ON o.id = i.cancels_id WHERE i.order_id = ? ORDER BY i.id",
     )
     .bind(order)
-    .fetch_all(&mut *c)
+    .fetch_all(c)
     .await?;
     rows.into_iter()
         .map(|r| {

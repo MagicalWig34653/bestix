@@ -13,6 +13,7 @@
   import People from './pages/People.svelte';
   import SettingsPage from './pages/Settings.svelte';
   import SetPassword from './pages/SetPassword.svelte';
+  import Shop from './shop/Shop.svelte';
 
   const pages = {
     '/': Overview,
@@ -37,6 +38,16 @@
     }
   }
   start();
+  // From the shop to the administration on the same address: its start-up has not run yet.
+  let inShop = app.route.startsWith('/shop/');
+  $effect(() => {
+    const now = app.route.startsWith('/shop/');
+    if (inShop && !now && app.shop === null) {
+      ready = false;
+      start();
+    }
+    inShop = now;
+  });
 
   const linkToken = $derived(app.route.startsWith('/set-password/') ? app.route.slice('/set-password/'.length) : '');
   // "new" or the number of an event.
@@ -55,7 +66,9 @@
     </Notice>
   </main>
 {:else if ready}
-  {#if linkToken}
+  {#if app.shop !== null || app.route.startsWith('/shop/')}
+    <Shop />
+  {:else if linkToken}
     {#key linkToken}<SetPassword token={linkToken} />{/key}
   {:else if !app.me}
     <Login />

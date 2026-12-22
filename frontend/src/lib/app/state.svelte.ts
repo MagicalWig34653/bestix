@@ -27,6 +27,8 @@ function storedOrganizer(): number {
 class App {
   name = $state('');
   me = $state<Me | null>(null);
+  /** Set on an organizer's own domain: this page is their shop. */
+  shop = $state<number | null>(null);
   route = $state(location.hash.slice(1) || '/');
   theme = $state<Theme>(storedTheme());
   private chosen = $state(storedOrganizer());
@@ -89,7 +91,11 @@ class App {
   }
 
   async start() {
-    this.rename((await api<{ app_name: string }>('/meta')).app_name);
+    const meta = await api<{ app_name: string; shop: number | null }>('/meta');
+    this.shop = meta.shop;
+    // Buyers have no account: the shop asks for nothing about one.
+    if (this.shop !== null || this.route.startsWith('/shop/')) return;
+    this.rename(meta.app_name);
     try {
       this.signedIn(await api<Me>('/me'));
     } catch (e) {

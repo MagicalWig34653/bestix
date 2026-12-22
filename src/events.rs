@@ -30,6 +30,9 @@ pub struct EventInput {
     pub starts_at: String,
     pub location: String,
     pub ticket_types: Vec<TicketTypeInput>,
+    /// Most tickets in one order.
+    #[serde(default)]
+    pub max_per_order: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,6 +65,7 @@ pub struct Event {
     pub starts_at: String,
     pub location: String,
     pub status: String,
+    pub max_per_order: u32,
     pub ticket_types: Vec<TicketType>,
 }
 
@@ -116,6 +120,7 @@ struct Clean<'a> {
     name: &'a str,
     starts_at: String,
     location: &'a str,
+    max_per_order: u32,
     ticket_types: Vec<(&'a str, u64, Option<u32>)>,
 }
 
@@ -127,6 +132,12 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
     )?;
     let starts_at = start_time(&input.starts_at)?;
     let location = text(&input.location, 200, "Bitte geben Sie den Ort an.")?;
+    let max_per_order = input.max_per_order.unwrap_or(10);
+    if !(1..=100).contains(&max_per_order) {
+        return Err(Error::Invalid(
+            "Die Höchstmenge je Bestellung liegt zwischen 1 und 100.",
+        ));
+    }
     if input.ticket_types.is_empty() || input.ticket_types.len() > 20 {
         return Err(Error::Invalid(
             "Eine Veranstaltung braucht 1 bis 20 Kartenarten.",
@@ -152,6 +163,7 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
         name,
         starts_at,
         location,
+        max_per_order,
         ticket_types,
     })
 }
@@ -197,10 +209,11 @@ pub async fn save(
                 return Err(Error::Invalid(PUBLISHED));
             }
             let event = clean(input)?;
-            sqlx::query("UPDATE events SET name = ?, starts_at = ?, location = ? WHERE id = ?")
+            sqlx::query("UPDATE events SET name = ?, starts_at = ?, location = ?, max_per_order = ? WHERE id = ?")
                 .bind(event.name)
                 .bind(&event.starts_at)
                 .bind(event.location)
+                .bind(event.max_per_order)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -223,12 +236,14 @@ pub async fn save(
                 .await?;
             exists.ok_or(Error::NotFound)?;
             let id = sqlx::query(
-                "INSERT INTO events (organizer_id, name, starts_at, location) VALUES (?, ?, ?, ?)",
+                "INSERT INTO events (organizer_id, name, starts_at, location, max_per_order) \
+                 VALUES (?, ?, ?, ?, ?)",
             )
             .bind(organizer_id)
             .bind(event.name)
             .bind(&event.starts_at)
             .bind(event.location)
+            .bind(event.max_per_order)
             .execute(&mut *tx)
             .await?
             .last_insert_id();
@@ -328,7 +343,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
     let mut c = db.acquire().await?;
     let (organizer_id, status) = head(&mut c, actor, id, false).await?;
     let row = sqlx::query(
-        "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location FROM events WHERE id = ?",
+        "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order FROM events WHERE id = ?",
     )
     .bind(id)
     .fetch_one(&mut *c)
@@ -347,6 +362,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
         name: row.try_get(0)?,
         starts_at: row.try_get(1)?,
         location: row.try_get(2)?,
+        max_per_order: row.try_get(3)?,
         ticket_types: types
             .into_iter()
             .map(|r| {
