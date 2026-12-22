@@ -21,6 +21,15 @@ set_env() { # KEY VALUE, keeps mode and order
   chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"
 }
 
+# 32 random bytes as hex.
+data_key() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+# Older installations have no key yet; an existing one is never replaced.
+ensure_data_key() {
+  [ -z "$(env_value BESTIX_DATA_KEY)" ] || return 0
+  set_env BESTIX_DATA_KEY "$(data_key)"
+  echo "Neuer Datenschlüssel in $ENV_FILE angelegt. Bitte getrennt von den Sicherungen aufbewahren."
+}
+
 image_name() { local i; i="${BESTIX_IMAGE:-$(env_value BESTIX_IMAGE)}"; echo "${i:-ghcr.io/magicalwig34653/bestix}"; }
 
 wait_ready() {
