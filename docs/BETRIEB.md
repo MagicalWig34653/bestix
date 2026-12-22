@@ -6,7 +6,7 @@ Ein Linux-Server (amd64 oder arm64) mit Docker und Docker Compose v2, `git`, und
 
 ## Einrichten
 ```bash
-git clone --branch deploy https://github.com/MagicalWig34653/bestix.git
+git clone --depth 1 --single-branch --branch deploy https://github.com/MagicalWig34653/bestix.git
 cd bestix
 deploy/compose/setup.sh
 ```
@@ -23,7 +23,7 @@ Zum Ausprobieren auf dem eigenen Rechner: `--public-url http://localhost:8080`.
 | Aufgabe | Befehl (im Ordner `bestix`) |
 |---|---|
 | Läuft alles? | `deploy/compose/healthcheck.sh` |
-| Neuen Stand holen | `git pull && deploy/compose/update.sh` |
+| Neuen Stand holen (samt neuen Betriebsskripten) | `deploy/compose/update.sh` |
 | Bestimmter Stand | `deploy/compose/update.sh --tag <kurzer Commit>` |
 | Zurück zum vorherigen Stand | `deploy/compose/update.sh --rollback` |
 | Sichern | `deploy/compose/backup.sh` (nach `backups/`) |
@@ -34,7 +34,21 @@ Zum Ausprobieren auf dem eigenen Rechner: `--public-url http://localhost:8080`.
 Vor jedem Wechsel des Stands sichert `update.sh` die Datenbank selbst. Sicherungen regelmäßig (z. B. per cron)
 und auf einen zweiten Ort kopieren ist Ihre Aufgabe.
 
+`update.sh` ohne Option holt zuerst die neuen Betriebsskripte, hält den Ordner klein (nur Branch `deploy`, ohne
+Geschichte; auch ein früher vollständig geklonter Ordner wird verkleinert) und startet dann den neuesten Stand.
+Eigene Änderungen oder Commits an den Betriebsdateien brechen das Update ab, `.env` und `backups/` bleiben.
+Installationen von vor dieser Funktion holen die Skripte einmalig mit `git pull && deploy/compose/update.sh`.
+
 ## Einstellungen
-In `.env` (danach `deploy/compose/update.sh --tag <aktueller Stand>`): öffentliche Adresse, Port, zusätzliche
-Proxy-Adressen (`BESTIX_TRUSTED_PROXIES`). Alles andere, auch der angezeigte Name, steht in der Oberfläche unter
-„Einstellungen“.
+Öffentliche Adresse, Port und zusätzliche Proxy-Adressen stehen in `.env`:
+```bash
+deploy/compose/settings.sh                                              # zeigen
+deploy/compose/settings.sh --set BESTIX_PUBLIC_URL=https://tickets.example.test
+deploy/compose/update.sh --redeploy                                     # wirksam machen
+```
+Vor jedem Speichern bleibt die bisherige Datei als `.env.bak.<Zeit>` erhalten. Alles andere, auch der angezeigte
+Name, steht in der Oberfläche unter „Einstellungen“.
+
+## Reverse-Proxy
+Beispiel für nginx: [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) (TLS, Weiterleitung auf
+`127.0.0.1:8080`, Bremse für Anmeldungen).

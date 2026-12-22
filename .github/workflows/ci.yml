@@ -56,6 +56,13 @@ jobs:
           path: test-results/screenshots
           retention-days: 3
 
+  # setup.sh, update.sh, rollback, settings.sh and the proxy example against the published images.
+  operator:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/operator-test.sh
+
   gitleaks:
     runs-on: ubuntu-24.04
     steps:

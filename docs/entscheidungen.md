@@ -37,5 +37,14 @@ nichts entfernen oder umbenennen, was der Vorgänger braucht.
 `restore.sh` ersetzt die Datenbank; die falsche Datei hätte sonst alles seit der letzten Sicherung gelöscht.
 `--no-backup` bleibt für den Fall, dass die Datenbank zum Sichern zu kaputt ist.
 
+## 2026-12-22 · update.sh holt die Betriebsskripte selbst
+Wie in newsletter-rs: ohne Option holt `update.sh` den Branch `deploy` ohne Geschichte, verkleinert den Ordner und
+startet sich mit den neuen Skripten neu; eigene Änderungen oder Commits brechen ab. `git pull` entfällt, damit es
+einen Weg gibt. Mit `--tag`, `--rollback` und `--redeploy` bleiben die Skripte, wie sie sind.
+
+## 2026-12-22 · settings.sh und nginx-Beispiel nur für das, was es gibt
+`settings.sh` ändert Adresse, Port und Proxy-Adressen. Menü, Passwortwechsel und Release-Kanäle der Vorlage fehlen:
+Bestix hat keine Releases, und die Datenbank-Passwörter erzeugt `setup.sh`. Kein Swarm, kein OAuth.
+
 ## 2026-12-22 · CI-Bildschirmfotos nur bei rotem Lauf, 3 Tage
 Der Speicher für GitHub-Actions-Artefakte ist knapp; bei grünem Lauf braucht sie niemand.
