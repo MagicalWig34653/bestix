@@ -39,3 +39,7 @@ nichts entfernen oder umbenennen, was der Vorgänger braucht.
 
 ## 2026-12-22 · CI-Bildschirmfotos nur bei rotem Lauf, 3 Tage
 Der Speicher für GitHub-Actions-Artefakte ist knapp; bei grünem Lauf braucht sie niemand.
+
+## 2026-12-22 · Icon: eigene Flächenfarben, kein Blau/Violett-Verlauf
+Vorgabe: keine typische KI-Standardfarbe. Drei Entwürfe mit Ticket-/Laden-Formen (Gelb/Schwarz, Kirschrot/Creme,
+Flaschengrün/Creme) liegen zur Auswahl vor; ins Repo kommt erst der gewählte.
