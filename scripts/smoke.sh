@@ -21,7 +21,8 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 docker run -d --platform "$platform" --name "$id-app" --network "$id" -p 127.0.0.1::8080 \
-  -e DATABASE_URL=mysql://root:smoke@db:3306/bestix -e BESTIX_PUBLIC_URL=http://localhost "$image" >/dev/null
+  -e DATABASE_URL=mysql://root:smoke@db:3306/bestix -e BESTIX_PUBLIC_URL=http://localhost \
+  -e BESTIX_DATA_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" "$image" >/dev/null
 url="http://127.0.0.1:$(docker port "$id-app" 8080 | head -1 | sed 's/.*://')"
 for _ in $(seq 1 90); do curl -fs "$url/ready" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "$url/ready" >/dev/null

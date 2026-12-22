@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as Alert from '$lib/components/ui/alert';
+  import Notice from './Notice.svelte';
   import * as Dialog from '$lib/components/ui/dialog';
   import { Button } from '$lib/components/ui/button';
   import type { Snippet } from 'svelte';
@@ -53,7 +53,7 @@
     <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
       {@render children?.()}
       {#if error}
-        <Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>
+        <Notice kind="error">{error}</Notice>
       {/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" class="min-h-11" onclick={() => (open = false)}>Abbrechen</Button>

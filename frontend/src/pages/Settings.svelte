@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as Alert from '$lib/components/ui/alert';
+  import Notice from '$lib/app/Notice.svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { api } from '$lib/api';
@@ -9,11 +9,14 @@
   import { app } from '$lib/app/state.svelte';
 
   let name = $state('');
+  let organizers = $state<{ id: number; name: string }[]>([]);
   let message = $state('');
   let error = $state('');
   const load = async () => {
     const settings = await api<{ app_name: string }>('/settings');
     name = settings.app_name;
+    organizers = await api<{ id: number; name: string }[]>('/organizers/all').catch(() => app.me?.organizers ?? []);
+    organizers = organizers.map((o) => ({ id: o.id, name: o.name }));
     return settings;
   };
 
@@ -22,6 +25,8 @@
     message = error = '';
     try {
       await api('/settings', 'PUT', { app_name: name });
+      for (const o of organizers) await api(`/organizers/${o.id}`, 'PUT', { name: o.name });
+      await app.refresh();
       name = name.trim();
       app.rename(name);
       message = 'Gespeichert.';
@@ -38,10 +43,18 @@
         <Card.Content>
           <form class="flex flex-col gap-4" onsubmit={save} novalidate>
             <Field id="app-name" label="Name des Systems" help="Steht oben im Menü, auf der Anmeldeseite und im Titel des Browsers." bind:value={name} />
-            {#if error}<Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>{/if}
+            {#each organizers as organizer (organizer.id)}
+              <Field
+                id="organizer-{organizer.id}"
+                label={organizers.length === 1 ? 'Veranstalter' : `Veranstalter ${organizer.id}`}
+                help="So heißt Ihre Organisation in der Verwaltung und später auf Rechnungen."
+                bind:value={organizer.name}
+              />
+            {/each}
+            {#if error}<Notice kind="error">{error}</Notice>{/if}
             <div class="flex items-center gap-3">
               <Button type="submit" class="min-h-11">Speichern</Button>
-              <span role="status">{message}</span>
+              {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
             </div>
           </form>
         </Card.Content>

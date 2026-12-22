@@ -48,6 +48,7 @@ export interface Me {
   name: string;
   group_ids: number[];
   rights: string[];
+  organizers: Organizer[];
   csrf: string;
   mcp_url: string;
 }
@@ -64,10 +65,14 @@ export interface Group {
   name: string;
   rights: string[];
   members: number;
+  organizer_id: number | null;
+  organizer_name: string | null;
 }
 export interface Right {
   id: string;
   label: string;
+  /** Whether a group of a single organizer may carry it. */
+  organizer: boolean;
 }
 export interface Token {
   id: number;
@@ -75,6 +80,53 @@ export interface Token {
   created_at: string;
   last_used_at: string | null;
 }
+
+export interface Organizer {
+  id: number;
+  name: string;
+  rights: string[];
+}
+export interface TicketType {
+  id: number;
+  name: string;
+  price_cents: number;
+  capacity: number | null;
+  sold: number;
+}
+export interface EventSummary {
+  id: number;
+  name: string;
+  starts_at: string;
+  location: string;
+  status: 'draft' | 'published';
+  sold: number;
+  capacity: number | null;
+}
+export interface EventDetail {
+  id: number;
+  organizer_id: number;
+  name: string;
+  starts_at: string;
+  location: string;
+  status: 'draft' | 'published';
+  ticket_types: TicketType[];
+}
+
+const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+export const formatPrice = (cents: number) => (cents === 0 ? 'kostenlos' : euro.format(cents / 100));
+/** "129", "129,50" or "1.290,00 €" in cents; null when it is no amount. */
+export function parsePrice(text: string): number | null {
+  const plain = text.replace(/[€\s]/g, '');
+  const match = plain.match(/^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/);
+  if (!match) return null;
+  return Number(match[1].replace(/\./g, '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+}
+const day = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+/** An event's start is the local time at its venue. */
+export const formatStart = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : `${day.format(date)}, ${value.slice(11, 16)} Uhr`;
+};
 
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 export const formatTime = (value: string) => dateTime.format(new Date(value));

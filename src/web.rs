@@ -1,12 +1,13 @@
 //! HTTP: JSON API for the interface, the MCP endpoint and the embedded web interface.
 
 use crate::accounts::{self, Actor, UserChange};
-use crate::auth::{self, Throttle};
+use crate::auth::{self, brake};
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::{mcp, settings};
+use crate::events::{self, EventInput};
+use crate::{mcp, organizers, settings};
 use axum::body::Body;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -26,16 +27,11 @@ struct Assets;
 pub struct App {
     pub db: MySqlPool,
     pub config: Config,
-    pub throttle: Throttle,
 }
 
 impl App {
     pub fn new(db: MySqlPool, config: Config) -> Arc<Self> {
-        Arc::new(Self {
-            db,
-            config,
-            throttle: Throttle::default(),
-        })
+        Arc::new(Self { db, config })
     }
 
     /// The same health report for the interface and MCP.
@@ -139,6 +135,7 @@ async fn me_json(app: &App, actor: &Actor, csrf: &str) -> Result<Value> {
     Ok(json!({
         "id": u.id, "email": u.email, "name": u.name, "group_ids": u.group_ids,
         "rights": actor.rights, "csrf": csrf,
+        "organizers": organizers::visible(&app.db, actor).await?,
         "mcp_url": format!("{}/mcp", app.config.public_url),
     }))
 }
@@ -168,14 +165,14 @@ async fn login(
     Json(body): Json<Login>,
 ) -> Result<Response> {
     let ip = client_ip(&app, peer, &headers);
-    app.throttle.attempt(&ip, &body.email)?;
+    brake::attempt(&app.db, &ip, &body.email).await?;
     let user_id = match accounts::check_login(&app.db, &body.email, &body.password).await {
         Err(Error::Invalid(m)) => {
             return Ok((StatusCode::UNAUTHORIZED, Json(json!({"error": m}))).into_response());
         }
         other => other?,
     };
-    app.throttle.succeeded(&ip, &body.email);
+    brake::succeeded(&app.db, &ip, &body.email).await?;
     let (token, csrf) = auth::start_session(&app.db, user_id).await?;
     let me = me_json(&app, &accounts::actor(&app.db, user_id).await?, &csrf).await?;
     Ok(([session_cookie(&app, &token, 30 * 24 * 3600)], Json(me)).into_response())
@@ -317,7 +314,7 @@ async fn groups(State(app): Shared, s: Signed) -> Answer {
 async fn rights(_: Signed) -> Json<Value> {
     let all: Vec<Value> = accounts::RIGHTS
         .iter()
-        .map(|(id, label)| json!({"id": id, "label": label}))
+        .map(|(id, label)| json!({"id": id, "label": label, "organizer": accounts::ORGANIZER_RIGHTS.contains(id)}))
         .collect();
     Json(json!(all))
 }
@@ -326,10 +323,14 @@ async fn rights(_: Signed) -> Json<Value> {
 struct GroupBody {
     name: String,
     rights: Vec<String>,
+    /// Only read when a group is created.
+    #[serde(default)]
+    organizer_id: Option<u64>,
 }
 
 async fn group_create(State(app): Shared, s: Signed, Json(b): Json<GroupBody>) -> Result<Response> {
-    let id = accounts::save_group(&app.db, &s.actor, None, &b.name, &b.rights).await?;
+    let id =
+        accounts::save_group(&app.db, &s.actor, None, &b.name, &b.rights, b.organizer_id).await?;
     Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
 }
 
@@ -339,12 +340,80 @@ async fn group_update(
     Path(id): Path<u64>,
     Json(b): Json<GroupBody>,
 ) -> Answer {
-    accounts::save_group(&app.db, &s.actor, Some(id), &b.name, &b.rights).await?;
+    accounts::save_group(&app.db, &s.actor, Some(id), &b.name, &b.rights, None).await?;
     ok()
 }
 
 async fn group_delete(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
     accounts::delete_group(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn organizer_list(State(app): Shared, s: Signed) -> Answer {
+    Ok(Json(json!(organizers::visible(&app.db, &s.actor).await?)))
+}
+
+/// Every organizer by name, for choosing where a new group applies.
+async fn organizer_names(State(app): Shared, s: Signed) -> Answer {
+    let all: Vec<Value> = organizers::all(&app.db, &s.actor)
+        .await?
+        .into_iter()
+        .map(|(id, name)| json!({"id": id, "name": name}))
+        .collect();
+    Ok(Json(json!(all)))
+}
+
+async fn organizer_update(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<Name>,
+) -> Answer {
+    organizers::rename(&app.db, &s.actor, id, &b.name).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct OfOrganizer {
+    organizer: u64,
+}
+
+async fn event_list(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    Ok(Json(json!(
+        events::list(&app.db, &s.actor, q.organizer).await?
+    )))
+}
+
+#[derive(Deserialize)]
+struct EventBody {
+    /// Only read when an event is created.
+    #[serde(default)]
+    organizer_id: u64,
+    #[serde(flatten)]
+    event: EventInput,
+}
+
+async fn event_create(State(app): Shared, s: Signed, Json(b): Json<EventBody>) -> Result<Response> {
+    let id = events::save(&app.db, &s.actor, b.organizer_id, None, &b.event).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
+}
+
+async fn event_read(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    Ok(Json(json!(events::get(&app.db, &s.actor, id).await?)))
+}
+
+async fn event_update(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<EventBody>,
+) -> Answer {
+    events::save(&app.db, &s.actor, b.organizer_id, Some(id), &b.event).await?;
+    ok()
+}
+
+async fn event_publish(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    events::publish(&app.db, &s.actor, id).await?;
     ok()
 }
 
@@ -444,6 +513,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/status", get(status))
         .route("/api/settings", get(settings_read).put(settings_save))
         .route("/api/rights", get(rights))
+        .route("/api/organizers", get(organizer_list))
+        .route("/api/organizers/all", get(organizer_names))
+        .route("/api/organizers/{id}", put(organizer_update))
+        .route("/api/events", get(event_list).post(event_create))
+        .route("/api/events/{id}", get(event_read).put(event_update))
+        .route("/api/events/{id}/publish", post(event_publish))
         .route("/api/users", get(users).post(user_create))
         .route("/api/users/{id}", put(user_update).delete(user_delete))
         .route("/api/users/{id}/password-link", post(user_link))

@@ -1,0 +1,407 @@
+//! Orders. A place is taken together with the order and freed exactly once, when the order expires or is
+//! cancelled. All of that is decided by single statements in the database, so any number of replicas can work
+//! on the same data. Lock order everywhere: order, then quotas (by id), then the invoice counter.
+
+use crate::accounts::{Actor, ORDERS_VIEW, PAYMENTS_MANAGE};
+use crate::auth;
+use crate::crypto::DataKey;
+use crate::error::{Error, Result};
+use crate::invoices::{self, Details, Line, Seller};
+use serde::Serialize;
+use sqlx::pool::PoolConnection;
+use sqlx::{Connection, MySql, MySqlConnection, MySqlPool, Row};
+use std::collections::BTreeMap;
+
+/// Days a place is held without payment.
+const RESERVATION_DAYS: u32 = 14;
+
+#[derive(Debug, Clone)]
+pub struct NewOrder {
+    pub event_id: u64,
+    pub name: String,
+    pub email: String,
+    pub address: String,
+    /// (ticket type, quantity)
+    pub items: Vec<(u64, u32)>,
+}
+
+pub struct Placed {
+    pub id: u64,
+    /// Secret for the buyer's order link; only its hash is stored.
+    pub token: String,
+    pub total_cents: u64,
+}
+
+#[derive(Serialize)]
+pub struct Order {
+    pub id: u64,
+    pub event_id: u64,
+    pub status: String,
+    pub buyer_name: String,
+    pub buyer_email: String,
+    pub buyer_address: String,
+    pub total_cents: u64,
+    pub reserved_until: String,
+}
+
+fn field<'a>(value: &'a str, max: usize, required: bool, message: &'static str) -> Result<&'a str> {
+    let value = value.trim();
+    if (required && value.is_empty())
+        || value.chars().count() > max
+        || value.chars().any(|c| c.is_control() && c != '\n')
+    {
+        return Err(Error::Invalid(message));
+    }
+    Ok(value)
+}
+
+/// A connection whose next transaction sees what others have committed. With the default isolation level,
+/// MariaDB refuses to change a row that another order changed in the meantime.
+async fn committed(db: &MySqlPool) -> Result<PoolConnection<MySql>> {
+    let mut c = db.acquire().await?;
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *c)
+        .await?;
+    Ok(c)
+}
+
+fn deadlock(e: &Error) -> bool {
+    matches!(e, Error::Database(sqlx::Error::Database(d)) if d.code().as_deref() == Some("40001"))
+}
+
+/// Places an order: takes the places, stores the encrypted buyer and issues the invoice, all or nothing.
+pub async fn place(db: &MySqlPool, key: &DataKey, new: NewOrder) -> Result<Placed> {
+    for _ in 0..4 {
+        match try_place(db, key, &new).await {
+            Err(e) if deadlock(&e) => continue,
+            other => return other,
+        }
+    }
+    try_place(db, key, &new).await
+}
+
+async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Placed> {
+    let name = field(&new.name, 100, true, "Bitte geben Sie Ihren Namen an.")?;
+    let email = new.email.trim();
+    let address = field(&new.address, 500, false, "Die Anschrift ist zu lang.")?;
+    if email.len() > 254
+        || email.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !email
+            .split_once('@')
+            .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+    {
+        return Err(Error::Invalid(
+            "Die E-Mail-Adresse sieht nicht richtig aus.",
+        ));
+    }
+    let mut wanted: BTreeMap<u64, u64> = BTreeMap::new();
+    for (ticket, quantity) in &new.items {
+        if *quantity == 0 {
+            return Err(Error::Invalid("Bitte wählen Sie mindestens eine Karte."));
+        }
+        *wanted.entry(*ticket).or_default() += u64::from(*quantity);
+    }
+    if wanted.is_empty() {
+        return Err(Error::Invalid("Bitte wählen Sie mindestens eine Karte."));
+    }
+
+    let mut c = committed(db).await?;
+    let mut tx = c.begin().await?;
+    let event = sqlx::query(
+        "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), max_per_order FROM events \
+         WHERE id = ? AND status = 'published' AND starts_at > UTC_TIMESTAMP() LOCK IN SHARE MODE",
+    )
+    .bind(new.event_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::Invalid(
+        "Für diese Veranstaltung gibt es gerade keine Karten.",
+    ))?;
+    let organizer: u64 = event.try_get(0)?;
+    let max: u32 = event.try_get(3)?;
+    if wanted.values().sum::<u64>() > u64::from(max) {
+        return Err(Error::Invalid(
+            "So viele Karten auf einmal sind nicht möglich.",
+        ));
+    }
+
+    let mut lines = Vec::new();
+    let mut ids = Vec::new();
+    let mut places: BTreeMap<u64, u64> = BTreeMap::new();
+    for (&ticket, &quantity) in &wanted {
+        let row = sqlx::query(
+            "SELECT quota_id, name, price_cents, tax_rate_bp FROM ticket_types WHERE id = ? AND event_id = ?",
+        )
+        .bind(ticket)
+        .bind(new.event_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::Invalid("Diese Karte gibt es nicht (mehr)."))?;
+        let quota: u64 = row.try_get(0)?;
+        *places.entry(quota).or_default() += quantity;
+        ids.push((ticket, quota));
+        lines.push(Line {
+            name: row.try_get(1)?,
+            quantity: quantity as u32,
+            unit_price_cents: row.try_get(2)?,
+            tax_rate_bp: row.try_get(3)?,
+        });
+    }
+    // Ascending quota ids, so two orders never wait for each other.
+    for (quota, quantity) in &places {
+        let done = sqlx::query(
+            "UPDATE quotas SET used = used + ? WHERE id = ? AND (capacity IS NULL OR used + ? <= capacity)",
+        )
+        .bind(quantity)
+        .bind(quota)
+        .bind(quantity)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() == 0 {
+            return Err(Error::Invalid(
+                "So viele Plätze sind nicht mehr frei (ausverkauft).",
+            ));
+        }
+    }
+    let total: u64 = lines
+        .iter()
+        .map(|l| l.unit_price_cents * u64::from(l.quantity))
+        .sum();
+    let token = auth::secret();
+    // Free tickets need neither payment nor invoice. The reservation ends the day before the event at the latest.
+    let status = if total == 0 { "paid" } else { "reserved" };
+    let id = sqlx::query(
+        "INSERT INTO orders (organizer_id, event_id, token_hash, status, buyer_name, buyer_email, buyer_address, \
+         email_lookup, total_cents, created_at, reserved_until, paid_at) \
+         SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), \
+         GREATEST(UTC_TIMESTAMP() + INTERVAL 1 HOUR, \
+                  LEAST(UTC_TIMESTAMP() + INTERVAL ? DAY, starts_at - INTERVAL 1 DAY)), \
+         IF(? = 'paid', UTC_TIMESTAMP(), NULL) FROM events WHERE id = ?",
+    )
+    .bind(organizer)
+    .bind(auth::digest(&token))
+    .bind(status)
+    .bind(key.encrypt(organizer, "buyer_name", name)?)
+    .bind(key.encrypt(organizer, "buyer_email", email)?)
+    .bind(key.encrypt(organizer, "buyer_address", address)?)
+    .bind(key.lookup(organizer, email).as_slice())
+    .bind(total)
+    .bind(RESERVATION_DAYS)
+    .bind(status)
+    .bind(new.event_id)
+    .execute(&mut *tx)
+    .await?
+    .last_insert_id();
+    for ((ticket, quota), line) in ids.iter().zip(&lines) {
+        sqlx::query(
+            "INSERT INTO order_items (order_id, ticket_type_id, quota_id, name, quantity, unit_price_cents, \
+             tax_rate_bp) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(ticket)
+        .bind(quota)
+        .bind(&line.name)
+        .bind(line.quantity)
+        .bind(line.unit_price_cents)
+        .bind(line.tax_rate_bp)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if total > 0 {
+        let seller: Seller = invoices::seller(&mut tx, organizer).await?;
+        let details = Details {
+            seller,
+            buyer_name: name.to_string(),
+            buyer_email: email.to_string(),
+            buyer_address: address.to_string(),
+            event_name: event.try_get(1)?,
+            event_starts_at: event.try_get(2)?,
+            lines,
+        };
+        invoices::issue(&mut tx, key, organizer, id, total as i64, &details).await?;
+    }
+    tx.commit().await?;
+    Ok(Placed {
+        id,
+        token,
+        total_cents: total,
+    })
+}
+
+/// Frees the places of an order whose status has just left "reserved" or "paid", and cancels its invoice.
+async fn release(c: &mut MySqlConnection, order: u64) -> Result<()> {
+    let places: Vec<(u64, i64)> = sqlx::query_as(
+        "SELECT quota_id, CAST(SUM(quantity) AS SIGNED) FROM order_items WHERE order_id = ? \
+         GROUP BY quota_id ORDER BY quota_id",
+    )
+    .bind(order)
+    .fetch_all(&mut *c)
+    .await?;
+    for (quota, quantity) in places {
+        sqlx::query("UPDATE quotas SET used = used - ? WHERE id = ?")
+            .bind(quantity)
+            .bind(quota)
+            .execute(&mut *c)
+            .await?;
+    }
+    invoices::cancel(c, order).await
+}
+
+/// Ends reservations past their deadline. Every replica may call this at any time.
+pub async fn expire_due(db: &MySqlPool) -> Result<u64> {
+    let due: Vec<u64> = sqlx::query_scalar(
+        "SELECT id FROM orders WHERE status = 'reserved' AND reserved_until < UTC_TIMESTAMP() ORDER BY id LIMIT 500",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut expired = 0;
+    for id in due {
+        match expire(db, id).await {
+            Ok(true) => expired += 1,
+            Ok(false) => {}
+            // Picked up again in the next run.
+            Err(e) if deadlock(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(expired)
+}
+
+async fn expire(db: &MySqlPool, id: u64) -> Result<bool> {
+    let mut c = committed(db).await?;
+    let mut tx = c.begin().await?;
+    let done = sqlx::query(
+        "UPDATE orders SET status = 'expired', closed_at = UTC_TIMESTAMP() \
+         WHERE id = ? AND status = 'reserved' AND reserved_until < UTC_TIMESTAMP()",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    release(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// (organizer, event) of an order the actor may see; otherwise it does not exist for them.
+pub(crate) async fn scope(c: &mut MySqlConnection, actor: &Actor, id: u64) -> Result<(u64, u64)> {
+    let (organizer, event): (u64, u64) =
+        sqlx::query_as("SELECT organizer_id, event_id FROM orders WHERE id = ?")
+            .bind(id)
+            .fetch_optional(c)
+            .await?
+            .ok_or(Error::NotFound)?;
+    if !actor.may(organizer, Some(event), ORDERS_VIEW) {
+        return Err(Error::NotFound);
+    }
+    Ok((organizer, event))
+}
+
+/// Records the payment of the full amount.
+pub async fn mark_paid(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
+    let mut c = committed(db).await?;
+    let mut tx = c.begin().await?;
+    let (organizer, event) = scope(&mut tx, actor, id).await?;
+    actor.require_in(organizer, Some(event), PAYMENTS_MANAGE)?;
+    let done = sqlx::query(
+        "UPDATE orders SET status = 'paid', paid_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'reserved'",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::Invalid("Diese Bestellung ist nicht mehr offen."));
+    }
+    sqlx::query(
+        "INSERT INTO payments (organizer_id, order_id, amount_cents, recorded_by, created_at) \
+         SELECT organizer_id, id, total_cents, ?, UTC_TIMESTAMP() FROM orders WHERE id = ?",
+    )
+    .bind(actor.user_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Cancels an open or paid order. A refund is transferred by hand.
+pub async fn cancel(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
+    let mut c = committed(db).await?;
+    let mut tx = c.begin().await?;
+    let (organizer, event) = scope(&mut tx, actor, id).await?;
+    actor.require_in(organizer, Some(event), PAYMENTS_MANAGE)?;
+    let done = sqlx::query(
+        "UPDATE orders SET status = 'cancelled', closed_at = UTC_TIMESTAMP() \
+         WHERE id = ? AND status IN ('reserved', 'paid')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::Invalid("Diese Bestellung ist schon beendet."));
+    }
+    release(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn read(c: &mut MySqlConnection, key: &DataKey, organizer: u64, id: u64) -> Result<Order> {
+    let r = sqlx::query(
+        "SELECT event_id, status, buyer_name, buyer_email, buyer_address, total_cents, \
+         DATE_FORMAT(reserved_until, '%Y-%m-%dT%TZ') FROM orders WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_one(c)
+    .await?;
+    Ok(Order {
+        id,
+        event_id: r.try_get(0)?,
+        status: r.try_get(1)?,
+        buyer_name: key.decrypt(organizer, "buyer_name", &r.try_get::<Vec<u8>, _>(2)?)?,
+        buyer_email: key.decrypt(organizer, "buyer_email", &r.try_get::<Vec<u8>, _>(3)?)?,
+        buyer_address: key.decrypt(organizer, "buyer_address", &r.try_get::<Vec<u8>, _>(4)?)?,
+        total_cents: r.try_get(5)?,
+        reserved_until: r.try_get(6)?,
+    })
+}
+
+pub async fn get(db: &MySqlPool, key: &DataKey, actor: &Actor, id: u64) -> Result<Order> {
+    let mut c = db.acquire().await?;
+    let (organizer, _) = scope(&mut c, actor, id).await?;
+    read(&mut c, key, organizer, id).await
+}
+
+/// The orders of one exactly named address; every call is logged. There is no listing or partial search.
+pub async fn by_email(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    organizer: u64,
+    email: &str,
+) -> Result<Vec<Order>> {
+    actor.require_in(organizer, None, ORDERS_VIEW)?;
+    let lookup = key.lookup(organizer, email);
+    let mut c = db.acquire().await?;
+    sqlx::query(
+        "INSERT INTO data_access_log (organizer_id, user_id, email_lookup, at) VALUES (?, ?, ?, UTC_TIMESTAMP())",
+    )
+    .bind(organizer)
+    .bind(actor.user_id)
+    .bind(lookup.as_slice())
+    .execute(&mut *c)
+    .await?;
+    let ids: Vec<u64> = sqlx::query_scalar(
+        "SELECT id FROM orders WHERE organizer_id = ? AND email_lookup = ? ORDER BY id",
+    )
+    .bind(organizer)
+    .bind(lookup.as_slice())
+    .fetch_all(&mut *c)
+    .await?;
+    let mut out = Vec::new();
+    for id in ids {
+        out.push(read(&mut c, key, organizer, id).await?);
+    }
+    Ok(out)
+}

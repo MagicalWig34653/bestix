@@ -557,7 +557,8 @@ async fn people_and_groups_have_a_full_lifecycle_with_rights() {
             .0,
         200
     );
-    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 1);
+    // The starting group and the four roles of the first organizer remain.
+    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -952,7 +953,10 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
         ("starts_at", json!("soon")),
         ("ticket_types", json!([])),
         ("ticket_types", json!([{"name": "", "price_cents": 1}])),
-        ("ticket_types", json!([{"name": "A", "price_cents": 100000000}])),
+        (
+            "ticket_types",
+            json!([{"name": "A", "price_cents": 100000000}]),
+        ),
     ] {
         let mut bad = fachtag(1);
         bad[field] = value;
@@ -970,30 +974,50 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
     assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 400);
     assert_eq!(a.call(Method::PUT, &path, change).await.0, 400);
     let list = a.get("/api/events?organizer=1").await.1;
-    let row = list.as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == id)
+        .unwrap();
     assert_eq!(row["status"], "published");
     assert_eq!(row["name"], "Fachtag Herbst");
     assert_eq!(row["capacity"], Value::Null);
     assert_eq!(row["sold"], 0);
 
     // The assistant does the same, and publishes only with the person's agreement.
-    let token = a.call(Method::POST, "/api/tokens", json!({"name": "a"})).await.1["token"]
+    let token = a
+        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .await
+        .1["token"]
         .as_str()
         .unwrap()
         .to_string();
     let (ok, out) = s.tool(&token, "event_save", fachtag(1)).await;
     assert!(ok, "{out}");
-    let id = serde_json::from_str::<Value>(&out).unwrap()["id"].as_u64().unwrap();
-    let (ok, out) = s.tool(&token, "event_publish", json!({"id": id, "confirm": false})).await;
+    let id = serde_json::from_str::<Value>(&out).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let (ok, out) = s
+        .tool(&token, "event_publish", json!({"id": id, "confirm": false}))
+        .await;
     assert!(!ok, "{out}");
-    let (ok, out) = s.tool(&token, "event_publish", json!({"id": id, "confirm": true})).await;
+    let (ok, out) = s
+        .tool(&token, "event_publish", json!({"id": id, "confirm": true}))
+        .await;
     assert!(ok, "{out}");
-    let (ok, out) = s.tool(&token, "events_list", json!({"organizer_id": 1})).await;
+    let (ok, out) = s
+        .tool(&token, "events_list", json!({"organizer_id": 1}))
+        .await;
     assert!(ok && out.contains("published"), "{out}");
     let (ok, out) = s.tool(&token, "event_read", json!({"id": id})).await;
     assert!(ok && out.contains("Teilnahmekarte"), "{out}");
     let (ok, out) = s
-        .tool(&token, "organizer_rename", json!({"id": 1, "name": "Akademie Beispielstadt"}))
+        .tool(
+            &token,
+            "organizer_rename",
+            json!({"id": 1, "name": "Akademie Beispielstadt"}),
+        )
         .await;
     assert!(ok, "{out}");
     let (ok, out) = s.tool(&token, "organizers_list", json!({})).await;
@@ -1037,7 +1061,13 @@ async fn roles_hold_only_within_their_organizer() {
     let first = a.call(Method::POST, "/api/events", fachtag(1)).await.1["id"].clone();
     let second = a.call(Method::POST, "/api/events", fachtag(2)).await.1["id"].clone();
 
-    let owner = invited(&s, &a, "two@example.test", &[group_id(&a, 2, "Inhaber").await]).await;
+    let owner = invited(
+        &s,
+        &a,
+        "two@example.test",
+        &[group_id(&a, 2, "Inhaber").await],
+    )
+    .await;
     assert_eq!(owner.me["rights"], json!([]));
     assert_eq!(owner.me["organizers"].as_array().unwrap().len(), 1);
     assert_eq!(owner.me["organizers"][0]["id"], 2);
@@ -1050,21 +1080,44 @@ async fn roles_hold_only_within_their_organizer() {
         assert_eq!(owner.call(method, &path, fachtag(1)).await.0, 404, "{path}");
     }
     assert_eq!(owner.get("/api/events?organizer=1").await.0, 403);
-    assert_eq!(owner.call(Method::POST, "/api/events", fachtag(1)).await.0, 403);
+    assert_eq!(
+        owner.call(Method::POST, "/api/events", fachtag(1)).await.0,
+        403
+    );
     // A draft cannot be moved to another organizer through a change.
     let moved = owner
         .call(Method::PUT, &format!("/api/events/{second}"), fachtag(1))
         .await;
     assert_eq!(moved.0, 200);
-    assert_eq!(a.get("/api/events?organizer=1").await.1.as_array().unwrap().len(), 1);
+    assert_eq!(
+        a.get("/api/events?organizer=1")
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
-    let reader = invited(&s, &a, "read@example.test", &[group_id(&a, 1, "Nur Lesen").await]).await;
+    let reader = invited(
+        &s,
+        &a,
+        "read@example.test",
+        &[group_id(&a, 1, "Nur Lesen").await],
+    )
+    .await;
     assert_eq!(reader.get("/api/events?organizer=1").await.0, 200);
-    assert_eq!(reader.call(Method::POST, "/api/events", fachtag(1)).await.0, 403);
+    assert_eq!(
+        reader.call(Method::POST, "/api/events", fachtag(1)).await.0,
+        403
+    );
     let publish = format!("/api/events/{first}/publish");
     assert_eq!(reader.call(Method::POST, &publish, json!({})).await.0, 403);
     assert_eq!(
-        reader.call(Method::PUT, "/api/organizers/1", json!({"name": "X"})).await.0,
+        reader
+            .call(Method::PUT, "/api/organizers/1", json!({"name": "X"}))
+            .await
+            .0,
         403
     );
 
@@ -1080,9 +1133,19 @@ async fn roles_hold_only_within_their_organizer() {
 
     // Who manages people but has no event rights can neither hand out a role nor take over its holder.
     let (_, made) = a
-        .call(Method::POST, "/api/groups", json!({"name": "Personal", "rights": ["users.manage"]}))
+        .call(
+            Method::POST,
+            "/api/groups",
+            json!({"name": "Personal", "rights": ["users.manage"]}),
+        )
         .await;
-    let staff = invited(&s, &a, "staff@example.test", &[made["id"].as_u64().unwrap()]).await;
+    let staff = invited(
+        &s,
+        &a,
+        "staff@example.test",
+        &[made["id"].as_u64().unwrap()],
+    )
+    .await;
     let grab = json!({"email": "new@example.test", "name": "New", "group_ids": [group_id(&a, 2, "Inhaber").await]});
     assert_eq!(staff.call(Method::POST, "/api/users", grab).await.0, 403);
     let link = format!("/api/users/{}/password-link", owner.me["id"]);
@@ -1101,8 +1164,19 @@ async fn three_replicas_share_sessions_and_the_login_brake() {
         csrf: a.csrf.clone(),
         me: Value::Null,
     };
-    assert_eq!(there.call(Method::POST, "/api/events", fachtag(1)).await.0, 201);
-    assert_eq!(a.get("/api/events?organizer=1").await.1.as_array().unwrap().len(), 1);
+    assert_eq!(
+        there.call(Method::POST, "/api/events", fachtag(1)).await.0,
+        201
+    );
+    assert_eq!(
+        a.get("/api/events?organizer=1")
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     for n in 0..10 {
         let at = [&s, &two, &three][n % 3];
         assert_eq!(

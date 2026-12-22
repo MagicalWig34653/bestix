@@ -64,6 +64,7 @@ set_env BESTIX_PUBLIC_URL "${PUBLIC_URL%/}"
 set_env BESTIX_PORT "$PORT"
 set_env MARIADB_PASSWORD "$(random)"
 set_env MARIADB_ROOT_PASSWORD "$(random)"
+set_env BESTIX_DATA_KEY "$(data_key)"
 
 unfinished() {
   status=$?

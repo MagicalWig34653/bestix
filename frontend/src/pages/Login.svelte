@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as Alert from '$lib/components/ui/alert';
+  import Notice from '$lib/app/Notice.svelte';
   import { Button } from '$lib/components/ui/button';
   import { api, type Me } from '$lib/api';
   import AuthFrame from '$lib/app/AuthFrame.svelte';
@@ -29,7 +29,7 @@
   <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
     <Field id="email" label="E-Mail-Adresse" type="email" autocomplete="username" bind:value={email} />
     <Field id="password" label="Passwort" type="password" autocomplete="current-password" bind:value={password} />
-    {#if error}<Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>{/if}
+    {#if error}<Notice kind="error">{error}</Notice>{/if}
     <Button type="submit" class="min-h-11" disabled={busy}>Anmelden</Button>
     <p class="m-0 text-sm text-muted-foreground">
       Passwort vergessen? Wer Personen verwaltet, kann Ihnen einen neuen Link geben.

@@ -25,13 +25,15 @@ if [ -z "${TEST_DATABASE_URL:-}" ]; then
 fi
 
 [ -f frontend/dist/index.html ] || (cd frontend && npm ci --no-audit --no-fund && npm run build)
-cargo test --features e2e --test e2e
+cargo test --features e2e --test e2e --test store
 cargo build
 
 # A fresh database for the browser run.
 name="browser_$$"
 cargo run --quiet --example create_database -- "$name"
 port="${E2E_PORT:-$((20000 + RANDOM % 20000))}"
+BESTIX_DATA_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+export BESTIX_DATA_KEY
 export DATABASE_URL="$TEST_DATABASE_URL/$name" BESTIX_LISTEN="127.0.0.1:$port" BESTIX_PUBLIC_URL="http://127.0.0.1:$port"
 RUST_LOG=warn target/debug/bestix &
 app=$!

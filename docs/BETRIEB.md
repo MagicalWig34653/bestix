@@ -39,6 +39,16 @@ Geschichte; auch ein früher vollständig geklonter Ordner wird verkleinert) und
 Eigene Änderungen oder Commits an den Betriebsdateien brechen das Update ab, `.env` und `backups/` bleiben.
 Installationen von vor dieser Funktion holen die Skripte einmalig mit `git pull && deploy/compose/update.sh`.
 
+## Datenschlüssel
+Käuferdaten liegen verschlüsselt in der Datenbank. Der Schlüssel steht als `BESTIX_DATA_KEY` in `.env`
+(`setup.sh` erzeugt ihn, `update.sh` legt ihn bei älteren Installationen an); alternativ liest der Dienst ihn aus
+der Datei in `BESTIX_DATA_KEY_FILE` (Container-Secret). **Ohne den Schlüssel sind die Daten verloren.** Bewahren
+Sie eine Kopie getrennt von den Sicherungen auf. Mit einem anderen Schlüssel startet der Dienst nicht.
+
+Einen weiteren Veranstalter legt an, wer den Server betreibt:
+`deploy/compose/admin.sh` gilt nur für Personen, daher
+`docker compose --env-file .env -f deploy/compose/compose.yaml exec app /usr/local/bin/bestix organizer create --name "Name"`.
+
 ## Einstellungen
 Öffentliche Adresse, Port und zusätzliche Proxy-Adressen stehen in `.env`:
 ```bash

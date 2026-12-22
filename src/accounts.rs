@@ -12,11 +12,25 @@ use std::collections::BTreeSet;
 pub const USERS_MANAGE: &str = "users.manage";
 pub const SETTINGS_MANAGE: &str = "settings.manage";
 
+pub const EVENTS_VIEW: &str = "events.view";
+pub const EVENTS_MANAGE: &str = "events.manage";
+pub const ORDERS_VIEW: &str = "orders.view";
+pub const PAYMENTS_MANAGE: &str = "payments.manage";
+
 /// All rights with their label for people.
 pub const RIGHTS: &[(&str, &str)] = &[
     (USERS_MANAGE, "Personen und Gruppen verwalten"),
     (SETTINGS_MANAGE, "Einstellungen ändern"),
+    (EVENTS_VIEW, "Veranstaltungen ansehen"),
+    (EVENTS_MANAGE, "Veranstaltungen und Karten verwalten"),
+    (ORDERS_VIEW, "Bestellungen ansehen"),
+    (PAYMENTS_MANAGE, "Zahlungen, Rechnungen und Storno"),
 ];
+
+/// The rights a role of one organizer may carry; the others concern the whole system.
+pub const ORGANIZER_RIGHTS: &[&str] = &[EVENTS_VIEW, EVENTS_MANAGE, ORDERS_VIEW, PAYMENTS_MANAGE];
+
+const NO_RIGHT: &str = "Dafür fehlt Ihnen das Recht. Wer Personen verwaltet, kann es vergeben.";
 
 const TOO_MUCH: &str = "Dafür brauchen Sie selbst mindestens dieselben Rechte.";
 const OWN_RIGHT: &str =
@@ -28,7 +42,17 @@ const LAST_MANAGER: &str =
 #[derive(Debug, Clone)]
 pub struct Actor {
     pub user_id: u64,
+    /// Rights from groups without organizer: they hold everywhere.
     pub rights: BTreeSet<String>,
+    /// Rights from roles of one organizer, or of one of its events.
+    pub grants: Vec<Grant>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Grant {
+    pub organizer_id: u64,
+    pub event_id: Option<u64>,
+    pub right: String,
 }
 
 impl Actor {
@@ -36,20 +60,64 @@ impl Actor {
         if self.rights.contains(right) {
             Ok(())
         } else {
-            Err(Error::Forbidden(
-                "Dafür fehlt Ihnen das Recht. Wer Personen verwaltet, kann es vergeben.",
-            ))
+            Err(Error::Forbidden(NO_RIGHT))
         }
     }
 
-    fn covers(&self, rights: &BTreeSet<String>) -> Result<()> {
-        if rights.is_subset(&self.rights) {
+    /// Whether the right holds for this organizer, and for this event if one is named.
+    pub fn may(&self, organizer_id: u64, event_id: Option<u64>, right: &str) -> bool {
+        self.rights.contains(right)
+            || self.grants.iter().any(|g| {
+                g.organizer_id == organizer_id
+                    && g.right == right
+                    && (g.event_id.is_none() || g.event_id == event_id)
+            })
+    }
+
+    pub fn require_in(&self, organizer_id: u64, event_id: Option<u64>, right: &str) -> Result<()> {
+        if self.may(organizer_id, event_id, right) {
+            Ok(())
+        } else {
+            Err(Error::Forbidden(NO_RIGHT))
+        }
+    }
+
+    /// The organizer rights held anywhere within this organizer, also for single events.
+    pub fn rights_within(&self, organizer_id: u64) -> Vec<&'static str> {
+        ORGANIZER_RIGHTS
+            .iter()
+            .copied()
+            .filter(|right| {
+                self.rights.contains(*right)
+                    || self
+                        .grants
+                        .iter()
+                        .any(|g| g.organizer_id == organizer_id && g.right == *right)
+            })
+            .collect()
+    }
+
+    /// Whether the right is held at all, for showing what a person can reach.
+    pub fn has_anywhere(&self, right: &str) -> bool {
+        self.rights.contains(right) || self.grants.iter().any(|g| g.right == right)
+    }
+
+    /// Nobody hands out or takes away more than they have, in the place where it applies.
+    fn covers(&self, scope: Scope, rights: &BTreeSet<String>) -> Result<()> {
+        let held = rights.iter().all(|right| match scope.0 {
+            Some(organizer) => self.may(organizer, scope.1, right),
+            None => self.rights.contains(right),
+        });
+        if held {
             Ok(())
         } else {
             Err(Error::Forbidden(TOO_MUCH))
         }
     }
 }
+
+/// (organizer, event) a group applies to.
+type Scope = (Option<u64>, Option<u64>);
 
 #[derive(Serialize)]
 pub struct User {
@@ -68,6 +136,9 @@ pub struct Group {
     pub name: String,
     pub rights: Vec<String>,
     pub members: i64,
+    /// Set for a role of one organizer.
+    pub organizer_id: Option<u64>,
+    pub organizer_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -88,7 +159,7 @@ async fn rights_in(
 ) -> std::result::Result<BTreeSet<String>, sqlx::Error> {
     let rows: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT r.right_name FROM user_group_members m JOIN user_group_rights r ON r.group_id = m.group_id \
-         WHERE m.user_id = ?",
+         JOIN user_groups g ON g.id = m.group_id WHERE m.user_id = ? AND g.organizer_id IS NULL",
     )
     .bind(user_id)
     .fetch_all(c)
@@ -96,11 +167,40 @@ async fn rights_in(
     Ok(rows.into_iter().collect())
 }
 
+async fn grants_of(c: &mut MySqlConnection, user_id: u64) -> Result<Vec<Grant>> {
+    let rows: Vec<(u64, Option<u64>, String)> = sqlx::query_as(
+        "SELECT g.organizer_id, g.event_id, r.right_name FROM user_group_members m \
+         JOIN user_groups g ON g.id = m.group_id JOIN user_group_rights r ON r.group_id = g.id \
+         WHERE m.user_id = ? AND g.organizer_id IS NOT NULL",
+    )
+    .bind(user_id)
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(organizer_id, event_id, right)| Grant {
+            organizer_id,
+            event_id,
+            right,
+        })
+        .collect())
+}
+
 pub async fn actor(db: &MySqlPool, user_id: u64) -> Result<Actor> {
     Ok(Actor {
         user_id,
         rights: rights_of(db, user_id).await?,
+        grants: grants_of(&mut *db.acquire().await?, user_id).await?,
     })
+}
+
+async fn scope_of(c: &mut MySqlConnection, group_id: u64) -> Result<Option<Scope>> {
+    Ok(
+        sqlx::query_as("SELECT organizer_id, event_id FROM user_groups WHERE id = ?")
+            .bind(group_id)
+            .fetch_optional(c)
+            .await?,
+    )
 }
 
 pub async fn user(db: &MySqlPool, id: u64) -> Result<User> {
@@ -198,7 +298,8 @@ async fn require_manager_left(c: &mut MySqlConnection, actor: &Actor) -> Result<
     let n: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM users u WHERE NOT u.disabled AND u.password_hash IS NOT NULL AND EXISTS \
          (SELECT 1 FROM user_group_members m JOIN user_group_rights r ON r.group_id = m.group_id \
-          WHERE m.user_id = u.id AND r.right_name = ?)",
+          JOIN user_groups g ON g.id = m.group_id \
+          WHERE m.user_id = u.id AND r.right_name = ? AND g.organizer_id IS NULL)",
     )
     .bind(USERS_MANAGE)
     .fetch_one(c)
@@ -225,13 +326,11 @@ async fn set_groups(
             .await?;
     let current: BTreeSet<u64> = current.into_iter().collect();
     for group in wanted.symmetric_difference(&current) {
-        let exists: Option<u64> = sqlx::query_scalar("SELECT id FROM user_groups WHERE id = ?")
-            .bind(group)
-            .fetch_optional(&mut *c)
-            .await?;
-        exists.ok_or(Error::Invalid("Diese Gruppe gibt es nicht (mehr)."))?;
+        let scope = scope_of(c, *group)
+            .await?
+            .ok_or(Error::Invalid("Diese Gruppe gibt es nicht (mehr)."))?;
         if let Some(actor) = actor {
-            actor.covers(&group_rights(c, *group).await?)?;
+            actor.covers(scope, &group_rights(c, *group).await?)?;
         }
     }
     sqlx::query("DELETE FROM user_group_members WHERE user_id = ?")
@@ -352,7 +451,16 @@ async fn target(c: &mut MySqlConnection, actor: &Actor, id: u64) -> Result<()> {
         .fetch_optional(&mut *c)
         .await?;
     exists.ok_or(Error::NotFound)?;
-    actor.covers(&rights_in(c, id).await?)
+    let groups: Vec<u64> =
+        sqlx::query_scalar("SELECT group_id FROM user_group_members WHERE user_id = ?")
+            .bind(id)
+            .fetch_all(&mut *c)
+            .await?;
+    for group in groups {
+        let scope = scope_of(c, group).await?.ok_or(Error::NotFound)?;
+        actor.covers(scope, &group_rights(c, group).await?)?;
+    }
+    Ok(())
 }
 
 pub async fn delete_user(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
@@ -418,9 +526,10 @@ pub async fn cli_create_user(
 
 /// A group that carries every right; created again if someone narrowed all of them.
 async fn full_group(c: &mut MySqlConnection) -> Result<u64> {
-    let ids: Vec<u64> = sqlx::query_scalar("SELECT id FROM user_groups ORDER BY id")
-        .fetch_all(&mut *c)
-        .await?;
+    let ids: Vec<u64> =
+        sqlx::query_scalar("SELECT id FROM user_groups WHERE organizer_id IS NULL ORDER BY id")
+            .fetch_all(&mut *c)
+            .await?;
     for id in ids {
         if group_rights(c, id).await?.len() >= RIGHTS.len() {
             return Ok(id);
@@ -565,8 +674,9 @@ pub async fn change_password(
 pub async fn groups(db: &MySqlPool, actor: &Actor) -> Result<Vec<Group>> {
     actor.require(USERS_MANAGE)?;
     let rows = sqlx::query(
-        "SELECT g.id, g.name, (SELECT COUNT(*) FROM user_group_members m WHERE m.group_id = g.id) \
-         FROM user_groups g ORDER BY g.name",
+        "SELECT g.id, g.name, (SELECT COUNT(*) FROM user_group_members m WHERE m.group_id = g.id), \
+         g.organizer_id, o.name FROM user_groups g LEFT JOIN organizers o ON o.id = g.organizer_id \
+         ORDER BY o.name, g.name",
     )
     .fetch_all(db)
     .await?;
@@ -578,19 +688,23 @@ pub async fn groups(db: &MySqlPool, actor: &Actor) -> Result<Vec<Group>> {
             id,
             name: r.try_get(1)?,
             members: r.try_get(2)?,
+            organizer_id: r.try_get(3)?,
+            organizer_name: r.try_get(4)?,
             rights: group_rights(&mut c, id).await?.into_iter().collect(),
         });
     }
     Ok(out)
 }
 
-/// Creates (`id` none) or changes a group.
+/// Creates (`id` none) or changes a group. A new group applies to `organizer_id`, or everywhere without one;
+/// where an existing group applies does not change.
 pub async fn save_group(
     db: &MySqlPool,
     actor: &Actor,
     id: Option<u64>,
     name: &str,
     rights: &[String],
+    organizer_id: Option<u64>,
 ) -> Result<u64> {
     actor.require(USERS_MANAGE)?;
     let name = clean_name(name, 64)?;
@@ -601,23 +715,32 @@ pub async fn save_group(
     {
         return Err(Error::Invalid("Dieses Recht gibt es nicht."));
     }
-    actor.covers(&rights)?;
     let mut tx = db.begin().await?;
     lock(&mut tx).await?;
+    let scope = match id {
+        Some(id) => scope_of(&mut tx, id).await?.ok_or(Error::NotFound)?,
+        None => (organizer_id, None),
+    };
+    if scope.0.is_some()
+        && rights
+            .iter()
+            .any(|r| !ORGANIZER_RIGHTS.contains(&r.as_str()))
+    {
+        return Err(Error::Invalid(
+            "Eine Gruppe für einen Veranstalter kann nur dessen Rechte enthalten, keine für das ganze System.",
+        ));
+    }
+    actor.covers(scope, &rights)?;
     let id = match id {
-        None => sqlx::query("INSERT INTO user_groups (name) VALUES (?)")
+        None => sqlx::query("INSERT INTO user_groups (name, organizer_id) VALUES (?, ?)")
             .bind(name)
+            .bind(organizer_id)
             .execute(&mut *tx)
             .await
             .map_err(|e| taken(e, NAME_TAKEN))?
             .last_insert_id(),
         Some(id) => {
-            let exists: Option<u64> = sqlx::query_scalar("SELECT id FROM user_groups WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-            exists.ok_or(Error::NotFound)?;
-            actor.covers(&group_rights(&mut tx, id).await?)?;
+            actor.covers(scope, &group_rights(&mut tx, id).await?)?;
             sqlx::query("UPDATE user_groups SET name = ? WHERE id = ?")
                 .bind(name)
                 .bind(id)
@@ -647,7 +770,8 @@ pub async fn delete_group(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> 
     actor.require(USERS_MANAGE)?;
     let mut tx = db.begin().await?;
     lock(&mut tx).await?;
-    actor.covers(&group_rights(&mut tx, id).await?)?;
+    let scope = scope_of(&mut tx, id).await?.ok_or(Error::NotFound)?;
+    actor.covers(scope, &group_rights(&mut tx, id).await?)?;
     let done = sqlx::query("DELETE FROM user_groups WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)

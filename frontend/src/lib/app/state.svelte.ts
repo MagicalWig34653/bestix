@@ -3,6 +3,7 @@ import { api, setCsrf, whenSignedOut, type Me } from '$lib/api';
 
 export type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = 'bestix-theme';
+const ORGANIZER_KEY = 'bestix-organizer';
 const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
 
 function storedTheme(): Theme {
@@ -15,11 +16,42 @@ function storedTheme(): Theme {
   return 'system';
 }
 
+function storedOrganizer(): number {
+  try {
+    return Number(localStorage.getItem(ORGANIZER_KEY) ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 class App {
   name = $state('');
   me = $state<Me | null>(null);
   route = $state(location.hash.slice(1) || '/');
   theme = $state<Theme>(storedTheme());
+  private chosen = $state(storedOrganizer());
+  /** Whose events are shown. */
+  organizer = $derived(this.me?.organizers.find((o) => o.id === this.chosen) ?? this.me?.organizers[0] ?? null);
+  /** A sentence for the next page, e.g. after publishing. */
+  flash = $state('');
+
+  chooseOrganizer(id: number) {
+    this.chosen = id;
+    try {
+      localStorage.setItem(ORGANIZER_KEY, String(id));
+    } catch {
+      /* only for this page then */
+    }
+  }
+
+  /** Whether the right holds for the chosen organizer. */
+  may(right: string) {
+    return this.organizer?.rights.includes(right) ?? false;
+  }
+
+  async refresh() {
+    this.signedIn(await api<Me>('/me'));
+  }
 
   constructor() {
     window.addEventListener('hashchange', () => (this.route = location.hash.slice(1) || '/'));

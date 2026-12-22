@@ -2,10 +2,13 @@
 //! web interface, with the rights of the token's owner. To add a tool: one entry in `TOOLS`, one arm in `call`.
 //! Protocol handling follows newsletter-rs (MIT, see NOTICE).
 
-use crate::accounts::{self, Actor, SETTINGS_MANAGE, USERS_MANAGE, UserChange};
+use crate::accounts::{
+    self, Actor, EVENTS_MANAGE, EVENTS_VIEW, SETTINGS_MANAGE, USERS_MANAGE, UserChange,
+};
 use crate::error::{Error, Result};
-use crate::settings;
+use crate::events::{self, EventInput};
 use crate::web::App;
+use crate::{organizers, settings};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -56,6 +59,48 @@ const TOOLS: &[Tool] = &[
         name: "token_revoke",
         right: None,
         description: "Revoke an own access token. Ask the person first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "organizers_list",
+        right: None,
+        description: "Organizers this person works for, with rights.",
+        params: "{}",
+        required: &[],
+    },
+    Tool {
+        name: "organizer_rename",
+        right: Some(SETTINGS_MANAGE),
+        description: "Change the name of an organizer.",
+        params: r#"{"id":{"type":"integer"},"name":{"type":"string"}}"#,
+        required: &["id", "name"],
+    },
+    Tool {
+        name: "events_list",
+        right: Some(EVENTS_VIEW),
+        description: "Events of an organizer with status, sold places and capacity.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "event_read",
+        right: Some(EVENTS_VIEW),
+        description: "One event with its ticket types. Prices are in cents.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "event_save",
+        right: Some(EVENTS_MANAGE),
+        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited.",
+        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"}},"required":["name","price_cents"]}}}"#,
+        required: &["name", "starts_at", "location", "ticket_types"],
+    },
+    Tool {
+        name: "event_publish",
+        right: Some(EVENTS_MANAGE),
+        description: "Publish a draft, which puts it on sale. Ask the person first.",
         params: CONFIRM,
         required: &["id", "confirm"],
     },
@@ -118,8 +163,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "group_save",
         right: Some(USERS_MANAGE),
-        description: "Create a group, or change it when id is given.",
-        params: r#"{"id":{"type":"integer"},"name":{"type":"string"},"rights":{"type":"array","items":{"type":"string"}}}"#,
+        description: "Create a group, or change it when id is given. With organizer_id a new group is a role of that organizer only.",
+        params: r#"{"id":{"type":"integer"},"name":{"type":"string"},"rights":{"type":"array","items":{"type":"string"}},"organizer_id":{"type":"integer"}}"#,
         required: &["name", "rights"],
     },
     Tool {
@@ -169,7 +214,7 @@ pub async fn handle(app: &App, actor: &Actor, message: &Value) -> Option<Value> 
 fn visible<'a>(actor: &'a Actor) -> impl Iterator<Item = &'static Tool> + 'a {
     TOOLS
         .iter()
-        .filter(|t| t.right.is_none_or(|r| actor.rights.contains(r)))
+        .filter(|t| t.right.is_none_or(|r| actor.has_anywhere(r)))
 }
 
 fn list(actor: &Actor) -> Vec<Value> {
@@ -233,6 +278,26 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             accounts::revoke_token(db, actor.user_id, number(a, "id")?).await?;
             json!({"ok": true})
         }
+        "organizers_list" => json!(organizers::visible(db, actor).await?),
+        "organizer_rename" => {
+            organizers::rename(db, actor, number(a, "id")?, text(a, "name")?).await?;
+            json!({"ok": true})
+        }
+        "events_list" => json!(events::list(db, actor, number(a, "organizer_id")?).await?),
+        "event_read" => json!(events::get(db, actor, number(a, "id")?).await?),
+        "event_save" => {
+            let input = EventInput::deserialize(a)
+                .map_err(|_| Error::Invalid("Eine Angabe fehlt oder hat die falsche Art."))?;
+            let id: Option<u64> = optional(a, "id")?;
+            let organizer = optional(a, "organizer_id")?.unwrap_or_default();
+            let id = events::save(db, actor, organizer, id, &input).await?;
+            json!({"id": id})
+        }
+        "event_publish" => {
+            confirmed(a)?;
+            events::publish(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
         "settings_read" => json!({"app_name": settings::app_name(db).await?}),
         "settings_save" => {
             settings::set_app_name(db, actor, text(a, "app_name")?).await?;
@@ -272,13 +337,20 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "groups_list" => json!({
             "groups": accounts::groups(db, actor).await?,
-            "rights": accounts::RIGHTS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
+            "rights": accounts::RIGHTS.iter().map(|(id, label)| json!({"id": id, "label": label, "organizer": accounts::ORGANIZER_RIGHTS.contains(id)})).collect::<Vec<_>>(),
         }),
         "group_save" => {
             let rights: Vec<String> = serde_json::from_value(a["rights"].clone())
                 .map_err(|_| Error::Invalid("Die Rechte fehlen."))?;
-            let id = accounts::save_group(db, actor, optional(a, "id")?, text(a, "name")?, &rights)
-                .await?;
+            let id = accounts::save_group(
+                db,
+                actor,
+                optional(a, "id")?,
+                text(a, "name")?,
+                &rights,
+                optional(a, "organizer_id")?,
+            )
+            .await?;
             json!({"id": id})
         }
         "group_delete" => {

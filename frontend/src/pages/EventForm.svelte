@@ -1,0 +1,192 @@
+<script lang="ts">
+  import { ArrowLeft, Plus, Trash2 } from '@lucide/svelte';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { api, formatPrice, formatStart, parsePrice, type EventDetail } from '$lib/api';
+  import Field from '$lib/app/Field.svelte';
+  import FormDialog from '$lib/app/FormDialog.svelte';
+  import Load from '$lib/app/Load.svelte';
+  import Notice from '$lib/app/Notice.svelte';
+  import Page from '$lib/app/Page.svelte';
+  import { app } from '$lib/app/state.svelte';
+
+  // A new event (`id` null), a draft to finish, or a published one to read.
+  let { id }: { id: number | null } = $props();
+
+  interface Row {
+    key: number;
+    name: string;
+    price: string;
+    places: string;
+  }
+  let next = 0;
+  const row = (name = '', price = '', places = ''): Row => ({ key: next++, name, price, places });
+
+  // The number of an event once it exists, so a second try changes it instead of creating another one.
+  // svelte-ignore state_referenced_locally
+  let saved = $state(id);
+  let status = $state<'draft' | 'published'>('draft');
+  let name = $state('');
+  let startsAt = $state('');
+  let location_ = $state('');
+  let rows = $state<Row[]>([row('Teilnahmekarte')]);
+  let error = $state('');
+  let message = $state('');
+  let busy = $state(false);
+  let confirmOpen = $state(false);
+
+  const editable = $derived(status === 'draft' && app.may('events.manage'));
+  const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
+
+  async function load() {
+    if (id === null) return true;
+    const event = await api<EventDetail>(`/events/${id}`);
+    status = event.status;
+    name = event.name;
+    startsAt = event.starts_at;
+    location_ = event.location;
+    rows = event.ticket_types.map((t) =>
+      row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? ''),
+    );
+    return true;
+  }
+
+  /** What is sent, or the sentence that says what is missing. */
+  function body() {
+    const ticket_types = rows.map((r) => {
+      const price_cents = parsePrice(r.price);
+      if (price_cents === null) throw new Error('Bitte geben Sie jeder Kartenart einen Preis, z. B. 129 oder 129,50.');
+      const places = r.places.trim();
+      if (places && !/^\d{1,6}$/.test(places)) throw new Error('Bitte geben Sie die Plätze als ganze Zahl an.');
+      return { name: r.name, price_cents, capacity: places ? Number(places) : null };
+    });
+    return { organizer_id: app.organizer!.id, name, starts_at: startsAt, location: location_, ticket_types };
+  }
+
+  async function save() {
+    if (saved === null) saved = (await api<{ id: number }>('/events', 'POST', body())).id;
+    else await api(`/events/${saved}`, 'PUT', body());
+  }
+
+  async function saveDraft() {
+    if (busy) return;
+    busy = true;
+    error = message = '';
+    try {
+      await save();
+      message = 'Als Entwurf gespeichert.';
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function publish() {
+    await save();
+    await api(`/events/${saved}/publish`, 'POST', {});
+    app.flash = `„${name.trim()}“ ist veröffentlicht.`;
+    location.hash = '/events';
+  }
+
+  function submit(event: Event) {
+    event.preventDefault();
+    saveDraft();
+  }
+
+  function askPublish() {
+    error = message = '';
+    try {
+      body();
+      confirmOpen = true;
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+</script>
+
+<a href="#/events" class="mb-2 inline-flex min-h-11 items-center gap-2 font-medium text-ink no-underline">
+  <ArrowLeft size={18} aria-hidden="true" />Alle Veranstaltungen
+</a>
+
+<Page {title} intro={id === null ? 'Vier Angaben genügen. Alles andere kann warten.' : ''}>
+  <Load {load}>
+    {#snippet children()}
+      {#if status === 'published'}
+        <Notice kind="success" title="Veröffentlicht" class="mb-4">
+          Eine veröffentlichte Veranstaltung lässt sich noch nicht ändern.
+        </Notice>
+      {/if}
+      <div class="grid items-start gap-4 lg:grid-cols-[1.5fr_1fr]">
+        <form class="flex min-w-0 flex-col gap-4" onsubmit={submit} novalidate>
+          <Card.Root>
+            <Card.Content class="flex flex-col gap-4">
+              <Field id="event-name" label="Name" autocomplete="off" disabled={!editable} bind:value={name} />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <Field id="event-start" label="Datum und Uhrzeit" type="datetime-local" disabled={!editable} bind:value={startsAt} />
+                <Field id="event-location" label="Ort" autocomplete="off" disabled={!editable} bind:value={location_} />
+              </div>
+            </Card.Content>
+          </Card.Root>
+          {#each rows as ticket, i (ticket.key)}
+            <Card.Root>
+              <Card.Content class="flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 class="m-0 text-lg font-semibold">{rows.length === 1 ? 'Kartenart' : `Kartenart ${i + 1}`}</h2>
+                  {#if editable && rows.length > 1}
+                    <Button type="button" variant="ghost" class="min-h-11" onclick={() => (rows = rows.filter((r) => r.key !== ticket.key))}>
+                      <Trash2 size={18} aria-hidden="true" />Entfernen
+                    </Button>
+                  {/if}
+                </div>
+                <div class="grid gap-4 sm:grid-cols-[2fr_1fr_1fr]">
+                  <Field id="ticket-{ticket.key}-name" label="Bezeichnung" autocomplete="off" disabled={!editable} bind:value={ticket.name} />
+                  <Field id="ticket-{ticket.key}-price" label="Preis in Euro" inputmode="decimal" autocomplete="off" disabled={!editable} bind:value={ticket.price} />
+                  <Field id="ticket-{ticket.key}-places" label="Plätze" inputmode="numeric" autocomplete="off" placeholder="ohne Grenze" disabled={!editable} bind:value={ticket.places} />
+                </div>
+              </Card.Content>
+            </Card.Root>
+          {/each}
+          {#if editable}
+            <Button type="button" variant="ghost" class="min-h-11 self-start text-ink" onclick={() => (rows = [...rows, row()])}>
+              <Plus size={18} aria-hidden="true" />Weitere Kartenart
+            </Button>
+            {#if error}<Notice kind="error">{error}</Notice>{/if}
+            {#if message}<Notice kind="success">{message}</Notice>{/if}
+            <div class="flex flex-wrap gap-3">
+              <Button type="submit" variant="outline" class="min-h-11" disabled={busy}>Als Entwurf speichern</Button>
+              <Button type="button" class="min-h-11" disabled={busy} onclick={askPublish}>Veröffentlichen</Button>
+            </div>
+          {/if}
+        </form>
+        <Card.Root class="hidden lg:flex">
+          <Card.Content class="flex flex-col gap-3">
+            <p class="m-0 text-sm text-muted-foreground">Vorschau</p>
+            <div>
+              <h2 class="m-0 text-lg font-semibold break-words">{name.trim() || 'Ihre Veranstaltung'}</h2>
+              <p class="m-0 text-sm text-muted-foreground">
+                {[formatStart(startsAt), location_.trim()].filter(Boolean).join(' · ') || 'Datum und Ort'}
+              </p>
+            </div>
+            {#each rows as ticket (ticket.key)}
+              <div class="flex justify-between gap-3 border-t pt-2">
+                <span class="min-w-0 break-words">{ticket.name.trim() || 'Kartenart'}</span>
+                <b class="whitespace-nowrap tabular-nums">
+                  {parsePrice(ticket.price) === null ? '–' : formatPrice(parsePrice(ticket.price)!)}
+                </b>
+              </div>
+            {/each}
+          </Card.Content>
+        </Card.Root>
+      </div>
+    {/snippet}
+  </Load>
+</Page>
+
+<FormDialog
+  bind:open={confirmOpen}
+  title="„{name.trim()}“ veröffentlichen?"
+  description="Danach ist die Veranstaltung öffentlich und lässt sich noch nicht wieder ändern."
+  action="Jetzt veröffentlichen"
+  onsubmit={publish}
+/>

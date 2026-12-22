@@ -4,12 +4,23 @@
 pub mod accounts;
 pub mod auth;
 pub mod config;
+pub mod crypto;
 pub mod error;
+pub mod events;
 pub mod healthcheck;
+pub mod invoices;
 pub mod mcp;
+pub mod orders;
+pub mod organizers;
+pub mod payments;
 pub mod proxy;
 pub mod settings;
 pub mod web;
+
+/// Brings the database to the current schema. Safe to call from every replica at once.
+pub async fn migrate(db: &sqlx::MySqlPool) -> Result<(), sqlx::migrate::MigrateError> {
+    sqlx::migrate!().run(db).await
+}
 
 /// Version with the commit of the build (`BESTIX_REVISION` at compile time).
 pub fn version() -> String {

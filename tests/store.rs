@@ -182,11 +182,7 @@ async fn an_expired_reservation_is_released_exactly_once_and_its_invoice_cancell
     assert_eq!(invoices[1].cancels, Some(invoices[0].number.clone()));
     assert_eq!(invoices[0].details.buyer_name, "Robin Beispiel");
     // A reservation that expired cannot be paid any more.
-    assert!(
-        orders::mark_paid(&s.db, &s.owner, placed.id)
-            .await
-            .is_err()
-    );
+    assert!(orders::mark_paid(&s.db, &s.owner, placed.id).await.is_err());
 }
 
 #[tokio::test]
@@ -196,16 +192,11 @@ async fn paying_and_cancelling_move_an_order_once() {
         .await
         .unwrap();
     orders::mark_paid(&s.db, &s.owner, placed.id).await.unwrap();
-    assert!(
-        orders::mark_paid(&s.db, &s.owner, placed.id)
-            .await
-            .is_err()
-    );
-    let paid: i64 =
-        sqlx::query_scalar("SELECT CAST(SUM(amount_cents) AS SIGNED) FROM payments")
-            .fetch_one(&s.db)
-            .await
-            .unwrap();
+    assert!(orders::mark_paid(&s.db, &s.owner, placed.id).await.is_err());
+    let paid: i64 = sqlx::query_scalar("SELECT CAST(SUM(amount_cents) AS SIGNED) FROM payments")
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
     assert_eq!(paid, 12900);
     assert_eq!(used(&s.db).await, 1);
     orders::cancel(&s.db, &s.owner, placed.id).await.unwrap();
@@ -289,7 +280,11 @@ async fn buyer_data_is_encrypted_and_found_only_by_the_exact_address() {
     assert_eq!(logged, 2);
     // Another key reads nothing.
     let other = DataKey::parse(&"22".repeat(32)).unwrap();
-    assert!(orders::get(&s.db, &other, &s.owner, found[0].id).await.is_err());
+    assert!(
+        orders::get(&s.db, &other, &s.owner, found[0].id)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

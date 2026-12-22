@@ -1,6 +1,6 @@
 <script lang="ts" generics="T">
   import { untrack } from 'svelte';
-  import * as Alert from '$lib/components/ui/alert';
+  import Notice from './Notice.svelte';
   import { Button } from '$lib/components/ui/button';
   import Loading from './Loading.svelte';
   import type { Snippet } from 'svelte';
@@ -30,13 +30,10 @@
 </script>
 
 {#if error}
-  <Alert.Root variant="destructive" class="mb-4">
-    <Alert.Title>Das ließ sich nicht laden</Alert.Title>
-    <Alert.Description>
-      <p>{error}</p>
-      <Button variant="outline" class="mt-2 min-h-11" onclick={reload}>Erneut versuchen</Button>
-    </Alert.Description>
-  </Alert.Root>
+  <Notice kind="error" title="Das ließ sich nicht laden" class="mb-4">
+    <p class="m-0">{error}</p>
+    <Button variant="outline" class="mt-2 min-h-11" onclick={reload}>Erneut versuchen</Button>
+  </Notice>
 {/if}
 {#if data}
   {@render children(data.value, reload)}

@@ -1,66 +1,120 @@
 <script lang="ts">
-  import { Bot, CircleUser, House, Menu, Settings, UserRound, UsersRound, X } from '@lucide/svelte';
+  import { Bot, CalendarDays, CircleUser, Ellipsis, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import { app } from './state.svelte';
 
   let { children }: { children: Snippet } = $props();
   let menuOpen = $state(false);
 
+  // `tab`: always in the bottom bar on phones; the others are behind "Mehr" there.
   const entries = [
-    { route: '/', title: 'Übersicht', icon: House, right: null },
-    { route: '/people', title: 'Personen', icon: UserRound, right: 'users.manage' },
-    { route: '/groups', title: 'Gruppen', icon: UsersRound, right: 'users.manage' },
-    { route: '/assistant', title: 'Assistent', icon: Bot, right: null },
-    { route: '/settings', title: 'Einstellungen', icon: Settings, right: 'settings.manage' },
-    { route: '/account', title: 'Mein Konto', icon: CircleUser, right: null },
+    { route: '/', title: 'Übersicht', icon: House, tab: true, shown: () => true },
+    { route: '/events', title: 'Veranstaltungen', icon: CalendarDays, tab: true, shown: () => app.organizer !== null },
+    { route: '/people', title: 'Personen', icon: UserRound, tab: false, shown: () => app.can('users.manage') },
+    { route: '/groups', title: 'Gruppen', icon: UsersRound, tab: false, shown: () => app.can('users.manage') },
+    { route: '/assistant', title: 'Assistent', icon: Bot, tab: false, shown: () => true },
+    { route: '/settings', title: 'Einstellungen', icon: Settings, tab: false, shown: () => app.can('settings.manage') },
+    { route: '/account', title: 'Mein Konto', icon: CircleUser, tab: false, shown: () => true },
   ];
-  const visible = $derived(entries.filter((e) => e.right === null || app.can(e.right)));
+  const visible = $derived(entries.filter((e) => e.shown()));
+  const current = (route: string) => app.route === route || (route !== '/' && app.route.startsWith(`${route}/`));
+  const behindMore = $derived(visible.some((e) => !e.tab && current(e.route)));
   $effect(() => {
     void app.route;
     menuOpen = false;
   });
 </script>
 
-<div class="min-h-dvh md:flex">
-  <header class="flex items-center justify-between border-b bg-card px-4 py-2 md:hidden">
-    <span class="flex min-w-0 items-center gap-2 font-semibold"
-      ><img src="/icon.svg" alt="" width="24" height="24" /><span class="truncate">{app.name}</span></span
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (menuOpen = false)} />
+
+{#snippet organizer(id: string)}
+  {#if (app.me?.organizers.length ?? 0) > 1}
+    <select
+      {id}
+      aria-label="Veranstalter"
+      class="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+      value={app.organizer?.id}
+      onchange={(e) => {
+        // An open event belongs to the organizer before.
+        if (app.route.startsWith('/events/')) location.hash = '/events';
+        app.chooseOrganizer(Number(e.currentTarget.value));
+      }}
     >
-    <button
-      type="button"
-      class="flex min-h-11 min-w-11 items-center justify-center rounded-md border"
-      aria-expanded={menuOpen}
-      aria-controls="navigation"
-      aria-label="Menü"
-      onclick={() => (menuOpen = !menuOpen)}
-    >
-      {#if menuOpen}<X size={20} aria-hidden="true" />{:else}<Menu size={20} aria-hidden="true" />{/if}
-    </button>
+      {#each app.me?.organizers ?? [] as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
+    </select>
+  {:else if app.organizer}
+    <p class="m-0 truncate text-sm text-muted-foreground">{app.organizer.name}</p>
+  {/if}
+{/snippet}
+
+<div class="min-h-dvh">
+  <header class="glass fixed inset-x-2 top-2 z-30 flex min-h-13 items-center gap-2 rounded-2xl px-3 py-1 md:hidden">
+    <img src="/icon.svg" alt="" width="28" height="28" />
+    <span class="min-w-0 flex-1 truncate font-semibold">{app.name}</span>
+    <span class="max-w-44 min-w-0">{@render organizer('organizer-top')}</span>
   </header>
+
   <nav
-    id="navigation"
     aria-label="Hauptmenü"
-    class="border-b bg-card p-3 md:block md:w-60 md:shrink-0 md:border-r md:border-b-0 {menuOpen ? 'block' : 'hidden'}"
+    class="glass fixed z-40 max-md:inset-x-2 max-md:bottom-[calc(0.5rem+env(safe-area-inset-bottom))] max-md:rounded-3xl md:top-3 md:bottom-3 md:left-3 md:flex md:w-58 md:flex-col md:overflow-y-auto md:rounded-3xl md:p-3"
   >
-    <p class="m-0 mb-4 hidden items-center gap-2 px-2 font-semibold md:flex">
-      <img src="/icon.svg" alt="" width="28" height="28" /><span class="min-w-0 break-words">{app.name}</span>
-    </p>
-    <ul class="m-0 flex list-none flex-col gap-1 p-0">
+    <div class="mb-3 hidden items-center gap-2 px-1 md:flex">
+      <img src="/icon.svg" alt="" width="34" height="34" />
+      <div class="min-w-0 flex-1">
+        <p class="m-0 leading-tight font-semibold break-words">{app.name}</p>
+        {@render organizer('organizer-side')}
+      </div>
+    </div>
+    <ul
+      id="navigation"
+      class="m-0 list-none p-0 md:flex md:flex-col md:gap-1 {menuOpen
+        ? 'max-md:flex max-md:max-h-[60dvh] max-md:flex-col max-md:gap-1 max-md:overflow-y-auto max-md:border-b max-md:p-2'
+        : 'max-md:hidden'}"
+    >
       {#each visible as e (e.route)}
-        <li>
+        <li class={e.tab ? 'max-md:hidden' : ''}>
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
-            class="flex min-h-11 items-center gap-3 rounded-md px-3 text-foreground no-underline hover:bg-muted aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
-            aria-current={app.route === e.route ? 'page' : undefined}
+            class="flex min-h-11 items-center gap-3 rounded-xl px-3 font-medium text-foreground no-underline hover:bg-tint aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
+            aria-current={current(e.route) ? 'page' : undefined}
           >
-            <e.icon size={18} aria-hidden="true" />{e.title}
+            <e.icon size={20} aria-hidden="true" />{e.title}
           </a>
         </li>
       {/each}
     </ul>
+    <ul class="m-0 flex list-none justify-around p-1.5 md:hidden">
+      {#each visible.filter((e) => e.tab) as e (e.route)}
+        <li class="flex-1">
+          <a
+            href="#{e.route}"
+            onclick={() => (menuOpen = false)}
+            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold text-muted-foreground no-underline aria-[current=page]:bg-tint aria-[current=page]:text-ink"
+            aria-current={current(e.route) ? 'page' : undefined}
+          >
+            <e.icon size={22} aria-hidden="true" />{e.title}
+          </a>
+        </li>
+      {/each}
+      <li class="flex-1">
+        <button
+          type="button"
+          class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold {behindMore || menuOpen
+            ? 'bg-tint text-ink'
+            : 'text-muted-foreground'}"
+          aria-expanded={menuOpen}
+          aria-controls="navigation"
+          onclick={() => (menuOpen = !menuOpen)}
+        >
+          <Ellipsis size={22} aria-hidden="true" />Mehr
+        </button>
+      </li>
+    </ul>
   </nav>
-  <main class="min-w-0 flex-1 p-4 md:p-8">
-    <div class="mx-auto max-w-3xl">{@render children()}</div>
+
+  <!-- The space at the bottom keeps the last line reachable above the floating bar. -->
+  <main class="min-w-0 px-4 pt-20 pb-[calc(7rem+env(safe-area-inset-bottom))] md:ml-64 md:p-8">
+    <div class="mx-auto max-w-4xl">{@render children()}</div>
   </main>
 </div>
