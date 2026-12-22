@@ -1,0 +1,223 @@
+<!doctype html>
+<!-- Static design mockups with example data only. ?screen=dash|event|orders|shop|checkout|done|mini|minidone|colors
+     &theme=light|dark &accent=red|mustard|green. Rendered by render.mjs. -->
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bestix Entwurf</title>
+<style>
+:root{--page:#f5f5f7;--surface:#fff;--text:#1d1d1f;--muted:#55555c;--line:#e0e0e6;--field:#80808a;--glass:rgba(250,250,252,.68);--glass-line:rgba(0,0,0,.09);--shadow:0 1px 3px rgba(0,0,0,.06),0 8px 28px rgba(0,0,0,.07);color-scheme:light}
+.dark{--page:#111114;--surface:#1d1d21;--text:#f5f5f7;--muted:#b4b4bd;--line:#35353c;--field:#8b8b95;--glass:rgba(30,30,35,.66);--glass-line:rgba(255,255,255,.12);--shadow:none;color-scheme:dark}
+.red{--accent:#bd2f1d;--on:#fff;--ink:#b22a19;--tint:rgba(214,60,40,.13)}
+.dark.red{--accent:#ff8c78;--on:#2b0903;--ink:#ff9c8a;--tint:rgba(255,110,85,.16)}
+.mustard{--accent:#e6aa17;--on:#231900;--ink:#7a5300;--tint:rgba(230,170,23,.18)}
+.dark.mustard{--accent:#f4c24a;--on:#231900;--ink:#f7cd6a;--tint:rgba(244,194,74,.14)}
+.green{--accent:#1f6e3c;--on:#fff;--ink:#1c6436;--tint:rgba(40,140,75,.13)}
+.dark.green{--accent:#6dd394;--on:#04200f;--ink:#85dca6;--tint:rgba(109,211,148,.14)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden;width:100vw;height:100vh}
+body::before{content:"";position:fixed;inset:0;background:radial-gradient(900px 420px at 85% -5%,var(--tint),transparent 70%),radial-gradient(700px 500px at 10% 108%,var(--tint),transparent 70%);z-index:-1}
+h1{font-size:30px;line-height:1.15;margin:0;letter-spacing:-.02em}h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:0}p{margin:0}
+.muted{color:var(--muted)}.small{font-size:13px}.ink{color:var(--ink)}.num{font-variant-numeric:tabular-nums}
+.glass{background:var(--glass);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);border:1px solid var(--glass-line)}
+@media (prefers-reduced-transparency:reduce){.glass{background:var(--surface);backdrop-filter:none}}
+.card{background:var(--surface);border-radius:16px;box-shadow:var(--shadow);border:1px solid var(--line);padding:18px}
+.row{display:flex;align-items:center;gap:12px}.between{justify-content:space-between}.grow{flex:1;min-width:0}
+.stack{display:flex;flex-direction:column;gap:14px}.grid{display:grid;gap:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 18px;border-radius:999px;background:var(--accent);color:var(--on);font-weight:600;white-space:nowrap}
+.btn.quiet{background:var(--tint);color:var(--ink)}
+.btn.full{width:100%;min-height:48px}
+.field{display:block}.field b{display:block;font-size:13px;margin-bottom:5px}
+.input{border:1px solid var(--field);border-radius:10px;min-height:42px;padding:9px 12px;background:var(--surface)}
+.badge{font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;background:var(--tint);color:var(--ink);white-space:nowrap}
+.badge.grey{background:var(--line);color:var(--text)}
+.list>div{padding:12px 0;border-top:1px solid var(--line)}.list>div:first-child{border-top:0}
+.bar{height:8px;border-radius:9px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+svg.i{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.stepper{display:flex;align-items:center;border:1px solid var(--field);border-radius:999px;overflow:hidden}
+.stepper span{width:38px;height:36px;display:grid;place-items:center;font-size:18px}.stepper span.n{font-size:15px;font-weight:700;width:30px}
+
+/* Admin */
+.side{position:fixed;left:12px;top:12px;bottom:12px;width:224px;border-radius:20px;padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.side .item{display:flex;gap:11px;align-items:center;padding:8px 11px;border-radius:10px;font-weight:500}
+.side .item.on{background:var(--accent);color:var(--on)}
+.side .sub{padding-left:43px;color:var(--muted);font-size:14px;line-height:2}
+.main{margin-left:248px;padding:26px 32px;height:100vh;overflow:hidden}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px}
+.kpi b{font-size:30px;display:block;letter-spacing:-.02em;line-height:1.2}
+.tabbar,.mtop{display:none}
+
+/* Shop */
+.shophead{position:fixed;top:0;left:0;right:0;height:62px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;border-width:0 0 1px;z-index:3}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700}
+.logo i{width:32px;height:32px;border-radius:9px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-style:normal}
+.hero{height:230px;background:linear-gradient(160deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#3a1f10));position:relative;overflow:hidden}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.16)}
+.hero::before{width:380px;height:380px;right:8%;top:-150px}.hero::after{width:220px;height:220px;left:14%;bottom:-130px}
+.wrap{max-width:1040px;margin:0 auto;padding:0 24px}
+.order{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;width:min(720px,calc(100% - 24px));border-radius:22px;padding:12px 12px 12px 22px;box-shadow:0 10px 40px rgba(0,0,0,.18);z-index:3}
+.steps{display:flex;gap:8px;font-size:13px;font-weight:600}.steps span{flex:1;border-top:4px solid var(--line);padding-top:6px;color:var(--muted)}.steps span.on{border-color:var(--accent);color:var(--text)}
+.qr{width:168px;height:168px;background:#fff;padding:10px;border-radius:12px;border:1px solid var(--line);flex:none}
+
+/* Mini shop inside a foreign website: the site keeps its own look. */
+.site{font-family:Georgia,serif;background:#fbf9f4;color:#2b2a27;height:100vh;overflow:hidden}
+.dark .site{background:#1a1917;color:#eeeae2}
+.sitenav{display:flex;justify-content:space-between;align-items:center;padding:18px 56px;border-bottom:1px solid rgba(128,120,100,.35)}
+.sitebody{display:grid;grid-template-columns:1fr 440px;gap:48px;padding:34px 56px}
+.embed{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:var(--text);outline:3px dashed var(--accent);outline-offset:8px;position:relative;align-self:start}
+.embed::before{content:"Mini-Shop (eingebettet)";position:absolute;top:-22px;right:8px;background:var(--accent);color:var(--on);font-size:12px;font-weight:700;border-radius:6px;padding:2px 9px;z-index:2}
+
+@media (max-width:700px){
+  .side{display:none}
+  .main{margin:0;padding:64px 16px 90px}
+  .mtop{display:flex;position:fixed;top:0;left:0;right:0;height:50px;align-items:center;justify-content:space-between;padding:0 16px;border-width:0 0 1px;z-index:3;font-weight:600}
+  .tabbar{display:flex;position:fixed;left:10px;right:10px;bottom:10px;border-radius:24px;padding:8px 4px;z-index:3;justify-content:space-around;font-size:10.5px;font-weight:600}
+  .tabbar div{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted)}.tabbar div.on{color:var(--ink)}
+  .head{flex-direction:column;align-items:flex-start;margin-bottom:14px}h1{font-size:28px}
+  .cols{grid-template-columns:1fr!important}
+  .wide{display:none!important}
+  .shophead{padding:0 16px}.hero{height:170px}.wrap{padding:0 14px}
+  .order{bottom:10px;padding-left:16px}
+  .sitenav{padding:14px 18px}.sitebody{display:block;padding:18px 18px}.intro{margin-bottom:34px}.intro .long{display:none}
+}
+
+/* Colour comparison */
+.variants{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;padding:24px;height:100vh}
+.variants>div{background:var(--page);color:var(--text);border-radius:22px;padding:22px;border:1px solid var(--line)}
+</style>
+<body>
+<script>
+const q = new URLSearchParams(location.search);
+const screen = q.get('screen') || 'dash';
+const accent = q.get('accent') || 'red';
+document.documentElement.className = `${accent} ${q.get('theme') === 'dark' ? 'dark' : ''}`;
+
+const PATHS = {
+  home: 'M3 11l9-8 9 8M5 9.500V21h14V9.500', cal: 'M4 6h16v15H4zM4 10h16M8 3v5M16 3v5', list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  euro: 'M18 6.500A8 8 0 1 0 18 17.500M4 10h10M4 14h9', paint: 'M4 20c4 0 4-1 4-4 0-2 3-2 3 0 0 4-3 4-7 4zM10 13l9-10 2 2-9 10', people: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 0 1 0 7M18 14c3 1 4 3 4 6',
+  gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2', bot: 'M5 9h14v11H5zM12 9V4M9 14h.01M15 14h.01', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  check: 'M4 12l5 5L20 6', upload: 'M12 16V4M7 9l5-5 5 5M4 20h16', pin: 'M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', warn: 'M12 3l10 18H2zM12 10v5M12 18h.01',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 24 24"><path d="${PATHS[n]}"/></svg>`;
+// App icon: a torn-off ticket with the letter B.
+const appIcon = (size, fill = 'var(--accent)', on = '#fff') => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" style="flex:none">
+  <rect width="100" height="100" rx="23" fill="${fill}"/>
+  <path transform="rotate(-8 50 50)" fill="${on}" d="M18 24h60l-5 7 5 6-5 7 5 6-5 7 5 6-5 6 5 7H18V62a12 12 0 0 0 0-24z"/>
+  <text x="46" y="65" transform="rotate(-8 50 50)" text-anchor="middle" font-family="-apple-system,Helvetica" font-weight="800" font-size="43" fill="${fill}">B</text></svg>`;
+
+// ---------- Admin ----------
+const NAV = [['home','Übersicht'],['cal','Veranstaltungen'],['list','Bestellungen'],['euro','Zahlungen'],['paint','Gestaltung'],['people','Personen'],['bot','Assistent'],['gear','Einstellungen']];
+function admin(active, title, sub, action, body) {
+  const nav = NAV.map(([i, n]) => `<div class="item ${n === active ? 'on' : ''}">${icon(i)}${n}</div>${n === 'Gestaltung' ? '<div class="sub">Shop<br>Dokumente<br>Mails</div>' : ''}`).join('');
+  const tabs = [['home','Übersicht'],['cal','Veranstaltungen'],['list','Bestellungen'],['euro','Zahlungen'],['more','Mehr']]
+    .map(([i, n]) => `<div class="${n === active ? 'on' : ''}">${icon(i)}${n}</div>`).join('');
+  return `<aside class="side glass"><div class="row" style="padding:4px 8px 14px">${appIcon(34)}<div><b>Bestix</b><div class="small muted">Akademie Beispielstadt ⌄</div></div></div>${nav}
+    <div class="grow"></div><div class="small muted" style="padding:8px 11px">Alex Beispiel · Inhaber</div></aside>
+    <div class="mtop glass"><span class="row">${appIcon(26)}Akademie Beispielstadt ⌄</span><span class="muted">AB</span></div>
+    <main class="main"><div style="max-width:960px;margin:0 auto"><div class="head"><div><h1>${title}</h1><p class="muted">${sub}</p></div>${action}</div>${body}</div></main>
+    <nav class="tabbar glass">${tabs}</nav>`;
+}
+const kpi = (label, value, hint) => `<div class="card kpi"><span class="small muted">${label}</span><b class="num">${value}</b><span class="small">${hint}</span></div>`;
+const chart = `<svg viewBox="0 0 600 150" width="100%" height="150" preserveAspectRatio="none">
+  <path d="M0 140H600M0 90H600M0 40H600" stroke="var(--line)" fill="none"/>
+  <path d="M0 138C80 134 130 120 200 112S330 100 400 72S520 36 600 24" stroke="var(--muted)" stroke-width="2.500" stroke-dasharray="6 6" fill="none"/>
+  <path d="M0 136C70 124 120 96 200 90S300 70 380 42" stroke="var(--accent)" stroke-width="4" fill="none"/><circle cx="380" cy="42" r="6" fill="var(--accent)"/></svg>`;
+const eventRow = (name, when, sold, max, state) => `<div class="row"><div class="grow"><h3>${name}</h3><div class="small muted">${when}</div></div>
+  <div class="wide" style="width:220px"><div class="small num">${sold} von ${max} Karten</div><div class="bar"><i style="width:${sold / max * 100}%"></i></div></div>
+  <span class="badge ${state === 'Entwurf' ? 'grey' : ''}">${state}</span></div>`;
+
+const screens = {
+  dash: () => admin('Übersicht', 'Übersicht', 'Fachtag Frühjahr 2027 · noch 38 Tage', '<span class="btn quiet">Kacheln anpassen</span>', `<div class="stack">
+    <div class="grid cols" style="grid-template-columns:repeat(3,1fr)">
+      ${kpi('Verkaufte Karten', '84 <span class="muted small">von 120</span>', '<span class="ink">+12 diese Woche</span>')}
+      ${kpi('Noch nicht bezahlt', '3.240 €', '12 Bestellungen, 2 bald fällig')}
+      ${kpi('Bitte prüfen', '2', '<span class="ink">Zahlungen ohne passende Bestellung →</span>')}
+    </div>
+    <div class="card"><div class="row between"><h2>Verkauf im Vergleich</h2><span class="small muted">— dieses Jahr · ‑ ‑ Fachtag 2026</span></div>${chart}<div class="row between small muted"><span>12 Wochen vorher</span><span>Veranstaltungstag</span></div></div>
+    <div class="card"><h2>Nächste Veranstaltungen</h2><div class="list">
+      ${eventRow('Fachtag Frühjahr 2027', 'Sa, 13. März · Stadthalle Beispielstadt', 84, 120, 'Im Verkauf')}
+      ${eventRow('Austauschabend Praxis', 'Mi, 5. Mai · Forum am Park', 9, 40, 'Im Verkauf')}
+      ${eventRow('Fachtag Herbst 2027', 'Sa, 18. September · Ort offen', 0, 100, 'Entwurf')}
+    </div></div></div>`),
+
+  event: () => admin('Veranstaltungen', 'Neue Veranstaltung', 'Vier Angaben genügen. Alles andere kann warten.', '<div class="row"><span class="btn quiet">Als Entwurf speichern</span><span class="btn">Veröffentlichen</span></div>', `<div class="grid cols" style="grid-template-columns:1.5fr 1fr;align-items:start">
+    <div class="stack">
+      <div class="card stack"><label class="field"><b>Name</b><div class="input">Fachtag Herbst 2027</div></label>
+        <div class="grid" style="grid-template-columns:1fr 1fr"><label class="field"><b>Datum und Uhrzeit</b><div class="input">18.09.2027, 09:00</div></label><label class="field"><b>Ort</b><div class="input">Stadthalle Beispielstadt</div></label></div></div>
+      <div class="card stack"><h2 style="margin:0">Kartenart</h2>
+        <div class="grid" style="grid-template-columns:2fr 1fr 1fr"><label class="field"><b>Name</b><div class="input">Teilnahmekarte</div></label><label class="field"><b>Preis</b><div class="input">129 €</div></label><label class="field"><b>Plätze</b><div class="input">100</div></label></div>
+        <div class="ink"><b>+ Weitere Kartenart</b></div></div>
+      <div class="card row between"><div><h3>Weitere Einstellungen</h3><div class="small muted">Preisstufen, Gutscheine, Zusatzartikel, eigene Fragen, Fristen …</div></div><span style="font-size:22px">›</span></div>
+    </div>
+    <div class="card stack wide"><span class="small muted">So sieht es im Shop aus</span><div class="hero" style="height:110px;border-radius:12px"></div><div><h2 style="margin:0">Fachtag Herbst 2027</h2><div class="small muted">Sa, 18. September · Stadthalle Beispielstadt</div></div><div class="row between"><span>Teilnahmekarte</span><b>129 €</b></div></div>
+  </div>`),
+
+  orders: () => admin('Zahlungen', 'Zahlungen', 'Kontoauszug hochladen, passende Eingänge werden abgehakt.', `<span class="btn">${icon('upload')} Kontoauszug hochladen</span>`, `<div class="stack">
+    <div class="card row" style="border-color:var(--accent)"><span class="ink">${icon('check')}</span><div class="grow"><b>Auszug vom 22.12. gelesen</b><div class="small muted">7 Zahlungen zugeordnet, Karten sind verschickt. 2 bitte prüfen.</div></div></div>
+    <div class="card"><h2>Bitte prüfen</h2><div class="list">
+      <div class="row"><span class="ink">${icon('warn')}</span><div class="grow"><b class="num">129,00 € von Kim Muster</b><div class="small muted">Verwendungszweck ohne Rechnungsnummer. Passt zu RE-2027-0043.</div></div><span class="btn">Zuordnen</span></div>
+      <div class="row"><span class="ink">${icon('warn')}</span><div class="grow"><b class="num">200,00 € von Praxis Beispiel</b><div class="small muted">RE-2027-0051 ist 258,00 €. Es fehlen 58,00 €.</div></div><span class="btn quiet">Ansehen</span></div></div></div>
+    <div class="card"><div class="row between"><h2>Offen</h2><span class="badge grey">12 Bestellungen · 3.240 €</span></div><div class="list">
+      ${[['RE-2027-0058','Robin Beispiel','258,00 €','noch 12 Tage'],['RE-2027-0049','Sam Probe','129,00 €','noch 3 Tage'],['RE-2027-0044','Toni Muster','387,00 €','erinnert, läuft morgen ab']].map(([n, p, a, d]) => `<div class="row"><div class="grow"><b>${p}</b><div class="small muted">${n} · ${d}</div></div><b class="num">${a}</b><span class="btn quiet wide">Als bezahlt markieren</span></div>`).join('')}
+    </div></div></div>`),
+
+  // ---------- Shop ----------
+  shop: () => `${shopHead()}<div class="hero"></div><div class="wrap"><div class="grid cols" style="grid-template-columns:1fr 1.25fr;align-items:start;margin-top:-56px;position:relative">
+      <div class="card stack"><div><h1>Fachtag Frühjahr 2027</h1><p class="muted" style="margin-top:6px">Ein Tag Vorträge und Austausch.</p></div>
+        <div class="row">${icon('cal')}<div><b>Samstag, 13. März 2027</b><div class="small muted">9:00 bis 17:00 Uhr</div></div></div>
+        <div class="row">${icon('pin')}<div><b>Stadthalle Beispielstadt</b><div class="small muted">Beispielweg 1</div></div></div>
+        <p class="wide">Vier Vorträge, Mittagessen und Zeit für Gespräche. Die Teilnahmebescheinigung erhalten Sie nach der Veranstaltung.</p></div>
+      <div class="card"><h2>Karten</h2><div class="list">
+        ${ticket('Teilnahmekarte', 'Alle Vorträge und Mittagessen · noch 36 Plätze', '129 €', 2)}
+        ${ticket('Ermäßigte Karte', 'In Ausbildung, mit Nachweis', '69 €', 0)}
+        ${ticket('Zusatzvortrag Vorsorge', 'Nur zusammen mit einer Teilnahmekarte', '35 €', 0)}
+      </div></div></div></div>
+    <div class="order glass row between"><div><b class="num" style="font-size:19px">258,00 €</b><div class="small muted">2 Teilnahmekarten</div></div><span class="btn" style="min-height:48px;padding:0 30px">Weiter</span></div>`,
+
+  checkout: () => `${shopHead()}<div class="wrap" style="padding-top:82px;max-width:900px"><div class="steps"><span>Karten</span><span class="on">Ihre Angaben</span><span>Fertig</span></div>
+    <div class="grid cols" style="grid-template-columns:1.5fr 1fr;align-items:start;margin-top:16px">
+      <div class="card stack"><h2 style="margin:0">Ihre Angaben</h2><label class="field"><b>Name</b><div class="input">Robin Beispiel</div></label><label class="field"><b>E-Mail</b><div class="input">robin@example.test</div></label>
+        <label class="field wide"><b>Anschrift für die Rechnung</b><div class="input">Musterstraße 4, 12345 Beispielstadt</div></label>
+        <div class="row">${icon('check')}<span class="small">Kein Konto nötig. <span class="ink">Anmelden</span>, wenn Sie schon eins haben.</span></div>
+        <span class="btn full">Zahlungspflichtig bestellen</span></div>
+      <div class="card stack"><h2 style="margin:0">Ihre Bestellung</h2><div class="row between"><span>2 × Teilnahmekarte</span><b class="num">258,00 €</b></div><div class="row"><div class="input grow muted">Gutschein-Code</div><span class="btn quiet">Einlösen</span></div>
+        <div class="small muted">Sie zahlen per Überweisung. Die Rechnung kommt sofort per Mail, die Karten nach Zahlungseingang.</div></div>
+    </div></div>`,
+
+  done: () => `${shopHead()}<div class="wrap" style="padding-top:82px;max-width:720px"><div class="steps"><span>Karten</span><span>Ihre Angaben</span><span class="on">Fertig</span></div>
+    <div class="card stack" style="margin-top:16px"><div class="row"><span class="btn" style="width:44px;height:44px;padding:0">${icon('check')}</span><div><h2 style="margin:0">Danke, Ihre Plätze sind reserviert</h2><div class="small muted">Die Rechnung ist unterwegs an robin@example.test.</div></div></div>${pay()}</div></div>`,
+
+  // ---------- Mini shop ----------
+  mini: () => site(`<div class="card stack embed"><div class="steps"><span class="on">Karten</span><span>Angaben</span><span>Fertig</span></div><div><h2 style="margin:0">Fachtag Frühjahr 2027</h2><div class="small muted">Sa, 13. März · Stadthalle Beispielstadt</div></div>
+      <div class="list">${ticket('Teilnahmekarte', 'noch 36 Plätze', '129 €', 1)}${ticket('Ermäßigte Karte', 'mit Nachweis', '69 €', 0)}${ticket('Zusatzvortrag Vorsorge', 'nur mit Teilnahmekarte', '35 €', 1)}</div>
+      <div class="row between"><b>Summe</b><b class="num" style="font-size:19px">164,00 €</b></div><span class="btn full">Weiter</span></div>`),
+  minidone: () => site(`<div class="card stack embed"><div class="steps"><span>Karten</span><span>Angaben</span><span class="on">Fertig</span></div><div><h2 style="margin:0">Danke, Ihr Platz ist reserviert</h2><div class="small muted">Sie bleiben auf dieser Seite. Die Rechnung kommt per Mail.</div></div>${pay(true)}</div>`),
+
+  colors: () => `<div class="variants">${[['red','Tomatenrot'],['mustard','Senfgelb'],['green','Grün']].map(([a, name]) => ['', ' dark'].map(() => '') && `<div class="${a}${q.get('theme') === 'dark' ? ' dark' : ''}"><div class="stack" style="align-items:center;text-align:center">${appIcon(132)}<h1>${name}</h1><div class="row">${appIcon(48)}${appIcon(32)}${appIcon(20)}</div></div>
+      <div class="card stack" style="margin-top:20px"><div class="row between"><b>Teilnahmekarte</b><b>129 €</b></div><div class="bar"><i style="width:70%"></i></div><div class="row between"><span class="badge">Im Verkauf</span><span class="ink"><b>Ansehen</b></span></div><span class="btn full">Weiter</span></div></div>`).join('')}</div>`,
+};
+function shopHead() { return `<header class="shophead glass"><div class="logo"><i>A</i>Akademie Beispielstadt</div><div class="row"><span class="wide">Alle Veranstaltungen</span><span class="btn quiet">Anmelden</span></div></header>`; }
+function ticket(name, hint, price, count) {
+  return `<div class="row"><div class="grow"><h3>${name}</h3><div class="small muted">${hint}</div><b class="num">${price}</b></div><div class="stepper"><span>−</span><span class="n">${count}</span><span class="ink">+</span></div></div>`;
+}
+// Decorative stand-in for a payment code, not scannable.
+function qr() {
+  let cells = '';
+  for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) if ((x * 7 + y * 13 + x * y * 3) % 5 < 2) cells += `M${x} ${y}h1v1h-1z`;
+  const eye = (x, y) => `<path fill="#fff" d="M${x - 1} ${y - 1}h9v9h-9z"/><path fill="#000" d="M${x} ${y}h7v7h-7z"/><path fill="#fff" d="M${x + 1} ${y + 1}h5v5h-5z"/><path fill="#000" d="M${x + 2} ${y + 2}h3v3h-3z"/>`;
+  return `<svg class="qr" viewBox="0 0 29 29" shape-rendering="crispEdges"><path d="${cells}" fill="#000"/>${eye(0, 0)}${eye(22, 0)}${eye(0, 22)}</svg>`;
+}
+function pay(narrow) {
+  const amount = narrow ? '129,00 €' : '258,00 €';
+  return `<div class="row" style="gap:18px;flex-wrap:wrap;justify-content:center">${qr()}<div class="grow" style="min-width:190px"><div class="small muted">Mit der Banking-App scannen oder überweisen</div><b class="num" style="font-size:24px">${amount}</b>
+    <div class="small" style="margin-top:6px">Akademie Beispielstadt<br><span class="num">DE00 0000 0000 0000 0000 00</span><br>Zweck: <b>RE-2027-0058</b></div></div></div>
+    <div class="small" style="background:var(--tint);border-radius:12px;padding:10px 14px">Bitte bis <b>5. Januar</b> überweisen. Die Karten kommen per Mail, sobald das Geld da ist.</div>`;
+}
+function site(widget) {
+  return `<div class="site"><div class="sitenav"><b style="font-size:19px">Verein Musterkreis</b><span class="wide">Aktuelles · Termine · Über uns</span></div>
+    <div class="sitebody"><div class="intro"><h1 style="font-family:Georgia,serif">Unser Fachtag im März</h1><p style="margin-top:12px">Auch dieses Jahr laden wir zum Fachtag ein. Ihre Karte buchen Sie direkt hier.</p><p class="long" style="margin-top:12px">Diese Seite gehört dem Verein. Nur der markierte Kasten kommt aus Bestix: eine Zeile zum Einfügen, der ganze Kauf passiert darin.</p></div>${widget}</div></div>`;
+}
+document.body.innerHTML = screens[screen]();
+</script>
+</body>
+</html>
