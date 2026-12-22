@@ -39,3 +39,7 @@ nichts entfernen oder umbenennen, was der Vorgänger braucht.
 
 ## 2026-12-22 · CI-Bildschirmfotos nur bei rotem Lauf, 3 Tage
 Der Speicher für GitHub-Actions-Artefakte ist knapp; bei grünem Lauf braucht sie niemand.
+
+## 2026-12-22 · Pflegeberichte gehören an die Karte, nicht ins Repo
+Das Repo ist öffentlich; Befunde, offene Punkte und Grenzen einer Pflegerunde sind Arbeitsstand. Was bleiben
+soll (eine Entscheidung, eine Anleitung), kommt in die passende Datei unter `docs/`.
