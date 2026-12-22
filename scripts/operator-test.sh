@@ -73,6 +73,14 @@ install() { # tag
     --admin-email admin@example.test --admin-name "Alex Beispiel" --tag "$1"
 }
 update() { "$OP/deploy/compose/update.sh" "$@"; }
+# OLD_TAG predates the organizers migration and does not start on the newer database (docs/BETRIEB.md, "Rückweg vor
+# die Veranstalter-Version"): roll back, then restore the backup taken before the update. Once OLD_TAG is a newer
+# image, a plain `update --rollback` is enough again.
+rollback_across_schema() {
+  local saved=("$OP"/backups/*.sql.gz) # oldest first: the one from before the first update
+  if update --rollback; then die "the old program started on the newer database"; fi
+  "$OP/deploy/compose/restore.sh" "${saved[0]}" --yes
+}
 
 say "Origin: copy of the published repository, deploy at the previous scripts"
 git clone -q --bare "$REPO" "$WORK/origin.git"
@@ -97,7 +105,7 @@ check "new image runs" running "$NEW_TAG"
 check "clone is small and follows only deploy" small_clone
 
 say "C. Rollback"
-update --rollback
+rollback_across_schema
 check "old image runs again" running "$OLD_TAG"
 check "data survived" one_person
 
@@ -185,7 +193,7 @@ update
 check "new scripts applied" marker fourth
 check "new image runs" running "$NEW_TAG"
 check "clone stays small" small_clone
-update --rollback
+rollback_across_schema
 check "old image runs again" running "$OLD_TAG"
 check "data survived" one_person
 
