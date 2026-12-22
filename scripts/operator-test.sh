@@ -132,6 +132,10 @@ check ".env stays private" test -z "$(find "$OP/.env" "${backups[0]}" -perm -044
 if settings --set BESTIX_PORT=abc; then die "invalid port accepted"; fi
 if settings --set MARIADB_PASSWORD=x; then die "password changed without the database"; fi
 check "check passes" settings --check
+for bad in "192.0.2.1 192.0.2.2" 192.0.2.300; do
+  if settings --set "BESTIX_TRUSTED_PROXIES=$bad"; then die "invalid proxy list accepted: $bad"; fi
+done
+check "rejected proxy lists change nothing" grep -qx 'BESTIX_TRUSTED_PROXIES=192.0.2.10' "$OP/.env"
 update --redeploy
 proxies() {
   local id

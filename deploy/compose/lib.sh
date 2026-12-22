@@ -33,7 +33,14 @@ wait_ready() {
   fail "der Dienst meldet sich nicht gesund (Meldungen oben)"
 }
 
-has_git() { command -v git >/dev/null && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; }
+has_git() {
+  local reason
+  command -v git >/dev/null || return 1
+  reason="$(git -C "$ROOT" rev-parse --git-dir 2>&1 >/dev/null)" && return 0
+  # Git's own message names the way out, e.g. safe.directory for a folder owned by someone else.
+  [ ! -e "$ROOT/.git" ] || printf 'Hinweis: Git kann %s nicht lesen, die Betriebsskripte werden nicht aktualisiert. Meldung von Git:\n%s\n' "$ROOT" "$reason" >&2
+  return 1
+}
 
 # The server folder holds the operating files only: branch deploy without history. A plain clone brings every
 # branch along; this shrinks it. Untracked files (.env, backups/) stay; local commits and local changes stop it

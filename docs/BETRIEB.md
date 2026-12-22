@@ -46,7 +46,8 @@ deploy/compose/settings.sh                                              # zeigen
 deploy/compose/settings.sh --set BESTIX_PUBLIC_URL=https://tickets.example.test
 deploy/compose/update.sh --redeploy                                     # wirksam machen
 ```
-Vor jedem Speichern bleibt die bisherige Datei als `.env.bak.<Zeit>` erhalten. Alles andere, auch der angezeigte
+Proxy-Adressen sind einzelne IP-Adressen, durch Komma getrennt; anderes wird abgelehnt (`--check` prüft auch von
+Hand geänderte Werte). Vor jedem Speichern bleibt die bisherige Datei als `.env.bak.<Zeit>.<Kennung>` erhalten. Alles andere, auch der angezeigte
 Name, steht in der Oberfläche unter „Einstellungen“.
 
 ## Reverse-Proxy

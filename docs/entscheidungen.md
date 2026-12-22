@@ -48,3 +48,8 @@ Bestix hat keine Releases, und die Datenbank-Passwörter erzeugt `setup.sh`. Kei
 
 ## 2026-12-22 · CI-Bildschirmfotos nur bei rotem Lauf, 3 Tage
 Der Speicher für GitHub-Actions-Artefakte ist knapp; bei grünem Lauf braucht sie niemand.
+
+## 2026-12-22 · Proxy-Adressen in settings.sh wie im Dienst geprüft
+`settings.sh` prüft in reiner Shell (auf dem Server gibt es nur die Betriebsdateien), was `src/proxy.rs` annimmt.
+`tests/scripts.rs` legt beiden dieselben Werte vor, damit sie nicht auseinanderlaufen: Ein Wert, den der Dienst
+ablehnt, hält ihn nach `--redeploy` an.
