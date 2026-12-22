@@ -32,3 +32,10 @@ Ein Server, eine MariaDB. Docker Swarm wie beim Newsletter erst, wenn ein Betrei
 ## 2026-12-21 · Datenbank-Migrationen nur ergänzend
 `update.sh --rollback` startet das ältere Programm gegen die neuere Datenbank; deshalb dürfen Migrationen
 nichts entfernen oder umbenennen, was der Vorgänger braucht.
+
+## 2026-12-22 · Zurückspielen sichert vorher den jetzigen Stand
+`restore.sh` ersetzt die Datenbank; die falsche Datei hätte sonst alles seit der letzten Sicherung gelöscht.
+`--no-backup` bleibt für den Fall, dass die Datenbank zum Sichern zu kaputt ist.
+
+## 2026-12-22 · CI-Bildschirmfotos nur bei rotem Lauf, 3 Tage
+Der Speicher für GitHub-Actions-Artefakte ist knapp; bei grünem Lauf braucht sie niemand.

@@ -144,7 +144,7 @@ impl Throttle {
             times.retain(|t| now.duration_since(*t) < WINDOW);
             !times.is_empty()
         });
-        let pair = format!("{ip} {}", email.to_lowercase());
+        let pair = Self::pair(ip, email);
         let blocked = map.get(&pair).is_some_and(|t| t.len() >= 10)
             || map.get(ip).is_some_and(|t| t.len() >= 100);
         if blocked {
@@ -157,7 +157,12 @@ impl Throttle {
 
     pub fn succeeded(&self, ip: &str, email: &str) {
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(&format!("{ip} {}", email.to_lowercase()));
+        map.remove(&Self::pair(ip, email));
+    }
+
+    /// Spelled like the account lookup reads it: spaces around the address and its case do not matter.
+    fn pair(ip: &str, email: &str) -> String {
+        format!("{ip} {}", email.trim().to_lowercase())
     }
 }
 

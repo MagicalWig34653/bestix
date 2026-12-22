@@ -324,10 +324,14 @@ async fn guessing_passwords_is_slowed_down() {
             Some(StatusCode::UNAUTHORIZED)
         );
     }
-    assert_eq!(
-        s.login("admin@example.test", PASSWORD).await.err(),
-        Some(StatusCode::TOO_MANY_REQUESTS)
-    );
+    // Spaces around the address still mean the same account, so they share the brake.
+    for email in ["admin@example.test", " admin@example.test "] {
+        assert_eq!(
+            s.login(email, PASSWORD).await.err(),
+            Some(StatusCode::TOO_MANY_REQUESTS),
+            "{email:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -656,6 +660,52 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
     assert_eq!(s.mcp(&token, "tools/list", json!({})).await.0, 401);
 }
 
+#[tokio::test]
+async fn an_assistant_never_gets_success_for_a_value_of_the_wrong_kind() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (_, t) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "laptop"}))
+        .await;
+    let token = t["token"].as_str().unwrap().to_string();
+    let (_, sam) = a
+        .call(
+            Method::POST,
+            "/api/users",
+            json!({"email": "sam@example.test", "name": "Sam"}),
+        )
+        .await;
+    let sam = sam["id"].as_u64().unwrap();
+    let groups = a.get("/api/groups").await.1;
+    let users = a.get("/api/users").await.1;
+
+    for (tool, arguments) in [
+        // A group number sent as text must not create a second group.
+        (
+            "group_save",
+            json!({"id": "1", "name": "Neu", "rights": []}),
+        ),
+        ("user_update", json!({"id": sam, "disabled": "true"})),
+        ("user_update", json!({"id": sam, "name": 5})),
+        ("user_update", json!({"id": sam, "email": false})),
+    ] {
+        let (ok, out) = s.tool(&token, tool, arguments.clone()).await;
+        assert!(!ok, "{tool} {arguments} reported success: {out}");
+    }
+    assert_eq!(a.get("/api/groups").await.1, groups);
+    assert_eq!(a.get("/api/users").await.1, users);
+
+    // `null` still means "leave it as it is".
+    let (ok, out) = s
+        .tool(
+            &token,
+            "user_update",
+            json!({"id": sam, "name": null, "disabled": true}),
+        )
+        .await;
+    assert!(ok, "{out}");
+}
+
 // Several threads: the blocking command line calls must not stall the proxy.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_database_is_named_instead_of_reporting_health() {
@@ -741,5 +791,72 @@ fn setup_never_ends_without_a_way_to_an_account() {
     let (ok, out) = setup_sh(&dir, "alex@example.test");
     assert!(!ok);
     assert!(out.contains("admin.sh create"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Runs restore.sh from a copy of the scripts with a stand-in for Docker that records what it is asked to do.
+/// `dump` is the exit status of the database dump.
+fn restore_sh(dir: &std::path::Path, dump: u8, flags: &[&str]) -> (bool, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let scripts = dir.join("deploy/compose");
+    std::fs::create_dir_all(&scripts).unwrap();
+    for name in ["lib.sh", "backup.sh", "restore.sh"] {
+        let from = format!("{}/deploy/compose/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::copy(from, scripts.join(name)).unwrap();
+        std::fs::set_permissions(scripts.join(name), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    let log = dir.join("docker.log");
+    let _ = std::fs::remove_file(&log);
+    let docker = dir.join("docker");
+    let fake = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *mariadb-dump*) echo '-- dump'; exit {dump};; esac\n",
+        log.display()
+    );
+    std::fs::write(&docker, fake).unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("env"), "").unwrap();
+    // An empty gzip file is enough: nothing reads it for real.
+    let mut gzip = Command::new("gzip");
+    let empty = gzip.stdin(Stdio::null()).arg("-c").output().unwrap().stdout;
+    std::fs::write(dir.join("old.sql.gz"), empty).unwrap();
+    let out = Command::new("bash")
+        .arg(scripts.join("restore.sh"))
+        .arg(dir.join("old.sql.gz"))
+        .args(flags)
+        .env(
+            "PATH",
+            format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("BESTIX_ENV_FILE", dir.join("env"))
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        std::fs::read_to_string(log).unwrap_or_default(),
+    )
+}
+
+#[test]
+fn restoring_keeps_a_copy_of_what_it_replaces() {
+    let dir = std::env::temp_dir().join(format!("bestix-restore-{}", std::process::id()));
+    let backups = || std::fs::read_dir(dir.join("backups")).map_or(0, |d| d.count());
+
+    let (ok, log) = restore_sh(&dir, 0, &["--yes"]);
+    assert!(ok, "{log}");
+    let dump = log.find("mariadb-dump").expect("no backup before restore");
+    assert!(dump < log.find("DROP DATABASE").unwrap(), "{log}");
+    assert_eq!(backups(), 1);
+
+    // Without a copy nothing is replaced ...
+    let (ok, log) = restore_sh(&dir, 1, &["--yes"]);
+    assert!(!ok);
+    assert!(!log.contains("DROP DATABASE"), "{log}");
+
+    // ... unless the operator says so, because a broken database may be the reason to restore.
+    let (ok, log) = restore_sh(&dir, 1, &["--yes", "--no-backup"]);
+    assert!(ok, "{log}");
+    assert!(!log.contains("mariadb-dump"), "{log}");
+    assert!(log.contains("DROP DATABASE"), "{log}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

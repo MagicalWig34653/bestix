@@ -6,6 +6,8 @@ use crate::accounts::{self, Actor, SETTINGS_MANAGE, USERS_MANAGE, UserChange};
 use crate::error::{Error, Result};
 use crate::settings;
 use crate::web::App;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 struct Tool {
@@ -195,11 +197,10 @@ fn number(a: &Value, field: &str) -> Result<u64> {
         .ok_or(Error::Invalid("Eine Nummer fehlt."))
 }
 
-fn numbers(v: &Value) -> Result<Vec<u64>> {
-    let list = v.as_array().ok_or(Error::Invalid("Eine Liste fehlt."))?;
-    list.iter()
-        .map(|x| x.as_u64().ok_or(Error::Invalid("Eine Nummer fehlt.")))
-        .collect()
+/// An optional argument: absent and `null` mean "not given"; a value of the wrong kind is an error, never ignored.
+fn optional<T: DeserializeOwned>(a: &Value, field: &str) -> Result<Option<T>> {
+    Option::<T>::deserialize(&a[field])
+        .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))
 }
 
 fn confirmed(a: &Value) -> Result<()> {
@@ -239,11 +240,7 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "users_list" => json!(accounts::users(db, actor).await?),
         "user_create" => {
-            let groups = if a["group_ids"].is_null() {
-                Vec::new()
-            } else {
-                numbers(&a["group_ids"])?
-            };
+            let groups: Vec<u64> = optional(a, "group_ids")?.unwrap_or_default();
             let (id, link) =
                 accounts::create_user(db, actor, text(a, "email")?, text(a, "name")?, &groups, url)
                     .await?;
@@ -253,15 +250,13 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             let id = number(a, "id")?;
             actor.require(USERS_MANAGE)?;
             let old = accounts::user(db, id).await?;
-            let groups = if a["group_ids"].is_null() {
-                old.group_ids
-            } else {
-                numbers(&a["group_ids"])?
-            };
+            let email: Option<String> = optional(a, "email")?;
+            let name: Option<String> = optional(a, "name")?;
+            let groups: Vec<u64> = optional(a, "group_ids")?.unwrap_or(old.group_ids);
             let change = UserChange {
-                email: a["email"].as_str().unwrap_or(&old.email),
-                name: a["name"].as_str().unwrap_or(&old.name),
-                disabled: a["disabled"].as_bool().unwrap_or(old.disabled),
+                email: email.as_deref().unwrap_or(&old.email),
+                name: name.as_deref().unwrap_or(&old.name),
+                disabled: optional(a, "disabled")?.unwrap_or(old.disabled),
                 group_ids: &groups,
             };
             accounts::update_user(db, actor, id, change).await?;
@@ -282,7 +277,7 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         "group_save" => {
             let rights: Vec<String> = serde_json::from_value(a["rights"].clone())
                 .map_err(|_| Error::Invalid("Die Rechte fehlen."))?;
-            let id = accounts::save_group(db, actor, a["id"].as_u64(), text(a, "name")?, &rights)
+            let id = accounts::save_group(db, actor, optional(a, "id")?, text(a, "name")?, &rights)
                 .await?;
             json!({"id": id})
         }

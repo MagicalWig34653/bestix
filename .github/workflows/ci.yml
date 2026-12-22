@@ -47,12 +47,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: npx -y playwright@1.65.1 install --with-deps chromium
       - run: make e2e
+      # Only to see what went wrong; nothing downloads it.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: failure()
+        continue-on-error: true
         with:
           name: screenshots
           path: test-results/screenshots
-          retention-days: 14
+          retention-days: 3
 
   gitleaks:
     runs-on: ubuntu-24.04

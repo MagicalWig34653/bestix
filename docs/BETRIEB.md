@@ -27,7 +27,7 @@ Zum Ausprobieren auf dem eigenen Rechner: `--public-url http://localhost:8080`.
 | Bestimmter Stand | `deploy/compose/update.sh --tag <kurzer Commit>` |
 | Zurück zum vorherigen Stand | `deploy/compose/update.sh --rollback` |
 | Sichern | `deploy/compose/backup.sh` (nach `backups/`) |
-| Sicherung zurückspielen | `deploy/compose/restore.sh backups/<Datei>` |
+| Sicherung zurückspielen | `deploy/compose/restore.sh backups/<Datei>` (sichert vorher den jetzigen Stand; `--no-backup` nur bei kaputter Datenbank) |
 | Ausgesperrt / Passwort weg | `deploy/compose/admin.sh link --email <Adresse>` |
 | Einrichtung abgebrochen oder noch kein Konto | `deploy/compose/update.sh`, dann `deploy/compose/admin.sh create --email <Adresse> --name <Name> --admin` |
 
