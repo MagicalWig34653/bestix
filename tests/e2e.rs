@@ -750,7 +750,7 @@ async fn an_unknown_address_gets_a_way_out_on_the_command_line() {
 }
 
 /// Runs setup.sh with a stand-in for Docker that only knows `compose version`.
-fn setup_sh(dir: &std::path::Path, email: &str) -> (bool, String) {
+fn setup_sh(dir: &std::path::Path, email: &str, more: &[&str]) -> (bool, String) {
     use std::os::unix::fs::PermissionsExt;
     let docker = dir.join("docker");
     std::fs::write(&docker, "#!/bin/sh\n[ \"$2\" = version ]\n").unwrap();
@@ -763,6 +763,7 @@ fn setup_sh(dir: &std::path::Path, email: &str) -> (bool, String) {
         ))
         .args(["--yes", "--public-url", "https://tickets.example.test"])
         .args(["--admin-email", email, "--admin-name", "Alex Admin"])
+        .args(more)
         .env("PATH", path)
         .env("BESTIX_ENV_FILE", dir.join("env"))
         .output()
@@ -779,18 +780,23 @@ fn setup_never_ends_without_a_way_to_an_account() {
     std::fs::create_dir_all(&dir).unwrap();
 
     // A mistyped address stops before anything is written.
-    let (ok, out) = setup_sh(&dir, "alex.example.test");
+    let (ok, out) = setup_sh(&dir, "alex.example.test", &[]);
     assert!(!ok);
     assert!(out.contains("E-Mail-Adresse"), "{out}");
     assert!(!dir.join("env").exists(), "{out}");
 
     // A later failure, and the next call, both name the command that creates the account.
-    let (ok, out) = setup_sh(&dir, "alex@example.test");
+    let (ok, out) = setup_sh(&dir, "alex@example.test", &[]);
     assert!(!ok);
     assert!(out.contains("admin.sh create"), "{out}");
-    let (ok, out) = setup_sh(&dir, "alex@example.test");
+    let (ok, out) = setup_sh(&dir, "alex@example.test", &[]);
     assert!(!ok);
     assert!(out.contains("admin.sh create"), "{out}");
+    // The hint never repeats a version that may be the very cause.
+    std::fs::remove_file(dir.join("env")).unwrap();
+    let (ok, out) = setup_sh(&dir, "alex@example.test", &["--tag", "0000000"]);
+    assert!(!ok);
+    assert!(!out.contains("update.sh --tag 0000000"), "{out}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
