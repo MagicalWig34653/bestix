@@ -1121,6 +1121,14 @@ async fn roles_hold_only_within_their_organizer() {
         403
     );
 
+    // The shop's settings belong to the settings of the system.
+    for (method, path) in [
+        (Method::GET, "/api/organizers/1/shop"),
+        (Method::POST, "/api/organizers/1/shop/check"),
+    ] {
+        assert_eq!(reader.call(method, path, json!({})).await.0, 403, "{path}");
+    }
+
     // A role for one organizer never carries rights over the whole system.
     let (code, body) = a
         .call(

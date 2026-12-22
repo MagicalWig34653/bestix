@@ -174,6 +174,10 @@ await page.getByLabel('Plätze').fill('100');
 await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
 await page.getByText('Als Entwurf gespeichert.').waitFor();
 await shot(page, 'event-new-desktop-light');
+await page.getByText('Weitere Einstellungen').click();
+assert.equal(await page.getByLabel('Höchstmenge je Bestellung').inputValue(), '10');
+await page.getByLabel('Höchstmenge je Bestellung').scrollIntoViewIfNeeded();
+await shot(page, 'event-limit-desktop-light');
 await go(page, desktop, 'Veranstaltungen');
 await page.getByText('Entwurf').waitFor();
 await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
@@ -471,6 +475,11 @@ await buyer.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
 await buyer.getByText('ausverkauft').waitFor();
 assert.equal(await buyer.getByRole('button', { name: 'Eine Ermäßigte Karte mehr' }).count(), 0);
 await shopShot(buyer, 'shop-ticket-sold-out-mobile-light');
+// No more than the limit per order: the plus button stops and says why.
+for (let i = 0; i < 4; i++) await buyer.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
+assert.ok(await buyer.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).isDisabled());
+await buyer.getByText('Höchstens 4 Karten je Bestellung.').waitFor();
+await shopShot(buyer, 'shop-order-limit-mobile-light');
 let answerShop;
 const heldShop = new Promise((resolve) => (answerShop = resolve));
 await buyer.route('**/api/shop/events/*', async (r) => {
