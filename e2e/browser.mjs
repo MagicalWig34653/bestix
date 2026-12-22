@@ -415,6 +415,11 @@ async function buy(view, scheme) {
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
   await p.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
   await p.getByText('Bitte geben Sie Ihren Namen an.').waitFor();
+  // The first wrong field gets the focus and is not hidden under the header.
+  await p.waitForFunction(() => {
+    const field = document.activeElement;
+    return field?.id === 'buyer-name' && field.getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom;
+  });
   await shopShot(p, `shop-checkout-invalid-${suffix}`);
   await p.getByLabel('Name', { exact: true }).fill('Robin Beispiel');
   await p.getByLabel('E-Mail', { exact: true }).fill('robin@example.test');
