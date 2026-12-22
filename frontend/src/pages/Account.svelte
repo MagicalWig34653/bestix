@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as Alert from '$lib/components/ui/alert';
+  import Notice from '$lib/app/Notice.svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { api, type Me } from '$lib/api';
@@ -62,14 +62,14 @@
   {#snippet actions()}
     <Button variant="outline" class="min-h-11" onclick={logout}>Abmelden</Button>
   {/snippet}
-  {#if logoutError}<Alert.Root variant="destructive" class="mb-4"><Alert.Description>{logoutError}</Alert.Description></Alert.Root>{/if}
+  {#if logoutError}<Notice kind="error" class="mb-4">{logoutError}</Notice>{/if}
   <Card.Root class="mb-4">
     <Card.Content>
       <form class="flex flex-col gap-4" onsubmit={saveName} novalidate>
         <Field id="own-name" label="Ihr Name" autocomplete="name" bind:value={name} />
-        {#if nameError}<Alert.Root variant="destructive"><Alert.Description>{nameError}</Alert.Description></Alert.Root>{/if}
+        {#if nameError}<Notice kind="error">{nameError}</Notice>{/if}
         <div class="flex items-center gap-3">
-          <Button type="submit" class="min-h-11">Namen speichern</Button><span role="status">{nameMessage}</span>
+          <Button type="submit" class="min-h-11">Namen speichern</Button>{#if nameMessage}<Notice kind="success" class="py-2">{nameMessage}</Notice>{/if}
         </div>
       </form>
     </Card.Content>
@@ -80,9 +80,9 @@
         <h2 class="m-0 text-lg font-semibold">Passwort ändern</h2>
         <Field id="current-password" label="Bisheriges Passwort" type="password" autocomplete="current-password" bind:value={current} />
         <Field id="new-password" label="Neues Passwort" type="password" autocomplete="new-password" help="Mindestens 10 Zeichen." bind:value={password} />
-        {#if passwordError}<Alert.Root variant="destructive"><Alert.Description>{passwordError}</Alert.Description></Alert.Root>{/if}
+        {#if passwordError}<Notice kind="error">{passwordError}</Notice>{/if}
         <div class="flex flex-wrap items-center gap-3">
-          <Button type="submit" class="min-h-11">Passwort ändern</Button><span role="status">{passwordMessage}</span>
+          <Button type="submit" class="min-h-11">Passwort ändern</Button>{#if passwordMessage}<Notice kind="success" class="py-2">{passwordMessage}</Notice>{/if}
         </div>
       </form>
     </Card.Content>

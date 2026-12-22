@@ -1,10 +1,11 @@
 # Bestix
 
 Selbst betriebene Grundlage für einen Ticketshop: Rust-Dienst, MariaDB, Svelte-Oberfläche.
-Fachliche Funktionen gibt es noch keine.
+Im Aufbau: Verkauft werden kann noch nichts.
 
-Vorhanden: Anmeldung, Personen und Gruppen mit Rechten, Einstellungen, Zugang für KI-Assistenten (MCP),
-helle und dunkle Oberfläche, Betrieb mit Docker Compose.
+Vorhanden: Anmeldung, Personen und Gruppen mit Rechten je Veranstalter, Veranstaltungen anlegen und
+veröffentlichen, Einstellungen, Zugang für KI-Assistenten (MCP), helle und dunkle Oberfläche, Betrieb mit
+Docker Compose. Bestellung, Kontingent, Rechnung und Zahlung sind als Unterbau da, noch ohne Shop und Oberfläche.
 
 - Betreiben: Branch [`deploy`](https://github.com/MagicalWig34653/bestix/tree/deploy), Anleitung in [docs/BETRIEB.md](docs/BETRIEB.md)
 - Entwickeln: `make test`, `make e2e`, `make operator-test` (braucht Rust, Node 24, Docker)

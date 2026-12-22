@@ -35,6 +35,7 @@ if [ -z "$TAG" ] && [ "$ROLLBACK$REDEPLOY" = 00 ] && [ -z "${BESTIX_SCRIPTS_SYNC
   [ "$rc" = 0 ] || exit "$rc"
 fi
 
+ensure_data_key
 IMAGE="$(image_name)"
 CURRENT="$(env_value BESTIX_IMAGE_TAG)"
 

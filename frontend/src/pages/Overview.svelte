@@ -16,7 +16,7 @@
       <Card.Root class="mb-4">
         <Card.Content class="flex flex-wrap items-center gap-3">
           {#if status.database}
-            <CircleCheck class="shrink-0 text-primary" size={32} aria-hidden="true" />
+            <CircleCheck class="shrink-0 text-success" size={32} aria-hidden="true" />
             <div class="min-w-0 flex-1">
               <h2 class="m-0 text-lg font-semibold">Alles in Ordnung</h2>
               <p class="m-0 text-sm text-muted-foreground">Der Dienst läuft und die Datenbank antwortet.</p>
@@ -34,15 +34,13 @@
       <p class="mt-0 mb-4 text-sm text-muted-foreground">Version {status.version}</p>
     {/snippet}
   </Load>
-  <Card.Root>
-    <Card.Content>
-      <h2 class="m-0 mb-1 text-lg font-semibold">Noch gibt es hier nichts zu verwalten</h2>
-      <p class="m-0 text-muted-foreground">
-        Veranstaltungen und Tickets kommen später dazu. Bis dahin können Sie Ihr Team einrichten.
-      </p>
-      {#if app.can('users.manage')}
-        <Button href="#/people" class="mt-4 min-h-11">Personen einladen</Button>
-      {/if}
-    </Card.Content>
-  </Card.Root>
+  {#if app.organizer}
+    <Card.Root>
+      <Card.Content>
+        <h2 class="m-0 mb-1 text-lg font-semibold">Veranstaltungen</h2>
+        <p class="m-0 text-muted-foreground">Anlegen, veröffentlichen und den Stand ansehen.</p>
+        <Button href="#/events" class="mt-4 min-h-11">Zu den Veranstaltungen</Button>
+      </Card.Content>
+    </Card.Root>
+  {/if}
 </Page>

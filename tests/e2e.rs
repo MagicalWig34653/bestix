@@ -10,6 +10,15 @@ use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_bestix");
 const PASSWORD: &str = "correct horse battery";
+const RIGHTS: [&str; 6] = [
+    "events.manage",
+    "events.view",
+    "orders.view",
+    "payments.manage",
+    "settings.manage",
+    "users.manage",
+];
+const DATA_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 
 struct Service {
     child: Child,
@@ -63,6 +72,7 @@ async fn start_on(server: &str) -> Service {
         .env("DATABASE_URL", &db_url)
         .env("BESTIX_LISTEN", format!("127.0.0.1:{port}"))
         .env("BESTIX_PUBLIC_URL", &base)
+        .env("BESTIX_DATA_KEY", DATA_KEY)
         .stdout(Stdio::null())
         .spawn()
         .expect("start bestix");
@@ -83,6 +93,42 @@ async fn start_on(server: &str) -> Service {
     panic!("service did not become ready");
 }
 
+/// Another replica of `first` on the same database.
+async fn replica(first: &Service, key: &str) -> Option<Service> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let child = Command::new(BIN)
+        .env("DATABASE_URL", &first.db_url)
+        .env("BESTIX_LISTEN", format!("127.0.0.1:{port}"))
+        .env("BESTIX_PUBLIC_URL", &first.base)
+        .env("BESTIX_DATA_KEY", key)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start replica");
+    let mut s = Service {
+        child,
+        base: format!("http://127.0.0.1:{port}"),
+        db_url: first.db_url.clone(),
+    };
+    for _ in 0..150 {
+        if reqwest::get(format!("{}/ready", s.base))
+            .await
+            .is_ok_and(|r| r.status() == 200)
+        {
+            return Some(s);
+        }
+        if s.child.try_wait().unwrap().is_some() {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
+}
+
 impl Service {
     /// Runs a command line subcommand against the same database.
     fn cli(&self, args: &[&str]) -> (bool, String) {
@@ -91,6 +137,7 @@ impl Service {
             .env("DATABASE_URL", &self.db_url)
             .env("BESTIX_LISTEN", self.base.trim_start_matches("http://"))
             .env("BESTIX_PUBLIC_URL", &self.base)
+            .env("BESTIX_DATA_KEY", DATA_KEY)
             .output()
             .unwrap();
         (
@@ -293,7 +340,8 @@ async fn first_admin_signs_in_sees_a_healthy_service_and_signs_out() {
         Some(StatusCode::UNAUTHORIZED)
     );
     let a = s.login("ADMIN@example.test", PASSWORD).await.unwrap();
-    assert_eq!(a.me["rights"], json!(["settings.manage", "users.manage"]));
+    assert_eq!(a.me["rights"], json!(RIGHTS));
+    assert_eq!(a.me["organizers"][0]["name"], "Mein Veranstalter");
     let (code, status) = a.get("/api/status").await;
     assert_eq!(code, 200);
     assert_eq!(status["database"], true);
@@ -509,7 +557,8 @@ async fn people_and_groups_have_a_full_lifecycle_with_rights() {
             .0,
         200
     );
-    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 1);
+    // The starting group and the four roles of the first organizer remain.
+    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -865,4 +914,288 @@ fn restoring_keeps_a_copy_of_what_it_replaces() {
     assert!(!log.contains("mariadb-dump"), "{log}");
     assert!(log.contains("DROP DATABASE"), "{log}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn fachtag(organizer: u64) -> Value {
+    json!({
+        "organizer_id": organizer, "name": "Fachtag Herbst", "starts_at": "2099-09-18T09:00",
+        "location": "Stadthalle Beispielstadt",
+        "ticket_types": [{"name": "Teilnahmekarte", "price_cents": 12900, "capacity": 100}],
+    })
+}
+
+#[tokio::test]
+async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
+    let s = start().await;
+    let a = s.admin().await;
+    assert_eq!(a.get("/api/events?organizer=1").await.1, json!([]));
+    let (code, made) = a.call(Method::POST, "/api/events", fachtag(1)).await;
+    assert_eq!(code, 201, "{made}");
+    let id = made["id"].as_u64().unwrap();
+    let path = format!("/api/events/{id}");
+    assert_eq!(a.get(&path).await.1["status"], "draft");
+
+    // A draft can be changed.
+    let mut change = fachtag(1);
+    change["location"] = json!("Forum am Park");
+    change["ticket_types"][0]["capacity"] = Value::Null;
+    assert_eq!(a.call(Method::PUT, &path, change.clone()).await.0, 200);
+    let read = a.get(&path).await.1;
+    assert_eq!(read["location"], "Forum am Park");
+    assert_eq!(read["ticket_types"][0]["capacity"], Value::Null);
+    assert_eq!(read["starts_at"], "2099-09-18T09:00");
+
+    // Missing and wrong input is explained.
+    for (field, value) in [
+        ("name", json!("  ")),
+        ("location", json!("")),
+        ("starts_at", json!("2099-02-30T09:00")),
+        ("starts_at", json!("soon")),
+        ("ticket_types", json!([])),
+        ("ticket_types", json!([{"name": "", "price_cents": 1}])),
+        (
+            "ticket_types",
+            json!([{"name": "A", "price_cents": 100000000}]),
+        ),
+    ] {
+        let mut bad = fachtag(1);
+        bad[field] = value;
+        let (code, body) = a.call(Method::POST, "/api/events", bad).await;
+        assert_eq!(code, 400, "{field}: {body}");
+    }
+    let mut past = fachtag(1);
+    past["starts_at"] = json!("2001-01-01T09:00");
+    let old = a.call(Method::POST, "/api/events", past).await.1["id"].clone();
+    let publish_old = format!("/api/events/{old}/publish");
+    assert_eq!(a.call(Method::POST, &publish_old, json!({})).await.0, 400);
+
+    let publish = format!("{path}/publish");
+    assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 200);
+    assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 400);
+    assert_eq!(a.call(Method::PUT, &path, change).await.0, 400);
+    let list = a.get("/api/events?organizer=1").await.1;
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == id)
+        .unwrap();
+    assert_eq!(row["status"], "published");
+    assert_eq!(row["name"], "Fachtag Herbst");
+    assert_eq!(row["capacity"], Value::Null);
+    assert_eq!(row["sold"], 0);
+
+    // The assistant does the same, and publishes only with the person's agreement.
+    let token = a
+        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (ok, out) = s.tool(&token, "event_save", fachtag(1)).await;
+    assert!(ok, "{out}");
+    let id = serde_json::from_str::<Value>(&out).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let (ok, out) = s
+        .tool(&token, "event_publish", json!({"id": id, "confirm": false}))
+        .await;
+    assert!(!ok, "{out}");
+    let (ok, out) = s
+        .tool(&token, "event_publish", json!({"id": id, "confirm": true}))
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(&token, "events_list", json!({"organizer_id": 1}))
+        .await;
+    assert!(ok && out.contains("published"), "{out}");
+    let (ok, out) = s.tool(&token, "event_read", json!({"id": id})).await;
+    assert!(ok && out.contains("Teilnahmekarte"), "{out}");
+    let (ok, out) = s
+        .tool(
+            &token,
+            "organizer_rename",
+            json!({"id": 1, "name": "Akademie Beispielstadt"}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s.tool(&token, "organizers_list", json!({})).await;
+    assert!(ok && out.contains("Akademie"), "{out}");
+}
+
+/// Invites a person into the given groups and signs them in.
+async fn invited(s: &Service, a: &Session, email: &str, group_ids: &[u64]) -> Session {
+    let (code, made) = a
+        .call(
+            Method::POST,
+            "/api/users",
+            json!({"email": email, "name": "Kim", "group_ids": group_ids}),
+        )
+        .await;
+    assert_eq!(code, 201, "{made}");
+    s.set_password(&token_in(made["link"].as_str().unwrap()), PASSWORD)
+        .await;
+    s.login(email, PASSWORD).await.unwrap()
+}
+
+async fn group_id(a: &Session, organizer: u64, name: &str) -> u64 {
+    a.get("/api/groups")
+        .await
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["organizer_id"] == organizer && g["name"] == name)
+        .unwrap_or_else(|| panic!("no role {name}"))["id"]
+        .as_u64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn roles_hold_only_within_their_organizer() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    let first = a.call(Method::POST, "/api/events", fachtag(1)).await.1["id"].clone();
+    let second = a.call(Method::POST, "/api/events", fachtag(2)).await.1["id"].clone();
+
+    let owner = invited(
+        &s,
+        &a,
+        "two@example.test",
+        &[group_id(&a, 2, "Inhaber").await],
+    )
+    .await;
+    assert_eq!(owner.me["rights"], json!([]));
+    assert_eq!(owner.me["organizers"].as_array().unwrap().len(), 1);
+    assert_eq!(owner.me["organizers"][0]["id"], 2);
+    assert_eq!(owner.get(&format!("/api/events/{second}")).await.0, 200);
+    for (method, path) in [
+        (Method::GET, format!("/api/events/{first}")),
+        (Method::PUT, format!("/api/events/{first}")),
+        (Method::POST, format!("/api/events/{first}/publish")),
+    ] {
+        assert_eq!(owner.call(method, &path, fachtag(1)).await.0, 404, "{path}");
+    }
+    assert_eq!(owner.get("/api/events?organizer=1").await.0, 403);
+    assert_eq!(
+        owner.call(Method::POST, "/api/events", fachtag(1)).await.0,
+        403
+    );
+    // A draft cannot be moved to another organizer through a change.
+    let moved = owner
+        .call(Method::PUT, &format!("/api/events/{second}"), fachtag(1))
+        .await;
+    assert_eq!(moved.0, 200);
+    assert_eq!(
+        a.get("/api/events?organizer=1")
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let reader = invited(
+        &s,
+        &a,
+        "read@example.test",
+        &[group_id(&a, 1, "Nur Lesen").await],
+    )
+    .await;
+    assert_eq!(reader.get("/api/events?organizer=1").await.0, 200);
+    assert_eq!(
+        reader.call(Method::POST, "/api/events", fachtag(1)).await.0,
+        403
+    );
+    let publish = format!("/api/events/{first}/publish");
+    assert_eq!(reader.call(Method::POST, &publish, json!({})).await.0, 403);
+    assert_eq!(
+        reader
+            .call(Method::PUT, "/api/organizers/1", json!({"name": "X"}))
+            .await
+            .0,
+        403
+    );
+
+    // A role for one organizer never carries rights over the whole system.
+    let (code, body) = a
+        .call(
+            Method::POST,
+            "/api/groups",
+            json!({"name": "Sneaky", "rights": ["users.manage"], "organizer_id": 2}),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+
+    // Who manages people but has no event rights can neither hand out a role nor take over its holder.
+    let (_, made) = a
+        .call(
+            Method::POST,
+            "/api/groups",
+            json!({"name": "Personal", "rights": ["users.manage"]}),
+        )
+        .await;
+    let staff = invited(
+        &s,
+        &a,
+        "staff@example.test",
+        &[made["id"].as_u64().unwrap()],
+    )
+    .await;
+    let grab = json!({"email": "new@example.test", "name": "New", "group_ids": [group_id(&a, 2, "Inhaber").await]});
+    assert_eq!(staff.call(Method::POST, "/api/users", grab).await.0, 403);
+    let link = format!("/api/users/{}/password-link", owner.me["id"]);
+    assert_eq!(staff.call(Method::POST, &link, json!({})).await.0, 403);
+}
+
+#[tokio::test]
+async fn three_replicas_share_sessions_and_the_login_brake() {
+    let s = start().await;
+    let a = s.admin().await;
+    let two = replica(&s, DATA_KEY).await.expect("second replica");
+    let three = replica(&s, DATA_KEY).await.expect("third replica");
+    let there = Session {
+        base: three.base.clone(),
+        cookie: a.cookie.clone(),
+        csrf: a.csrf.clone(),
+        me: Value::Null,
+    };
+    assert_eq!(
+        there.call(Method::POST, "/api/events", fachtag(1)).await.0,
+        201
+    );
+    assert_eq!(
+        a.get("/api/events?organizer=1")
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for n in 0..10 {
+        let at = [&s, &two, &three][n % 3];
+        assert_eq!(
+            at.login("admin@example.test", "nope nope nope").await.err(),
+            Some(StatusCode::UNAUTHORIZED)
+        );
+    }
+    for at in [&s, &two, &three] {
+        assert_eq!(
+            at.login("admin@example.test", PASSWORD).await.err(),
+            Some(StatusCode::TOO_MANY_REQUESTS)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_wrong_data_key_stops_the_start() {
+    let s = start().await;
+    assert!(replica(&s, DATA_KEY).await.is_some());
+    assert!(replica(&s, &"2".repeat(64)).await.is_none());
+    assert!(replica(&s, "short").await.is_none());
 }

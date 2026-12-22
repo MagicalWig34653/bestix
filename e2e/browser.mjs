@@ -14,6 +14,7 @@ const VIEWS = [
 ];
 mkdirSync(SHOTS, { recursive: true });
 
+// German date fields, as people see them.
 const browser = await chromium.launch();
 const problems = [];
 
@@ -43,7 +44,8 @@ const shot = async (page, name) => {
 };
 
 async function go(page, view, title) {
-  if (view.name === 'mobile') await page.getByRole('button', { name: 'Menü' }).click();
+  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
+    await page.getByRole('button', { name: 'Mehr' }).click();
   await page.getByRole('navigation').getByRole('link', { name: title }).click();
   await page.getByRole('heading', { level: 1, name: title }).waitFor();
 }
@@ -115,6 +117,36 @@ await page.getByLabel('Name des Systems').fill('Bestix');
 await page.getByRole('button', { name: 'Speichern' }).click();
 await page.getByText('Gespeichert.').waitFor();
 
+// Events: empty list, a draft with its mistakes, publishing, and the saved event in the list.
+await go(page, desktop, 'Veranstaltungen');
+await page.getByText('Noch keine Veranstaltung').waitFor();
+await shot(page, 'events-empty-desktop-light');
+await page.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+await page.getByRole('button', { name: 'Veröffentlichen' }).click();
+await page.getByRole('alert').getByText('Preis').waitFor();
+await page.getByLabel('Preis in Euro').fill('129');
+await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
+await page.getByRole('alert').getByText('einen Namen').waitFor();
+await shot(page, 'event-error-desktop-light');
+await page.getByLabel('Name', { exact: true }).fill('Fachtag Herbst 2027');
+await page.getByLabel('Datum und Uhrzeit').fill('2027-09-18T09:00');
+await page.getByLabel('Ort', { exact: true }).fill('Stadthalle Beispielstadt');
+await page.getByLabel('Plätze').fill('100');
+await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
+await page.getByText('Als Entwurf gespeichert.').waitFor();
+await shot(page, 'event-new-desktop-light');
+await go(page, desktop, 'Veranstaltungen');
+await page.getByText('Entwurf').waitFor();
+await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
+assert.equal(await page.getByLabel('Ort', { exact: true }).inputValue(), 'Stadthalle Beispielstadt');
+await page.getByRole('button', { name: 'Veröffentlichen' }).click();
+await page.getByRole('button', { name: 'Jetzt veröffentlichen' }).click();
+await page.getByText('ist veröffentlicht.').waitFor();
+await page.getByText('0 von 100 Karten').waitFor();
+await shot(page, 'events-list-desktop-light');
+await page.reload();
+await page.getByText('Veröffentlicht', { exact: true }).waitFor();
+
 // Someone without rights sees no management and gets an explanation on a direct link.
 const guest = await open(VIEWS[1], 'light');
 await guest.goto(link);
@@ -138,6 +170,32 @@ await page.reload();
 await page.getByRole('heading', { level: 1, name: 'Mein Konto' }).waitFor();
 assert.ok(await page.evaluate(() => document.documentElement.classList.contains('dark')));
 await page.getByRole('button', { name: 'Wie das Gerät' }).click();
+await page.getByRole('button', { name: 'Abmelden' }).click();
+await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
+
+// The list of events: placeholders while loading, a reason and a retry when it fails.
+await signIn(page);
+let answer;
+const waiting = new Promise((resolve) => (answer = resolve));
+await page.route('**/api/events?*', async (r) => {
+  await waiting;
+  await r.continue();
+});
+await go(page, desktop, 'Veranstaltungen');
+await page.locator('[data-slot="skeleton"]').first().waitFor();
+await shot(page, 'events-loading-desktop-light');
+answer();
+await page.getByText('Fachtag Herbst 2027').waitFor();
+await page.unroute('**/api/events?*');
+await page.route('**/api/events?*', (r) => r.abort());
+await go(page, desktop, 'Übersicht');
+await go(page, desktop, 'Veranstaltungen');
+await page.getByText('Keine Verbindung zum Server').waitFor();
+await shot(page, 'events-load-error-desktop-light');
+await page.unroute('**/api/events?*');
+await page.getByRole('button', { name: 'Erneut versuchen' }).click();
+await page.getByText('Fachtag Herbst 2027').waitFor();
+await go(page, desktop, 'Mein Konto');
 await page.getByRole('button', { name: 'Abmelden' }).click();
 await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
 
@@ -188,6 +246,24 @@ for (const view of VIEWS) {
     await shot(p, `login-${view.name}-${scheme}`);
     await signIn(p);
     await shot(p, `overview-${view.name}-${scheme}`);
+    await go(p, view, 'Veranstaltungen');
+    await p.getByText('0 von 100 Karten').waitFor();
+    await shot(p, `events-${view.name}-${scheme}`);
+    await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+    await p.getByLabel('Name', { exact: true }).fill('Austauschabend Praxis');
+    await p.getByLabel('Datum und Uhrzeit').fill('2027-05-05T18:30');
+    await p.getByLabel('Ort', { exact: true }).fill('Forum am Park');
+    await p.getByLabel('Preis in Euro').fill('35');
+    await p.getByLabel('Plätze').fill('40');
+    await shot(p, `event-form-${view.name}-${scheme}`);
+    // Scrolled to the end, the last button stays clear of the floating bar.
+    await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const clear = await p.getByRole('button', { name: 'Veröffentlichen' }).evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    });
+    assert.ok(clear, `${view.name}: publish button hidden behind a floating bar`);
+    await shot(p, `event-form-end-${view.name}-${scheme}`);
     for (const [title, file, ready] of [
       ['Personen', 'people', 'Sam Beispiel'],
       ['Gruppen', 'groups', 'Einlass'],
@@ -200,7 +276,7 @@ for (const view of VIEWS) {
       await shot(p, `${file}-${view.name}-${scheme}`);
     }
     if (view.name === 'mobile') {
-      await p.getByRole('button', { name: 'Menü' }).click();
+      await p.getByRole('button', { name: 'Mehr' }).click();
       await shot(p, `menu-mobile-${scheme}`);
     }
     await p.context().close();

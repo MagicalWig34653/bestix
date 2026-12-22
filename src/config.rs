@@ -1,5 +1,6 @@
 //! Configuration from the environment. Everything an operator sets; everything else is in the settings table.
 
+use crate::crypto::DataKey;
 use crate::proxy::TrustedProxies;
 
 #[derive(Clone)]
@@ -9,6 +10,8 @@ pub struct Config {
     /// Public base address without trailing slash, used for links and the cookie's `Secure` flag.
     pub public_url: String,
     pub trusted_proxies: TrustedProxies,
+    /// Encrypts buyer data. Given directly or as a file (container secret).
+    pub data_key: DataKey,
 }
 
 impl Config {
@@ -20,7 +23,13 @@ impl Config {
         if !(public_url.starts_with("http://") || public_url.starts_with("https://")) {
             return Err("BESTIX_PUBLIC_URL must start with http:// or https://".into());
         }
+        let data_key = match var("BESTIX_DATA_KEY_FILE") {
+            Some(file) => std::fs::read_to_string(file.trim())
+                .map_err(|e| format!("cannot read BESTIX_DATA_KEY_FILE: {e}"))?,
+            None => var("BESTIX_DATA_KEY").ok_or("BESTIX_DATA_KEY is missing")?,
+        };
         Ok(Self {
+            data_key: DataKey::parse(&data_key)?,
             database_url,
             listen: listen(),
             public_url,

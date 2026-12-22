@@ -144,3 +144,33 @@ fn refused_git_folder_is_reported() {
         "{err}"
     );
 }
+
+#[test]
+fn a_data_key_is_created_once_and_then_kept() {
+    let dir = std::env::temp_dir().join(format!("bestix-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = dir.join("env");
+    std::fs::write(&env, "BESTIX_PORT=8080\nBESTIX_DATA_KEY=\n").unwrap();
+    let run = || {
+        let lib = format!("{}/deploy/compose/lib.sh", env!("CARGO_MANIFEST_DIR"));
+        let out = Command::new("bash")
+            .args([
+                "-c",
+                "set -euo pipefail; source \"$0\"; ensure_data_key",
+                &lib,
+            ])
+            .env("BESTIX_ENV_FILE", &env)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        std::fs::read_to_string(&env).unwrap()
+    };
+    let first = run();
+    let key = first
+        .lines()
+        .find_map(|l| l.strip_prefix("BESTIX_DATA_KEY="))
+        .unwrap();
+    assert!(bestix::crypto::DataKey::parse(key).is_ok(), "{first}");
+    assert_eq!(run(), first);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

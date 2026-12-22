@@ -1,14 +1,15 @@
 //! Command line: serve (default), `healthcheck`, `user create`, `user link`, `--version`.
 
 use bestix::config::{self, Config};
-use bestix::{accounts, healthcheck, web};
+use bestix::{accounts, healthcheck, orders, organizers, web};
 use sqlx::MySqlPool;
 use sqlx::mysql::MySqlPoolOptions;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: bestix [serve | healthcheck | --version | \
-user create --email ADDRESS --name NAME [--admin] | user link --email ADDRESS]";
+user create --email ADDRESS --name NAME [--admin] | user link --email ADDRESS | \
+organizer create --name NAME]";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -22,6 +23,7 @@ async fn main() -> ExitCode {
         }
         ["healthcheck"] => healthcheck::check(&config::listen()).await,
         ["user", action @ ("create" | "link"), rest @ ..] => user(action, rest).await,
+        ["organizer", "create", rest @ ..] => organizer(rest).await,
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -45,10 +47,10 @@ async fn database(config: &Config) -> Result<MySqlPool, String> {
             .await
         {
             Ok(db) => {
-                sqlx::migrate!()
-                    .run(&db)
+                bestix::migrate(&db)
                     .await
                     .map_err(|e| format!("migration failed: {e}"))?;
+                check_data_key(&db, config).await?;
                 return Ok(db);
             }
             Err(e) => last = e.to_string(),
@@ -56,6 +58,38 @@ async fn database(config: &Config) -> Result<MySqlPool, String> {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
     Err(format!("database not reachable: {last}"))
+}
+
+/// The first start remembers which key was used; a different one would leave the stored data unreadable.
+async fn check_data_key(db: &MySqlPool, config: &Config) -> Result<(), String> {
+    let fingerprint = config.data_key.fingerprint();
+    let failed = |e: sqlx::Error| format!("cannot check the data key: {e}");
+    sqlx::query("INSERT IGNORE INTO settings (name, value) VALUES ('data_key_check', ?)")
+        .bind(&fingerprint)
+        .execute(db)
+        .await
+        .map_err(failed)?;
+    let stored: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE name = 'data_key_check'")
+            .fetch_one(db)
+            .await
+            .map_err(failed)?;
+    if stored == fingerprint {
+        Ok(())
+    } else {
+        Err("BESTIX_DATA_KEY is not the key this database was written with".to_string())
+    }
+}
+
+/// Ends overdue reservations; safe in every replica.
+async fn expire_reservations(db: MySqlPool) {
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        every.tick().await;
+        if let Err(e) = orders::expire_due(&db).await {
+            tracing::warn!(error = e.message(), "reservations not expired");
+        }
+    }
 }
 
 async fn serve() -> Result<(), String> {
@@ -70,6 +104,7 @@ async fn serve() -> Result<(), String> {
         .await
         .map_err(|e| format!("cannot listen: {e}"))?;
     tracing::info!(listen = %config.listen, version = %bestix::version(), "bestix started");
+    tokio::spawn(expire_reservations(db.clone()));
     let router = web::router(web::App::new(db, config));
     axum::serve(
         listener,
@@ -95,6 +130,17 @@ fn option<'a>(args: &[&'a str], name: &str) -> Result<&'a str, String> {
         .and_then(|i| args.get(i + 1))
         .copied()
         .ok_or_else(|| format!("{name} is missing\n{USAGE}"))
+}
+
+async fn organizer(args: &[&str]) -> Result<(), String> {
+    let config = Config::from_env()?;
+    let name = option(args, "--name")?;
+    let db = database(&config).await?;
+    organizers::create(&db, name)
+        .await
+        .map_err(|e| e.message().to_string())?;
+    println!("Veranstalter angelegt: {name}");
+    Ok(())
 }
 
 /// The printed text is for the operator, hence German.

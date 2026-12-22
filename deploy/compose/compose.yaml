@@ -13,6 +13,7 @@ services:
       BESTIX_LISTEN: 0.0.0.0:8080
       BESTIX_PUBLIC_URL: ${BESTIX_PUBLIC_URL:?BESTIX_PUBLIC_URL is missing}
       BESTIX_TRUSTED_PROXIES: ${BESTIX_TRUSTED_PROXIES:-}
+      BESTIX_DATA_KEY: ${BESTIX_DATA_KEY:?BESTIX_DATA_KEY is missing, run deploy/compose/update.sh}
     # Local only; the outside world comes in through your TLS reverse proxy.
     ports:
       - "127.0.0.1:${BESTIX_PORT:-8080}:8080"

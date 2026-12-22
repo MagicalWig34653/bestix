@@ -1,10 +1,12 @@
 <script lang="ts">
-  import * as Alert from '$lib/components/ui/alert';
   import { Button } from '$lib/components/ui/button';
+  import Notice from '$lib/app/Notice.svelte';
   import Shell from '$lib/app/Shell.svelte';
   import { app } from '$lib/app/state.svelte';
   import Account from './pages/Account.svelte';
   import Assistant from './pages/Assistant.svelte';
+  import EventForm from './pages/EventForm.svelte';
+  import Events from './pages/Events.svelte';
   import Groups from './pages/Groups.svelte';
   import Login from './pages/Login.svelte';
   import Overview from './pages/Overview.svelte';
@@ -14,6 +16,7 @@
 
   const pages = {
     '/': Overview,
+    '/events': Events,
     '/people': People,
     '/groups': Groups,
     '/assistant': Assistant,
@@ -36,19 +39,20 @@
   start();
 
   const linkToken = $derived(app.route.startsWith('/set-password/') ? app.route.slice('/set-password/'.length) : '');
-  const allowed = $derived(!needs[app.route] || app.can(needs[app.route]));
+  // "new" or the number of an event.
+  const eventId = $derived(app.route.match(/^\/events\/(new|\d+)$/)?.[1] ?? '');
+  const allowed = $derived(
+    eventId === 'new' ? app.may('events.manage') : eventId || app.route === '/events' ? app.organizer !== null : !needs[app.route] || app.can(needs[app.route]),
+  );
   const Current = $derived(pages[app.route as keyof typeof pages] ?? Overview);
 </script>
 
 {#if error}
   <main class="mx-auto max-w-sm p-4">
-    <Alert.Root variant="destructive">
-      <Alert.Title>Die Seite ließ sich nicht laden</Alert.Title>
-      <Alert.Description>
-        <p>{error}</p>
-        <Button variant="outline" class="mt-2 min-h-11" onclick={start}>Erneut versuchen</Button>
-      </Alert.Description>
-    </Alert.Root>
+    <Notice kind="error" title="Die Seite ließ sich nicht laden">
+      <p class="m-0">{error}</p>
+      <Button variant="outline" class="mt-2 min-h-11" onclick={start}>Erneut versuchen</Button>
+    </Notice>
   </main>
 {:else if ready}
   {#if linkToken}
@@ -58,14 +62,13 @@
   {:else}
     <Shell>
       {#if allowed}
-        {#key app.route}<Current />{/key}
+        {#key `${app.route} ${app.organizer?.id ?? 0}`}
+          {#if eventId}<EventForm id={eventId === 'new' ? null : Number(eventId)} />{:else}<Current />{/if}
+        {/key}
       {:else}
-        <Alert.Root>
-          <Alert.Title>Diese Seite ist für Sie nicht freigeschaltet</Alert.Title>
-          <Alert.Description
-            >Wer Personen verwaltet, kann Ihnen das Recht geben. <a href="#/">Zur Übersicht</a></Alert.Description
-          >
-        </Alert.Root>
+        <Notice kind="warning" title="Diese Seite ist für Sie nicht freigeschaltet">
+          Wer Personen verwaltet, kann Ihnen das Recht geben. <a href="#/">Zur Übersicht</a>
+        </Notice>
       {/if}
     </Shell>
   {/if}

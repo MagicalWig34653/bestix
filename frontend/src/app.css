@@ -28,8 +28,14 @@
   --color-destructive-bg: var(--error-bg);
   --radius-sm: 6px;
   --radius-md: 8px;
-  --radius-lg: 8px;
-  --radius-xl: 14px;
+  --radius-lg: 10px;
+  --radius-xl: 16px;
+  --color-ink: var(--ink);
+  --color-tint: var(--tint);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
@@ -45,22 +51,39 @@
   --error-bg: #fdeceb;
   /* Border of invalid fields: at least 3:1 against the surface. */
   --error-line: #c4291f;
-  --accent: #0054a3;
+  /* Green for actions. Success, warning and error have their own hue and always come with their own symbol. */
+  --accent: #1f6e3c;
   --on-accent: #ffffff;
-  --accent-hover: #00427f;
+  --accent-hover: #175a30;
+  --ink: #1c6436;
+  --tint: rgba(40, 140, 75, 0.13);
+  --success: #00657a;
+  --success-bg: #e2f4f8;
+  --warning: #7a4d00;
+  --warning-bg: #fdf0d2;
+  --glass: rgba(250, 250, 252, 0.86);
+  --glass-line: rgba(0, 0, 0, 0.09);
   --shadow: 0 1px 3px rgba(37, 45, 53, 0.08), 0 10px 30px rgba(37, 45, 53, 0.07);
 }
 
 :root.dark {
   color-scheme: dark;
-  --accent: #6cb4ff;
-  --on-accent: #08131f;
-  --accent-hover: #93c9ff;
+  --accent: #6dd394;
+  --on-accent: #04200f;
+  --accent-hover: #8fdfae;
+  --ink: #85dca6;
+  --tint: rgba(109, 211, 148, 0.14);
+  --success: #7ed4e6;
+  --success-bg: #0f333c;
+  --warning: #ffcf6b;
+  --warning-bg: #3a2d0c;
+  --glass: rgba(30, 30, 35, 0.86);
+  --glass-line: rgba(255, 255, 255, 0.12);
   --text: #e9ecf0;
   --text-muted: #b6bec8;
-  --page: #12171c;
-  --surface: #1d242b;
-  --line: #333e49;
+  --page: #111114;
+  --surface: #1d1d21;
+  --line: #35353c;
   --input-line: #8c97a3;
   --error: #ffb3ab;
   --error-bg: #3d1f1d;
@@ -95,5 +118,44 @@ body {
   }
   a {
     color: var(--accent);
+  }
+}
+
+/* Frosted glass, only for the control layer (side bar, bottom bar, top bar, dialogs), never for content.
+   Without blur support, or with reduced transparency or more contrast wished, the surfaces are solid. */
+.glass {
+  background: var(--surface);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(22px) saturate(1.7);
+    backdrop-filter: blur(22px) saturate(1.7);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* On phones the bottom bar floats over the page: focused fields are scrolled clear of it. */
+@media (max-width: 767px) {
+  html {
+    scroll-padding-top: 4.5rem;
+    scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
   }
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as Alert from '$lib/components/ui/alert';
+  import Notice from '$lib/app/Notice.svelte';
   import { Button } from '$lib/components/ui/button';
   import { api } from '$lib/api';
   import AuthFrame from '$lib/app/AuthFrame.svelte';
@@ -51,7 +51,7 @@
     <p class="mt-0">Das Passwort ist gespeichert.{app.me ? '' : ' Sie können sich jetzt anmelden.'}</p>
     <Button class="min-h-11 w-full" onclick={() => (location.hash = '/')}>{app.me ? 'Zur Übersicht' : 'Zur Anmeldung'}</Button>
   {:else if invalid}
-    <Alert.Root variant="destructive"><Alert.Description>{invalid}</Alert.Description></Alert.Root>
+    <Notice kind="error">{invalid}</Notice>
     <Button variant="outline" class="mt-4 min-h-11 w-full" onclick={() => (location.hash = '/')}>Zur Anmeldung</Button>
   {:else if email}
     <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
@@ -59,7 +59,7 @@
       <input type="email" autocomplete="username" value={email} class="hidden" readonly />
       <Field id="new-password" label="Neues Passwort" type="password" autocomplete="new-password" help="Mindestens 10 Zeichen." bind:value={password} />
       <Field id="repeat-password" label="Noch einmal" type="password" autocomplete="new-password" bind:value={repeat} />
-      {#if error}<Alert.Root variant="destructive"><Alert.Description>{error}</Alert.Description></Alert.Root>{/if}
+      {#if error}<Notice kind="error">{error}</Notice>{/if}
       <Button type="submit" class="min-h-11" disabled={busy}>Passwort speichern</Button>
     </form>
   {:else}

@@ -1,0 +1,211 @@
+//! Invoices: numbered without gaps per organizer, written once, never changed. A cancellation is its own
+//! invoice with the negated amount. The printed content is stored encrypted.
+
+use crate::accounts::Actor;
+use crate::crypto::DataKey;
+use crate::error::{Error, Result};
+use crate::orders;
+use serde::{Deserialize, Serialize};
+use sqlx::{MySqlConnection, MySqlPool, Row};
+
+/// Bound into the encryption, so a snapshot cannot be moved to another field.
+const FIELD: &str = "invoice";
+
+#[derive(Serialize, Deserialize)]
+pub struct Seller {
+    pub name: String,
+    pub address: String,
+    pub tax_number: String,
+    pub iban: String,
+    pub bic: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Line {
+    pub name: String,
+    pub quantity: u32,
+    /// Including tax.
+    pub unit_price_cents: u64,
+    /// Basis points: 1900 is 19 %.
+    pub tax_rate_bp: u32,
+}
+
+/// Everything printed on an invoice, as it was on the day of issue.
+#[derive(Serialize, Deserialize)]
+pub struct Details {
+    pub seller: Seller,
+    pub buyer_name: String,
+    pub buyer_email: String,
+    pub buyer_address: String,
+    pub event_name: String,
+    pub event_starts_at: String,
+    pub lines: Vec<Line>,
+}
+
+#[derive(Serialize)]
+pub struct Invoice {
+    pub number: String,
+    pub kind: String,
+    /// Negative for a cancellation.
+    pub total_cents: i64,
+    /// Number of the invoice a cancellation takes back.
+    pub cancels: Option<String>,
+    pub issued_at: String,
+    pub details: Details,
+}
+
+pub(crate) async fn seller(c: &mut MySqlConnection, organizer: u64) -> Result<Seller> {
+    let r = sqlx::query("SELECT name, address, tax_number, iban, bic FROM organizers WHERE id = ?")
+        .bind(organizer)
+        .fetch_one(c)
+        .await?;
+    Ok(Seller {
+        name: r.try_get(0)?,
+        address: r.try_get(1)?,
+        tax_number: r.try_get(2)?,
+        iban: r.try_get(3)?,
+        bic: r.try_get(4)?,
+    })
+}
+
+/// `{year}` and `{number}` or `{number:4}` (at least four digits).
+fn format_number(format: &str, year: u32, number: u64) -> String {
+    let mut out = format.replace("{year}", &year.to_string());
+    if let Some(start) = out.find("{number")
+        && let Some(length) = out[start..].find('}')
+    {
+        let width: usize = out[start..start + length]
+            .split_once(':')
+            .and_then(|(_, w)| w.parse().ok())
+            .unwrap_or(1);
+        out.replace_range(start..=start + length, &format!("{number:0width$}"));
+    } else {
+        out.push_str(&number.to_string());
+    }
+    out
+}
+
+/// The next number. The counter row stays locked until the transaction ends, so a number is only used up
+/// together with its invoice.
+async fn next_number(c: &mut MySqlConnection, organizer: u64) -> Result<String> {
+    let (format, year): (String, i32) =
+        sqlx::query_as("SELECT invoice_format, YEAR(UTC_TIMESTAMP()) FROM organizers WHERE id = ?")
+            .bind(organizer)
+            .fetch_one(&mut *c)
+            .await?;
+    let year = year as u32;
+    let counted = if format.contains("{year}") { year } else { 0 };
+    sqlx::query(
+        "INSERT INTO invoice_counters (organizer_id, year, last_number) VALUES (?, ?, 1) \
+         ON DUPLICATE KEY UPDATE last_number = last_number + 1",
+    )
+    .bind(organizer)
+    .bind(counted)
+    .execute(&mut *c)
+    .await?;
+    let number: u64 = sqlx::query_scalar(
+        "SELECT last_number FROM invoice_counters WHERE organizer_id = ? AND year = ?",
+    )
+    .bind(organizer)
+    .bind(counted)
+    .fetch_one(c)
+    .await?;
+    Ok(format_number(&format, year, number))
+}
+
+pub(crate) async fn issue(
+    c: &mut MySqlConnection,
+    key: &DataKey,
+    organizer: u64,
+    order: u64,
+    total_cents: i64,
+    details: &Details,
+) -> Result<()> {
+    let data = serde_json::to_string(details)
+        .map_err(|_| Error::Invalid("Die Rechnung ließ sich nicht erstellen."))?;
+    let data = key.encrypt(organizer, FIELD, &data)?;
+    let number = next_number(c, organizer).await?;
+    sqlx::query(
+        "INSERT INTO invoices (organizer_id, order_id, kind, number, total_cents, data, issued_at) \
+         VALUES (?, ?, 'invoice', ?, ?, ?, UTC_TIMESTAMP())",
+    )
+    .bind(organizer)
+    .bind(order)
+    .bind(number)
+    .bind(total_cents)
+    .bind(data)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// Takes back the invoice of an order, if it has one.
+pub(crate) async fn cancel(c: &mut MySqlConnection, order: u64) -> Result<()> {
+    let found: Option<(u64, u64)> = sqlx::query_as(
+        "SELECT id, organizer_id FROM invoices WHERE order_id = ? AND kind = 'invoice'",
+    )
+    .bind(order)
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some((original, organizer)) = found else {
+        return Ok(());
+    };
+    let number = next_number(c, organizer).await?;
+    sqlx::query(
+        "INSERT INTO invoices (organizer_id, order_id, kind, number, cancels_id, total_cents, data, issued_at) \
+         SELECT organizer_id, order_id, 'cancellation', ?, id, -total_cents, data, UTC_TIMESTAMP() \
+         FROM invoices WHERE id = ?",
+    )
+    .bind(number)
+    .bind(original)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+pub async fn of_order(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    order: u64,
+) -> Result<Vec<Invoice>> {
+    let mut c = db.acquire().await?;
+    let (organizer, _) = orders::scope(&mut c, actor, order).await?;
+    let rows = sqlx::query(
+        "SELECT i.number, i.kind, i.total_cents, o.number, DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), i.data \
+         FROM invoices i LEFT JOIN invoices o ON o.id = i.cancels_id WHERE i.order_id = ? ORDER BY i.id",
+    )
+    .bind(order)
+    .fetch_all(&mut *c)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            let data = key.decrypt(organizer, FIELD, &r.try_get::<Vec<u8>, _>(5)?)?;
+            Ok(Invoice {
+                number: r.try_get(0)?,
+                kind: r.try_get(1)?,
+                total_cents: r.try_get(2)?,
+                cancels: r.try_get(3)?,
+                issued_at: r.try_get(4)?,
+                details: serde_json::from_str(&data)
+                    .map_err(|_| Error::Invalid("Die Rechnung ließ sich nicht lesen."))?,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_follow_the_organizers_format() {
+        assert_eq!(
+            format_number("RE-{year}-{number:4}", 2027, 7),
+            "RE-2027-0007"
+        );
+        assert_eq!(format_number("{number}/{year}", 2027, 12), "12/2027");
+        assert_eq!(format_number("A{number:2}", 2027, 1234), "A1234");
+        assert_eq!(format_number("RE-", 2027, 3), "RE-3");
+    }
+}

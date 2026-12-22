@@ -8,9 +8,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use sqlx::{MySqlPool, Row};
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 pub const MIN_PASSWORD: usize = 10;
 
@@ -128,56 +125,98 @@ pub async fn token_user(db: &MySqlPool, token: &str) -> Result<u64> {
     Ok(row.try_get(0)?)
 }
 
-/// Login brake in memory: 10 failures per address and account, 100 per address, in 15 minutes.
-/// Keyed by address as well, so a stranger cannot lock the owner out.
-#[derive(Default)]
-pub struct Throttle(Mutex<HashMap<String, Vec<Instant>>>);
-
-const WINDOW: Duration = Duration::from_secs(15 * 60);
-
-impl Throttle {
-    /// Counts the attempt before the password is checked, so parallel guesses cannot slip through.
-    pub fn attempt(&self, ip: &str, email: &str) -> Result<()> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        map.retain(|_, times| {
-            times.retain(|t| now.duration_since(*t) < WINDOW);
-            !times.is_empty()
-        });
-        let pair = Self::pair(ip, email);
-        let blocked = map.get(&pair).is_some_and(|t| t.len() >= 10)
-            || map.get(ip).is_some_and(|t| t.len() >= 100);
-        if blocked {
-            return Err(Error::TooManyAttempts);
-        }
-        map.entry(pair).or_default().push(now);
-        map.entry(ip.to_string()).or_default().push(now);
-        Ok(())
-    }
-
-    pub fn succeeded(&self, ip: &str, email: &str) {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(&Self::pair(ip, email));
-    }
+/// Login brake, shared by all replicas through the database: 10 failures per address and account, 100 per
+/// address, in 15 minutes. Keyed by address as well, so a stranger cannot lock the owner out.
+pub mod brake {
+    use super::digest;
+    use crate::error::{Error, Result};
+    use sqlx::MySqlPool;
 
     /// Spelled like the account lookup reads it: spaces around the address and its case do not matter.
     fn pair(ip: &str, email: &str) -> String {
-        format!("{ip} {}", email.trim().to_lowercase())
+        digest(&format!("{ip} {}", email.trim().to_lowercase()))
+    }
+
+    /// An IPv6 client owns a whole /64, so that counts as one address.
+    pub(super) fn network(ip: &str) -> String {
+        match ip.parse::<std::net::Ipv6Addr>() {
+            Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+            _ => ip.to_owned(),
+        }
+    }
+
+    /// Counts the attempt before the password is checked, so parallel guesses cannot slip through.
+    pub async fn attempt(db: &MySqlPool, ip: &str, email: &str) -> Result<()> {
+        let ip = &network(ip);
+        sqlx::query(
+            "DELETE FROM login_attempts WHERE attempted < UTC_TIMESTAMP() - INTERVAL 15 MINUTE",
+        )
+        .execute(db)
+        .await?;
+        let keys = [(pair(ip, email), 10i64), (digest(ip), 100)];
+        let mut ids = Vec::new();
+        for (key, _) in &keys {
+            let done = sqlx::query(
+                "INSERT INTO login_attempts (key_hash, attempted) VALUES (?, UTC_TIMESTAMP())",
+            )
+            .bind(key)
+            .execute(db)
+            .await?;
+            ids.push(done.last_insert_id());
+        }
+        for (key, limit) in &keys {
+            let count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts WHERE key_hash = ?")
+                    .bind(key)
+                    .fetch_one(db)
+                    .await?;
+            if count > *limit {
+                // A refused attempt does not extend the wait.
+                for id in ids {
+                    sqlx::query("DELETE FROM login_attempts WHERE id = ?")
+                        .bind(id)
+                        .execute(db)
+                        .await?;
+                }
+                return Err(Error::TooManyAttempts);
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn succeeded(db: &MySqlPool, ip: &str, email: &str) -> Result<()> {
+        let ip = &network(ip);
+        sqlx::query("DELETE FROM login_attempts WHERE key_hash = ?")
+            .bind(pair(ip, email))
+            .execute(db)
+            .await?;
+        // A successful sign-in does not count against the address either.
+        sqlx::query("DELETE FROM login_attempts WHERE key_hash = ? ORDER BY id DESC LIMIT 1")
+            .bind(digest(ip))
+            .execute(db)
+            .await?;
+        Ok(())
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn brake_is_per_address_and_account() {
-        let t = Throttle::default();
-        for _ in 0..10 {
-            t.attempt("a", "x@example.test").unwrap();
-        }
-        assert!(t.attempt("a", "X@example.test").is_err());
-        assert!(t.attempt("b", "x@example.test").is_ok());
+    fn one_ipv6_network_counts_as_one_address() {
+        assert_eq!(
+            brake::network("2001:db8:1:2::1"),
+            brake::network("2001:db8:1:2:ffff::9")
+        );
+        assert_ne!(
+            brake::network("2001:db8:1:2::1"),
+            brake::network("2001:db8:1:3::1")
+        );
+        assert_eq!(brake::network("192.0.2.7"), "192.0.2.7");
+        assert_eq!(brake::network("::ffff:192.0.2.7"), "::ffff:192.0.2.7");
     }
 
     #[tokio::test]
