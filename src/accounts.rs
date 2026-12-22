@@ -246,7 +246,7 @@ pub async fn users(db: &MySqlPool, actor: &Actor) -> Result<Vec<User>> {
     list(db).await
 }
 
-fn clean_name(name: &str, max: usize) -> Result<&str> {
+pub(crate) fn clean_name(name: &str, max: usize) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > max || name.chars().any(char::is_control) {
         return Err(Error::Invalid(
@@ -606,6 +606,11 @@ pub async fn use_link(db: &MySqlPool, token: &str, password: &str) -> Result<()>
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // Whoever recovers the account starts clean.
+    sqlx::query("DELETE FROM passkeys WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -642,6 +647,18 @@ pub async fn rename_self(db: &MySqlPool, user_id: u64, name: &str) -> Result<()>
     Ok(())
 }
 
+/// The person's own password, asked again before something that lets somebody in is changed.
+pub async fn check_password(db: &MySqlPool, user_id: u64, password: &str) -> Result<()> {
+    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_one(db)
+        .await?;
+    if !auth::verify_password(password, stored).await {
+        return Err(Error::Invalid("Das Passwort stimmt nicht."));
+    }
+    Ok(())
+}
+
 /// Changes the own password; every other session ends.
 pub async fn change_password(
     db: &MySqlPool,
@@ -650,13 +667,7 @@ pub async fn change_password(
     new: &str,
     session: &str,
 ) -> Result<()> {
-    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
-        .bind(user_id)
-        .fetch_one(db)
-        .await?;
-    if !auth::verify_password(current, stored).await {
-        return Err(Error::Invalid("Das bisherige Passwort stimmt nicht."));
-    }
+    check_password(db, user_id, current).await?;
     let hash = auth::hash_password(new).await?;
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
         .bind(hash)

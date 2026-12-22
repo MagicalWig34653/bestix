@@ -46,6 +46,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: npx -y playwright@1.65.1 install --with-deps chromium
+      # Java for the official e-invoice validator.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
       - run: make e2e
       # Only to see what went wrong; nothing downloads it.
       - uses: actions/upload-artifact@v7

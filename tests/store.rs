@@ -366,6 +366,7 @@ async fn orders_of_one_organizer_stay_hidden_from_another() {
             .is_err()
     );
     // Numbers count per organizer.
+    seller_data(&s.db).await;
     let (event, ticket) = published_event(&s.db, &stranger, other, None).await;
     let new = NewOrder {
         event_id: event,

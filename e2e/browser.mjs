@@ -54,7 +54,7 @@ async function signIn(page) {
   await page.goto(BASE_URL);
   await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
   await page.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Anmelden' }).click();
+  await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
   await page.getByText('Alles in Ordnung').waitFor();
 }
 
@@ -71,7 +71,7 @@ await page.getByRole('button', { name: 'Passwort speichern' }).click();
 await page.getByRole('button', { name: 'Zur Anmeldung' }).click();
 await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
 await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
-await page.getByRole('button', { name: 'Anmelden' }).click();
+await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
 await page.getByText('stimmen nicht').waitFor();
 await shot(page, 'login-error-desktop-light');
 await signIn(page);
@@ -117,6 +117,45 @@ await page.getByLabel('Name des Systems').fill('Bestix');
 await page.getByRole('button', { name: 'Speichern' }).click();
 await page.getByText('Gespeichert.').waitFor();
 
+// Passkeys: the browser's own virtual authenticator stands for the fingerprint sensor.
+const cdp = await page.context().newCDPSession(page);
+await cdp.send('WebAuthn.enable');
+await cdp.send('WebAuthn.addVirtualAuthenticator', {
+  options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+});
+await go(page, desktop, 'Mein Konto');
+await page.getByText('Noch kein Passkey.').waitFor();
+await shot(page, 'passkey-empty-desktop-light');
+await page.getByRole('button', { name: 'Passkey hinzufügen' }).click();
+await page.getByLabel('Name, um ihn wiederzuerkennen').fill('Büro-Rechner');
+await page.getByLabel('Ihr Passwort').fill('wrong password');
+await page.getByRole('button', { name: 'Weiter' }).click();
+await page.getByRole('dialog').getByText('Passwort stimmt nicht').waitFor();
+await shot(page, 'passkey-error-desktop-light');
+const size = page.viewportSize();
+await page.setViewportSize({ width: 390, height: 844 });
+await shot(page, 'passkey-error-mobile-light');
+await page.setViewportSize(size);
+await page.getByLabel('Ihr Passwort').fill(PASSWORD);
+await page.getByRole('button', { name: 'Weiter' }).click();
+await page.getByText('Passkey gespeichert.').waitFor();
+await page.getByRole('dialog').waitFor({ state: 'detached' });
+await shot(page, 'passkey-added-desktop-light');
+await page.getByRole('button', { name: 'Abmelden' }).click();
+await page.getByRole('button', { name: 'Mit Passkey anmelden' }).click();
+await page.getByRole('heading', { level: 1, name: 'Mein Konto' }).or(page.getByText('Alles in Ordnung')).first().waitFor();
+await go(page, desktop, 'Mein Konto');
+await page.getByText('zuletzt benutzt').waitFor();
+await page.getByRole('button', { name: 'Passkey „Büro-Rechner“ entfernen' }).click();
+await shot(page, 'passkey-remove-desktop-light');
+await page.getByRole('button', { name: 'Passkey entfernen', exact: true }).click();
+await page.getByText('Noch kein Passkey.').waitFor();
+await page.getByRole('button', { name: 'Passkey hinzufügen' }).click();
+await page.getByLabel('Name, um ihn wiederzuerkennen').fill('Mein Telefon');
+await page.getByLabel('Ihr Passwort').fill(PASSWORD);
+await page.getByRole('button', { name: 'Weiter' }).click();
+await page.getByText('Passkey gespeichert.').waitFor();
+
 // Events: empty list, a draft with its mistakes, publishing, and the saved event in the list.
 await go(page, desktop, 'Veranstaltungen');
 await page.getByText('Noch keine Veranstaltung').waitFor();
@@ -156,7 +195,7 @@ await guest.getByRole('button', { name: 'Passwort speichern' }).click();
 await guest.getByRole('button', { name: 'Zur Anmeldung' }).click();
 await guest.getByLabel('E-Mail-Adresse').fill('sam@example.test');
 await guest.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
-await guest.getByRole('button', { name: 'Anmelden' }).click();
+await guest.getByRole('button', { name: 'Anmelden', exact: true }).click();
 await guest.getByText('Alles in Ordnung').waitFor();
 assert.equal(await guest.getByRole('button', { name: 'Personen einladen' }).count(), 0);
 await guest.goto(`${BASE_URL}/#/people`);
@@ -171,7 +210,7 @@ await page.getByRole('heading', { level: 1, name: 'Mein Konto' }).waitFor();
 assert.ok(await page.evaluate(() => document.documentElement.classList.contains('dark')));
 await page.getByRole('button', { name: 'Wie das Gerät' }).click();
 await page.getByRole('button', { name: 'Abmelden' }).click();
-await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
+await page.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
 
 // The list of events: placeholders while loading, a reason and a retry when it fails.
 await signIn(page);
@@ -197,7 +236,7 @@ await page.getByRole('button', { name: 'Erneut versuchen' }).click();
 await page.getByText('Fachtag Herbst 2027').waitFor();
 await go(page, desktop, 'Mein Konto');
 await page.getByRole('button', { name: 'Abmelden' }).click();
-await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
+await page.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
 
 // A failed check never leaves the earlier "all fine" standing.
 await signIn(page);
@@ -210,7 +249,7 @@ await page.getByRole('button', { name: 'Erneut versuchen' }).click();
 await page.getByText('Alles in Ordnung').waitFor();
 await go(page, desktop, 'Mein Konto');
 await page.getByRole('button', { name: 'Abmelden' }).click();
-await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
+await page.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
 
 // Loading errors are explained and can be retried.
 await signIn(page);
@@ -242,7 +281,7 @@ for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await p.goto(BASE_URL);
-    await p.getByRole('heading', { name: 'Anmelden' }).waitFor();
+    await p.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
     await shot(p, `login-${view.name}-${scheme}`);
     await signIn(p);
     await shot(p, `overview-${view.name}-${scheme}`);

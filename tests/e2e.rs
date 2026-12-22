@@ -1240,7 +1240,7 @@ impl Authenticator {
         data
     }
 
-    fn register(&self, challenge: &Value, origin: &str, password: &str) -> Value {
+    fn register(&self, challenge: &Value, origin: &str) -> Value {
         use p256::pkcs8::EncodePublicKey;
         let mut data = self.data(challenge["rp_id"].as_str().unwrap(), VERIFIED | 0x40);
         data.extend([0; 16]);
@@ -1248,7 +1248,7 @@ impl Authenticator {
         data.extend(&self.id);
         let public = self.key.verifying_key().to_public_key_der().unwrap();
         json!({
-            "name": "Laptop", "password": password, "public_key": b64(public.as_bytes()),
+            "name": "Laptop", "public_key": b64(public.as_bytes()),
             "authenticator_data": b64(&data),
             "client_data_json": b64(&client_data("webauthn.create", challenge["challenge"].as_str().unwrap(), origin)),
         })
@@ -1293,7 +1293,11 @@ async fn passkey_challenge(base: &str) -> Value {
 
 async fn register_challenge(a: &Session) -> Value {
     let (code, c) = a
-        .call(Method::POST, "/api/account/passkeys/challenge", json!({}))
+        .call(
+            Method::POST,
+            "/api/account/passkeys/challenge",
+            json!({"password": PASSWORD}),
+        )
         .await;
     assert_eq!(code, 200, "{c}");
     c
@@ -1308,14 +1312,19 @@ async fn a_passkey_signs_in_on_any_replica_and_only_with_everything_right() {
     let list = "/api/account/passkeys";
 
     // Adding one needs the own password.
+    let (code, refused) = a
+        .call(
+            Method::POST,
+            "/api/account/passkeys/challenge",
+            json!({"password": "not my password"}),
+        )
+        .await;
+    assert_eq!(code, 400, "{refused}");
     let c = register_challenge(&a).await;
-    let wrong = key.register(&c, &s.base, "not my password");
-    assert_eq!(a.call(Method::POST, list, wrong).await.0, 400);
-    let c = register_challenge(&a).await;
-    let elsewhere = key.register(&c, "https://evil.example.test", PASSWORD);
+    let elsewhere = key.register(&c, "https://evil.example.test");
     assert_eq!(a.call(Method::POST, list, elsewhere).await.0, 400);
     let c = register_challenge(&a).await;
-    let right = key.register(&c, &s.base, PASSWORD);
+    let right = key.register(&c, &s.base);
     assert_eq!(a.call(Method::POST, list, right.clone()).await.0, 201);
     // The challenge is used up.
     assert_eq!(a.call(Method::POST, list, right).await.0, 400);
@@ -1392,7 +1401,7 @@ async fn a_passkey_signs_in_on_any_replica_and_only_with_everything_right() {
         .expect("login");
     let c = register_challenge(&a).await;
     assert_eq!(
-        a.call(Method::POST, list, key.register(&c, &s.base, PASSWORD))
+        a.call(Method::POST, list, key.register(&c, &s.base))
             .await
             .0,
         201

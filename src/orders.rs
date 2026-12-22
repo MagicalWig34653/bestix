@@ -21,7 +21,11 @@ pub struct NewOrder {
     pub event_id: u64,
     pub name: String,
     pub email: String,
-    pub address: String,
+    /// The postal address is optional; authorities also give a reference (routing id).
+    pub street: String,
+    pub postal_code: String,
+    pub city: String,
+    pub buyer_reference: String,
     /// (ticket type, quantity)
     pub items: Vec<(u64, u32)>,
 }
@@ -84,7 +88,17 @@ pub async fn place(db: &MySqlPool, key: &DataKey, new: NewOrder) -> Result<Place
 async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Placed> {
     let name = field(&new.name, 100, true, "Bitte geben Sie Ihren Namen an.")?;
     let email = new.email.trim();
-    let address = field(&new.address, 500, false, "Die Anschrift ist zu lang.")?;
+    let street = field(&new.street, 200, false, "Die Anschrift ist zu lang.")?;
+    let postal_code = field(&new.postal_code, 12, false, "Die Postleitzahl ist zu lang.")?;
+    let city = field(&new.city, 100, false, "Der Ort ist zu lang.")?;
+    let reference = field(
+        &new.buyer_reference,
+        100,
+        false,
+        "Die Referenz ist zu lang.",
+    )?;
+    let address = format!("{street}\n{postal_code} {city}");
+    let address = address.trim();
     if email.len() > 254
         || email.chars().any(|c| c.is_whitespace() || c.is_control())
         || !email
@@ -215,11 +229,21 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     }
     if total > 0 {
         let seller: Seller = invoices::seller(&mut tx, organizer).await?;
+        let due_date: String = sqlx::query_scalar(
+            "SELECT DATE_FORMAT(reserved_until, '%Y-%m-%d') FROM orders WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
         let details = Details {
             seller,
             buyer_name: name.to_string(),
             buyer_email: email.to_string(),
-            buyer_address: address.to_string(),
+            buyer_address: street.to_string(),
+            buyer_postal_code: postal_code.to_string(),
+            buyer_city: city.to_string(),
+            buyer_reference: reference.to_string(),
+            due_date,
             event_name: event.try_get(1)?,
             event_starts_at: event.try_get(2)?,
             lines,

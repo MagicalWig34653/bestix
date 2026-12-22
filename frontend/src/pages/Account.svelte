@@ -5,6 +5,7 @@
   import { api, type Me } from '$lib/api';
   import Field from '$lib/app/Field.svelte';
   import Page from '$lib/app/Page.svelte';
+  import Passkeys from '$lib/app/Passkeys.svelte';
   import { app, type Theme } from '$lib/app/state.svelte';
 
   const themes: { id: Theme; title: string }[] = [
@@ -74,6 +75,7 @@
       </form>
     </Card.Content>
   </Card.Root>
+  <Passkeys />
   <Card.Root class="mb-4">
     <Card.Content>
       <form class="flex flex-col gap-4" onsubmit={savePassword} novalidate>

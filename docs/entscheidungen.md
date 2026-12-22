@@ -89,8 +89,7 @@ gleichzeitige Änderungen derselben Zeile ablehnt.
 
 ## 2026-12-22 · Rechnung entsteht mit der Bestellung
 Nummer lückenlos je Veranstalter (Aufbau in `organizers.invoice_format`), Inhalt verschlüsselt und nie
-geändert; Ablauf und Storno erzeugen eine Stornorechnung. PDF, ZUGFeRD, XRechnung und der QR-Code folgen mit dem
-Rechnungs-Designer. Steuersatz vorerst 19 %, bis er je Kartenart einstellbar ist (vor dem ersten Verkauf klären).
+geändert; Ablauf und Storno erzeugen eine Stornorechnung. Gestaltung und QR-Code folgen mit dem Rechnungs-Designer. Steuersatz vorerst 19 %, bis er je Kartenart einstellbar ist (vor dem ersten Verkauf klären).
 
 ## 2026-12-22 · Beginn einer Veranstaltung ist Ortszeit
 `events.starts_at` ist die Uhrzeit am Veranstaltungsort, alle anderen Zeiten sind UTC. Verglichen wird vorerst mit
@@ -102,3 +101,18 @@ mitteleuropäischer Zeit (mit Sommerzeit); eine Zeitzone je Veranstaltung folgt,
 ## 2026-12-22 · Älteres Programm startet auf neuerer Datenbank
 Unbekannte Migrationen werden ignoriert (Migrationen sind nur ergänzend). Der Stand vor 0002 kann das noch nicht,
 dorthin führt nur die Sicherung zurück.
+
+## 2026-12-22 · Passkeys neben dem Passwort
+Nur ES256, mit Prüfung der Person (Fingerabdruck, Gesicht, Code), ohne Attestierung. Der Browser liefert den
+öffentlichen Schlüssel selbst, deshalb genügt `p256` statt eines WebAuthn-Rahmenwerks mit OpenSSL. Hinzufügen
+verlangt das eigene Passwort; ein neuer Passwort-Link entfernt alle Passkeys. Aufgaben stehen in der Datenbank
+(5 Minuten, einmal gültig), so passt jede Replica. Wie beim Passwort gibt es dafür kein MCP-Werkzeug. Passkeys
+brauchen eine öffentliche Adresse mit Namen und https (localhost ausgenommen).
+
+## 2026-12-22 · E-Rechnung aus den gespeicherten Rechnungsdaten
+`src/einvoice.rs` erzeugt CII-XML nach EN 16931, als XRechnung 3.0 oder als ZUGFeRD (PDF/A-3b mit
+`factur-x.xml`). Geprüft mit Mustang (`scripts/einvoice-check.sh`, in `make e2e` und CI). XRechnung braucht
+Leitweg-ID und Anschrift des Käufers. Preise sind Bruttopreise: Netto wird je Position gerechnet, die
+Cent-Differenz steht als Rundungsbetrag da. Ohne vollständige Angaben des Veranstalters (Anschrift,
+Steuernummer, IBAN, Ansprechperson) gibt es keine bezahlten Bestellungen, weil eine Rechnung nicht mehr geändert
+wird. Herunterladen und die Eingabe dieser Angaben kommen mit den Ansichten für Bestellungen und Veranstalter.

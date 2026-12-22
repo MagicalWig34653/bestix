@@ -5,6 +5,7 @@ use crate::auth::{self, brake};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
+use crate::passkeys::{self, Assertion, Registration, Site};
 use crate::{mcp, organizers, settings};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
@@ -173,9 +174,82 @@ async fn login(
         other => other?,
     };
     brake::succeeded(&app.db, &ip, &body.email).await?;
+    signed_in(&app, user_id).await
+}
+
+/// A fresh session and what the interface needs to know about the person.
+async fn signed_in(app: &App, user_id: u64) -> Result<Response> {
     let (token, csrf) = auth::start_session(&app.db, user_id).await?;
-    let me = me_json(&app, &accounts::actor(&app.db, user_id).await?, &csrf).await?;
-    Ok(([session_cookie(&app, &token, 30 * 24 * 3600)], Json(me)).into_response())
+    let me = me_json(app, &accounts::actor(&app.db, user_id).await?, &csrf).await?;
+    Ok(([session_cookie(app, &token, 30 * 24 * 3600)], Json(me)).into_response())
+}
+
+fn site(app: &App) -> Site<'_> {
+    Site {
+        origin: &app.config.public_url,
+    }
+}
+
+async fn passkey_login_challenge(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Answer {
+    // Counts against the address like a password attempt, so nobody can fill the table.
+    let ip = client_ip(&app, peer, &headers);
+    brake::attempt(&app.db, &ip, "passkey").await?;
+    let options = passkeys::login_options(&app.db, &site(&app)).await?;
+    Ok(Json(options))
+}
+
+async fn passkey_login(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Assertion>,
+) -> Result<Response> {
+    let ip = client_ip(&app, peer, &headers);
+    let Some(user_id) = passkeys::verify_login(&app.db, &site(&app), &body).await? else {
+        let message = "Die Anmeldung mit diesem Passkey hat nicht geklappt.";
+        return Ok((StatusCode::UNAUTHORIZED, Json(json!({"error": message}))).into_response());
+    };
+    brake::succeeded(&app.db, &ip, "passkey").await?;
+    signed_in(&app, user_id).await
+}
+
+async fn passkey_list(State(app): Shared, s: Signed) -> Answer {
+    Ok(Json(json!(passkeys::list(&app.db, s.actor.user_id).await?)))
+}
+
+#[derive(Deserialize)]
+struct Confirm {
+    password: String,
+}
+
+async fn passkey_register_challenge(
+    State(app): Shared,
+    s: Signed,
+    Json(b): Json<Confirm>,
+) -> Answer {
+    accounts::check_password(&app.db, s.actor.user_id, &b.password).await?;
+    let name = settings::app_name(&app.db).await?;
+    let options =
+        passkeys::registration_options(&app.db, &site(&app), s.actor.user_id, &name).await?;
+    Ok(Json(options))
+}
+
+async fn passkey_add(
+    State(app): Shared,
+    s: Signed,
+    Json(b): Json<Registration>,
+) -> Result<Response> {
+    let id = passkeys::register(&app.db, &site(&app), s.actor.user_id, &b).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
+}
+
+async fn passkey_remove(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    passkeys::remove(&app.db, s.actor.user_id, id).await?;
+    ok()
 }
 
 async fn logout(State(app): Shared, s: Signed) -> Result<Response> {
@@ -505,6 +579,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/meta", get(meta))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route(
+            "/api/login/passkey/challenge",
+            post(passkey_login_challenge),
+        )
+        .route("/api/login/passkey", post(passkey_login))
+        .route("/api/account/passkeys", get(passkey_list).post(passkey_add))
+        .route(
+            "/api/account/passkeys/challenge",
+            post(passkey_register_challenge),
+        )
+        .route("/api/account/passkeys/{id}", delete(passkey_remove))
         .route("/api/me", get(me))
         .route("/api/password-link/check", post(link_check))
         .route("/api/password-link/use", post(link_use))

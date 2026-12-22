@@ -7,6 +7,8 @@ Parts of this project are derived from newsletter-rs
 (https://github.com/MagicalWig34653/newsletter-rs), which is licensed under the MIT License
 reproduced below. The user interface components in frontend/src/lib/components/ui are based on
 shadcn-svelte (https://github.com/huntabyte/shadcn-svelte), also MIT, Copyright (c) 2023 huntabyte.
+The invoice PDFs embed the Liberation Sans fonts (src/fonts), Copyright (c) 2012 Red Hat, Inc., SIL Open
+Font License 1.1, see src/fonts/LICENSE-Liberation.txt.
 
 --- newsletter-rs ---
 
