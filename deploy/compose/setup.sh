@@ -31,7 +31,10 @@ while [ $# -gt 0 ]; do
 done
 
 need_docker
-[ ! -e "$ENV_FILE" ] || fail "$ENV_FILE gibt es schon; nichts geändert. Neuen Stand holen: deploy/compose/update.sh"
+CREATE_HINT='deploy/compose/admin.sh create --email ADRESSE --name NAME --admin'
+[ ! -e "$ENV_FILE" ] || fail "$ENV_FILE gibt es schon; nichts geändert.
+  Neuen Stand holen oder Bestix starten:  deploy/compose/update.sh
+  Noch keine Person mit Zugang angelegt:  $CREATE_HINT"
 
 ask() { # variable, question
   local answer
@@ -47,6 +50,11 @@ ask NAME "Name dieser Person"
 [[ $PUBLIC_URL == *://* ]] || PUBLIC_URL="https://$PUBLIC_URL"
 [[ $PUBLIC_URL =~ ^https?://[A-Za-z0-9._:-]+/?$ ]] || fail "Adresse nicht erkannt: $PUBLIC_URL"
 [[ $PORT =~ ^[0-9]+$ ]] || fail "Port muss eine Zahl sein"
+# The same rules as the service, checked before anything is written.
+{ [[ $EMAIL =~ ^[^[:space:]@]+@[^[:space:]]+$ ]] && [ "${#EMAIL}" -le 254 ]; } \
+  || fail "Die E-Mail-Adresse sieht nicht richtig aus: $EMAIL (nichts geändert, bitte erneut aufrufen)"
+{ [[ $NAME =~ [^[:space:]] ]] && ! [[ $NAME =~ [[:cntrl:]] ]] && [ "${#NAME}" -le 100 ]; } \
+  || fail "Bitte geben Sie einen Namen mit höchstens 100 Zeichen an (nichts geändert)"
 
 random() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 step "$ENV_FILE anlegen"
@@ -56,6 +64,17 @@ set_env BESTIX_PUBLIC_URL "${PUBLIC_URL%/}"
 set_env BESTIX_PORT "$PORT"
 set_env MARIADB_PASSWORD "$(random)"
 set_env MARIADB_ROOT_PASSWORD "$(random)"
+
+unfinished() {
+  status=$?
+  [ "$status" = 0 ] || {
+    echo
+    echo "Die Einrichtung ist noch nicht fertig. $ENV_FILE ist angelegt und bleibt. Sobald die Ursache oben behoben ist:"
+    echo "  1. deploy/compose/update.sh${TAG:+ --tag $TAG}"
+    echo "  2. $CREATE_HINT"
+  } >&2
+}
+trap unfinished EXIT
 
 "$ROOT/deploy/compose/update.sh" ${TAG:+--tag "$TAG"}
 

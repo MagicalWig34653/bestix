@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prüft, ob Dienst und Datenbank laufen.
+# Checks that service and database are running.
 set -euo pipefail
 # shellcheck source=deploy/compose/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
