@@ -70,7 +70,7 @@ unfinished() {
   [ "$status" = 0 ] || {
     echo
     echo "Die Einrichtung ist noch nicht fertig. $ENV_FILE ist angelegt und bleibt. Sobald die Ursache oben behoben ist:"
-    echo "  1. deploy/compose/update.sh${TAG:+ --tag $TAG}"
+    echo "  1. deploy/compose/update.sh   (für einen bestimmten Stand zusätzlich: --tag TAG)"
     echo "  2. $CREATE_HINT"
   } >&2
 }
