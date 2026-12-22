@@ -29,6 +29,11 @@ fn server_url() -> String {
 }
 
 async fn start() -> Service {
+    start_on(&server_url()).await
+}
+
+/// Starts the service with its database reached through `server` (the real one or a proxy to it).
+async fn start_on(server: &str) -> Service {
     static N: AtomicU32 = AtomicU32::new(0);
     let db = format!(
         "e2e_{}_{}",
@@ -53,7 +58,7 @@ async fn start() -> Service {
         .unwrap()
         .port();
     let base = format!("http://127.0.0.1:{port}");
-    let db_url = format!("{}/{db}", server_url());
+    let db_url = format!("{server}/{db}");
     let child = Command::new(BIN)
         .env("DATABASE_URL", &db_url)
         .env("BESTIX_LISTEN", format!("127.0.0.1:{port}"))
@@ -90,7 +95,11 @@ impl Service {
             .unwrap();
         (
             out.status.success(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
         )
     }
 
@@ -645,4 +654,92 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
         200
     );
     assert_eq!(s.mcp(&token, "tools/list", json!({})).await.0, 401);
+}
+
+// Several threads: the blocking command line calls must not stall the proxy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_database_is_named_instead_of_reporting_health() {
+    // A proxy in front of the database that can be cut.
+    let server = server_url();
+    let (prefix, target) = server.rsplit_once('@').unwrap();
+    let (prefix, target) = (prefix.to_owned(), target.to_owned());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let proxy = tokio::spawn(async move {
+        let mut open = tokio::task::JoinSet::new();
+        loop {
+            let (mut inbound, _) = listener.accept().await.unwrap();
+            let target = target.clone();
+            open.spawn(async move {
+                let mut outbound = tokio::net::TcpStream::connect(target).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+            });
+        }
+    });
+    let s = start_on(&format!("{prefix}@127.0.0.1:{port}")).await;
+    let admin = s.admin().await;
+    assert_eq!(admin.get("/api/status").await.1["database"], true);
+
+    proxy.abort();
+    let started = std::time::Instant::now();
+    let (status, body) = admin.get("/api/status").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("Datenbank"),
+        "{body}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn an_unknown_address_gets_a_way_out_on_the_command_line() {
+    let s = start().await;
+    let (ok, out) = s.cli(&["user", "link", "--email", "nobody@example.test"]);
+    assert!(!ok);
+    assert!(out.contains("admin.sh create"), "{out}");
+}
+
+/// Runs setup.sh with a stand-in for Docker that only knows `compose version`.
+fn setup_sh(dir: &std::path::Path, email: &str) -> (bool, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let docker = dir.join("docker");
+    std::fs::write(&docker, "#!/bin/sh\n[ \"$2\" = version ]\n").unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let out = Command::new("bash")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/deploy/compose/setup.sh"
+        ))
+        .args(["--yes", "--public-url", "https://tickets.example.test"])
+        .args(["--admin-email", email, "--admin-name", "Alex Admin"])
+        .env("PATH", path)
+        .env("BESTIX_ENV_FILE", dir.join("env"))
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn setup_never_ends_without_a_way_to_an_account() {
+    let dir = std::env::temp_dir().join(format!("bestix-setup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // A mistyped address stops before anything is written.
+    let (ok, out) = setup_sh(&dir, "alex.example.test");
+    assert!(!ok);
+    assert!(out.contains("E-Mail-Adresse"), "{out}");
+    assert!(!dir.join("env").exists(), "{out}");
+
+    // A later failure, and the next call, both name the command that creates the account.
+    let (ok, out) = setup_sh(&dir, "alex@example.test");
+    assert!(!ok);
+    assert!(out.contains("admin.sh create"), "{out}");
+    let (ok, out) = setup_sh(&dir, "alex@example.test");
+    assert!(!ok);
+    assert!(out.contains("admin.sh create"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

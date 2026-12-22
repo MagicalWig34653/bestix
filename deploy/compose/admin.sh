@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Zugänge vom Server aus (auch wenn niemand mehr hineinkommt):
-#   deploy/compose/admin.sh create --email ADRESSE --name NAME --admin   Person mit allen Rechten anlegen
-#   deploy/compose/admin.sh link --email ADRESSE                         neuer Passwort-Link (hebt eine Sperre auf)
+# Accounts from the server (also when nobody can sign in any more):
+#   deploy/compose/admin.sh create --email ADDRESS --name NAME --admin   add a person with all rights
+#   deploy/compose/admin.sh link --email ADDRESS                         new password link (lifts a block)
 set -euo pipefail
 # shellcheck source=deploy/compose/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

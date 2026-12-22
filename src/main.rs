@@ -39,6 +39,8 @@ async fn database(config: &Config) -> Result<MySqlPool, String> {
     for _ in 0..30 {
         match MySqlPoolOptions::new()
             .max_connections(10)
+            // A lost database is reported after seconds instead of leaving people waiting.
+            .acquire_timeout(std::time::Duration::from_secs(5))
             .connect(&config.database_url)
             .await
         {

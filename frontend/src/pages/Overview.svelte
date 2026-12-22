@@ -11,7 +11,7 @@
 </script>
 
 <Page title="Übersicht" intro="So geht es dem System gerade.">
-  <Load {load} rows={1}>
+  <Load {load} rows={1} fresh>
     {#snippet children(status, reload)}
       <Card.Root class="mb-4">
         <Card.Content class="flex flex-wrap items-center gap-3">

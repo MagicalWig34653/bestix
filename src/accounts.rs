@@ -449,7 +449,9 @@ pub async fn cli_password_link(db: &MySqlPool, email: &str, public_url: &str) ->
         .bind(email.trim())
         .fetch_optional(&mut *c)
         .await?
-        .ok_or(Error::NotFound)?;
+        .ok_or(Error::Invalid(
+            "Zu dieser E-Mail-Adresse gibt es kein Konto. Anlegen: deploy/compose/admin.sh create --email ADRESSE --name NAME --admin",
+        ))?;
     sqlx::query("UPDATE users SET disabled = FALSE WHERE id = ?")
         .bind(id)
         .execute(&mut *c)

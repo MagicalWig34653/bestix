@@ -93,6 +93,7 @@ const link = await page.getByRole('textbox', { name: 'Link zum Festlegen des Pas
 assert.match(link, /\/#\/set-password\//);
 const dialogColour = await page.getByRole('dialog', { name: 'Link zum Festlegen des Passworts' }).evaluate((e) => getComputedStyle(e).backgroundColor);
 assert.notEqual(dialogColour, 'rgba(0, 0, 0, 0)', 'dialog has no background');
+await page.getByRole('dialog', { name: 'Person einladen' }).waitFor({ state: 'detached' });
 await shot(page, 'invite-link-desktop-light');
 await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
@@ -137,6 +138,19 @@ await page.reload();
 await page.getByRole('heading', { level: 1, name: 'Mein Konto' }).waitFor();
 assert.ok(await page.evaluate(() => document.documentElement.classList.contains('dark')));
 await page.getByRole('button', { name: 'Wie das Gerät' }).click();
+await page.getByRole('button', { name: 'Abmelden' }).click();
+await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
+
+// A failed check never leaves the earlier "all fine" standing.
+await signIn(page);
+await page.route('**/api/status', (r) => r.fulfill({ status: 503, json: { error: 'Die Datenbank antwortet nicht.' } }));
+await page.getByRole('button', { name: 'Neu prüfen' }).click();
+await page.getByText('Die Datenbank antwortet nicht.').waitFor();
+assert.equal(await page.getByText('Alles in Ordnung').count(), 0, 'stale health report next to the error');
+await page.unroute('**/api/status');
+await page.getByRole('button', { name: 'Erneut versuchen' }).click();
+await page.getByText('Alles in Ordnung').waitFor();
+await go(page, desktop, 'Mein Konto');
 await page.getByRole('button', { name: 'Abmelden' }).click();
 await page.getByRole('heading', { name: 'Anmelden' }).waitFor();
 

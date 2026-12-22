@@ -89,6 +89,10 @@ body {
 
 /* In the base layer so that buttons and menu entries keep their own text colour. */
 @layer base {
+  /* Without this, borders take the text colour: nearly black lines, white ones in dark mode. */
+  * {
+    border-color: var(--line);
+  }
   a {
     color: var(--accent);
   }

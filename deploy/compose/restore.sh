@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spielt eine Sicherung zurück. Der jetzige Inhalt der Datenbank wird dabei ersetzt.
+# Restores a backup. The current content of the database is replaced.
 #   deploy/compose/restore.sh DATEI.sql.gz [--yes]
 set -euo pipefail
 # shellcheck source=deploy/compose/lib.sh

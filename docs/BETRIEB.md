@@ -29,6 +29,7 @@ Zum Ausprobieren auf dem eigenen Rechner: `--public-url http://localhost:8080`.
 | Sichern | `deploy/compose/backup.sh` (nach `backups/`) |
 | Sicherung zurückspielen | `deploy/compose/restore.sh backups/<Datei>` |
 | Ausgesperrt / Passwort weg | `deploy/compose/admin.sh link --email <Adresse>` |
+| Einrichtung abgebrochen oder noch kein Konto | `deploy/compose/update.sh`, dann `deploy/compose/admin.sh create --email <Adresse> --name <Name> --admin` |
 
 Vor jedem Wechsel des Stands sichert `update.sh` die Datenbank selbst. Sicherungen regelmäßig (z. B. per cron)
 und auf einen zweiten Ort kopieren ist Ihre Aufgabe.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Bot, House, Menu, Settings, UserRound, Users, UsersRound, X } from '@lucide/svelte';
+  import { Bot, CircleUser, House, Menu, Settings, UserRound, UsersRound, X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import { app } from './state.svelte';
 
@@ -12,7 +12,7 @@
     { route: '/groups', title: 'Gruppen', icon: UsersRound, right: 'users.manage' },
     { route: '/assistant', title: 'Assistent', icon: Bot, right: null },
     { route: '/settings', title: 'Einstellungen', icon: Settings, right: 'settings.manage' },
-    { route: '/account', title: 'Mein Konto', icon: Users, right: null },
+    { route: '/account', title: 'Mein Konto', icon: CircleUser, right: null },
   ];
   const visible = $derived(entries.filter((e) => e.right === null || app.can(e.right)));
   $effect(() => {

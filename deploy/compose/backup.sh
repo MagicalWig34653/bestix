@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sicherung der Datenbank nach backups/ (nur für Sie lesbar). Ausgabe: Pfad der Datei.
+# Backs up the database to backups/ (readable by you only). Prints the path of the file.
 set -euo pipefail
 # shellcheck source=deploy/compose/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
