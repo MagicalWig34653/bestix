@@ -190,7 +190,8 @@
               </div>
             </Card.Content>
           </Card.Root>
-          <Card.Root>
+          <!-- A published event cannot be changed; wide screens already show its card in the preview column. -->
+          <Card.Root class={editable ? '' : 'lg:hidden'}>
             <Card.Content class="flex flex-col gap-4">
               <h2 class="m-0 text-lg">Ihre Eintrittskarte</h2>
               <!-- Narrow screens have no preview column; the card lies next to its choices here. -->
@@ -198,7 +199,8 @@
               {#if editable}
                 <fieldset class="m-0 border-0 p-0">
                   <legend class="mb-2 p-0 text-sm font-semibold">Papier</legend>
-                  <div class="flex flex-wrap gap-2">
+                  <div class="paper-row flex gap-2">
+                    <span class="paper-frame" style="translate:{Object.keys(PAPERS).indexOf(paper) * 58}px" aria-hidden="true"></span>
                     {#each Object.entries(PAPERS) as [value, label] (value)}
                       <label class="choice" data-paper={value}>
                         <input type="radio" class="sr-only" name="paper" {value} bind:group={paper} />

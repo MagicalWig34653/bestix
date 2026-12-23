@@ -5,6 +5,7 @@
   import type { Front } from '$lib/shop/shop.svelte';
   import CheckoutPage from './Checkout.svelte';
   import EventPage from './EventPage.svelte';
+  import TicketSkeleton from '$lib/ticket/TicketSkeleton.svelte';
   import FrontPage from './Front.svelte';
   import OrderPage from './Order.svelte';
 
@@ -27,6 +28,11 @@
 
 {#key organizerId}
   <Load {load}>
+    {#snippet shape()}
+      <div class="event-tickets mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pt-16">
+        {#if eventId}<TicketSkeleton hero />{:else}<TicketSkeleton /><TicketSkeleton /><TicketSkeleton />{/if}
+      </div>
+    {/snippet}
     {#snippet children(front)}
       <div class="overflow-x-clip">
       <header class="glass sticky top-0 z-20 rounded-none border-x-0 border-t-0">

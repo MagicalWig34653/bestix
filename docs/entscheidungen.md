@@ -177,3 +177,11 @@ nächsten in der Reihe, damit sich Veranstaltungen eines Veranstalters untersche
 ## 2026-12-23 · Einlass durch Abreißen erst mit dem Einlass
 Die Designsprache sieht das Abreißen am Einlass vor. Eine Einlass-Ansicht gibt es noch nicht und entsteht nicht
 nebenbei beim Umgestalten; ebenso die Bestellliste und die Verkaufsübersicht aus dem Entwurf.
+
+## 2026-12-23 Bewegung: erster Teil
+
+Gebaut ist, was die vorhandenen Ansichten tragen: Karte kommt und geht, der gelochte Schnipsel fällt, die Ziffer der
+Anzahl dreht sich, der Rahmen wandert zum gewählten Papier, Knöpfe und Karten heben sich. Zurückgestellt: Abreißen
+und „Schon abgerissen“ (Einlass), Zahlung zuordnen, Plätze, Stornieren, Liste filtern (Ansichten fehlen noch) sowie
+Drucker beim Laden, wandernde Menü-Markierung, Knopf-Perforation, Fenster, Meldung, Schalter, Feldprüfung,
+Auswahlliste, Karte auflegen und das Zeichen für Hell/Dunkel.

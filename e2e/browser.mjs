@@ -185,7 +185,8 @@ assert.equal(await page.getByLabel('Höchstmenge je Bestellung').inputValue(), '
 await page.getByLabel('Höchstmenge je Bestellung').scrollIntoViewIfNeeded();
 await shot(page, 'event-limit-desktop-light');
 await go(page, desktop, 'Veranstaltungen');
-await page.getByText('Entwurf').waitFor();
+await page.getByText('Entwurf', { exact: true }).waitFor();
+await page.getByText('nicht im Verkauf').waitFor();
 // A draft is not holed yet.
 await page.locator('[data-ticket][data-paper="rose"] [data-punch="open"]').waitFor();
 // The headings are set in Besley, served by the application itself.
@@ -200,6 +201,16 @@ await page.getByText('von 100 Karten').waitFor();
 await shot(page, 'events-list-desktop-light');
 await page.reload();
 await page.getByText('Veröffentlicht', { exact: true }).waitFor();
+// A published event shows its card once, in the preview; no empty box.
+await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
+await page.getByText('Vorschau', { exact: true }).waitFor();
+assert.equal(await page.getByRole('heading', { name: 'Ihre Eintrittskarte' }).isVisible(), false);
+await go(page, desktop, 'Veranstaltungen');
+// The notch must not cut off the focus ring of the chosen area.
+await page.locator('.nav-notch[aria-current="page"]').focus();
+await page.keyboard.press('Shift+Tab');
+await page.keyboard.press('Tab');
+assert.equal(await page.locator('.nav-notch[aria-current="page"]').evaluate((e) => getComputedStyle(e).maskImage), 'none');
 
 // Someone without rights sees no management and gets an explanation on a direct link.
 const guest = await open(VIEWS[1], 'light');
@@ -236,7 +247,7 @@ await page.route('**/api/events?*', async (r) => {
   await r.continue();
 });
 await go(page, desktop, 'Veranstaltungen');
-await page.locator('[data-slot="skeleton"]').first().waitFor();
+await page.locator('[data-ticket] [data-slot="skeleton"]').first().waitFor();
 await shot(page, 'events-loading-desktop-light');
 answer();
 await page.getByText('Fachtag Herbst 2027').waitFor();

@@ -11,6 +11,7 @@
   import Punch from '$lib/ticket/Punch.svelte';
   import Ticket from '$lib/ticket/Ticket.svelte';
   import Steps from './Steps.svelte';
+  import TicketSkeleton from '$lib/ticket/TicketSkeleton.svelte';
   import TicketStack from '$lib/ticket/TicketStack.svelte';
 
   let { id, base }: { id: number; base: string } = $props();
@@ -35,14 +36,13 @@
 
 <Load {load}>
   {#snippet shape()}
+    <div class="mb-4"><TicketSkeleton hero /></div>
     <div class="grid items-start gap-4 md:grid-cols-[1.25fr_1fr]">
-      {#each [['h-8 w-3/4', 'h-4 w-full', 'h-10 w-1/2', 'h-10 w-2/3', 'h-16 w-full'], ['h-6 w-24', 'h-16 w-full', 'h-16 w-full']] as lines, i (i)}
-        <Card.Root>
-          <Card.Content class="flex flex-col gap-3">
-            {#each lines as line, n (n)}<Skeleton class="{line} motion-reduce:animate-none" />{/each}
-          </Card.Content>
-        </Card.Root>
-      {/each}
+      <Card.Root>
+        <Card.Content class="flex flex-col gap-3">
+          {#each ['h-6 w-24', 'h-16 w-full', 'h-16 w-full'] as line, n (n)}<Skeleton class="{line} motion-reduce:animate-none" />{/each}
+        </Card.Content>
+      </Card.Root>
     </div>
   {/snippet}
   {#snippet missing()}
@@ -111,7 +111,7 @@
                     <Button variant="outline" class="size-11 bg-tint" aria-label="Eine {t.name} weniger" disabled={!cart.quantities[t.id]} onclick={() => change(t, -1)}>
                       <Minus size={18} aria-hidden="true" />
                     </Button>
-                    <output class="w-9 text-center text-lg font-bold tabular-nums" aria-live="polite">{cart.quantities[t.id] ?? 0}</output>
+                    <output class="w-9 text-center text-lg font-bold tabular-nums" aria-live="polite">{#key cart.quantities[t.id]}<span class="tick">{cart.quantities[t.id] ?? 0}</span>{/key}</output>
                     <Button variant="outline" class="size-11 bg-tint" aria-label="Eine {t.name} mehr" disabled={!room(event, t)} onclick={() => change(t, 1)}>
                       <Plus size={18} aria-hidden="true" />
                     </Button>
