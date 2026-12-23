@@ -121,7 +121,7 @@
             {/each}
           </ul>
           {#if count() >= event.max_per_order}
-            <p class="m-0 mt-2 text-sm text-muted-foreground" role="status">Höchstens {event.max_per_order} Karten je Bestellung.</p>
+            <p class="m-0 mt-2 text-sm text-muted-foreground" role="status">Höchstens {event.max_per_order} {event.max_per_order === 1 ? 'Karte' : 'Karten'} je Bestellung.</p>
           {/if}
         </Card.Content>
       </Card.Root>
