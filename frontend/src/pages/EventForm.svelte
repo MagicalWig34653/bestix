@@ -154,6 +154,19 @@
   <ArrowLeft size={18} aria-hidden="true" />Alle Veranstaltungen
 </a>
 
+{#snippet card()}
+  <Ticket {paper}>
+    {#snippet main()}
+      <p class="ticket-title m-0">{name.trim() || 'Ihre Veranstaltung'}</p>
+      {#if summary.trim()}<p class="m-0 text-sm">{summary.trim()}</p>{/if}
+      <p class="m-0 text-sm text-muted-foreground">
+        {[formatStart(startsAt), location_.trim()].filter(Boolean).join(' · ') || 'Datum und Ort'}
+      </p>
+    {/snippet}
+    {#snippet stub()}<Punch shape={punch} on class="pu-large" />{/snippet}
+  </Ticket>
+{/snippet}
+
 <Page {title} intro={id === null ? 'Vier Angaben genügen. Alles andere kann warten.' : ''}>
   <Load {load}>
     {#snippet children()}
@@ -180,14 +193,8 @@
           <Card.Root>
             <Card.Content class="flex flex-col gap-4">
               <h2 class="m-0 text-lg">Ihre Eintrittskarte</h2>
-              <Ticket {paper}>
-                {#snippet main()}
-                  <p class="ticket-title m-0">{name || 'Name der Veranstaltung'}</p>
-                  <p class="m-0 text-sm">{startsAt ? formatStart(startsAt) : 'Datum und Uhrzeit'}</p>
-                  <p class="m-0 text-sm text-muted-foreground">{location_ || 'Ort'}</p>
-                {/snippet}
-                {#snippet stub()}<Punch shape={punch} on class="pu-large" />{/snippet}
-              </Ticket>
+              <!-- Narrow screens have no preview column; the card lies next to its choices here. -->
+              <div class="lg:hidden">{@render card()}</div>
               {#if editable}
                 <fieldset class="m-0 border-0 p-0">
                   <legend class="mb-2 p-0 text-sm font-semibold">Papier</legend>
@@ -277,13 +284,7 @@
         <Card.Root class="hidden lg:flex">
           <Card.Content class="flex flex-col gap-3">
             <p class="m-0 text-sm text-muted-foreground">Vorschau</p>
-            <div>
-              <h2 class="m-0 text-lg font-semibold break-words">{name.trim() || 'Ihre Veranstaltung'}</h2>
-              {#if summary.trim()}<p class="m-0 text-sm break-words">{summary.trim()}</p>{/if}
-              <p class="m-0 text-sm text-muted-foreground">
-                {[formatStart(startsAt), location_.trim()].filter(Boolean).join(' · ') || 'Datum und Ort'}
-              </p>
-            </div>
+            {@render card()}
             {#each rows as ticket (ticket.key)}
               <div class="flex justify-between gap-3 border-t pt-2">
                 <span class="min-w-0 break-words">{ticket.name.trim() || 'Kartenart'}</span>
