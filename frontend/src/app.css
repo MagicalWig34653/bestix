@@ -26,10 +26,10 @@
   --color-ring: var(--accent);
   --color-destructive: var(--error);
   --color-destructive-bg: var(--error-bg);
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 16px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 12px;
+  --radius-xl: 22px;
   --color-ink: var(--ink);
   --color-tint: var(--tint);
   --color-success: var(--success);
@@ -37,58 +37,99 @@
   --color-warning: var(--warning);
   --color-warning-bg: var(--warning-bg);
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  /* Only for headings and for what could be printed on a ticket. */
+  --font-print: 'Besley', Georgia, serif;
 }
 
 :root {
   color-scheme: light;
-  --text: #252d35;
-  --text-muted: #4d5761;
-  --page: #f5f5f7;
-  --surface: #ffffff;
-  --line: #e1e4e8;
-  --input-line: #6b7580;
-  --error: #a4231b;
-  --error-bg: #fdeceb;
+  --text: #16321f;
+  --text-muted: #51655a;
+  --page: #e6e9e0;
+  --surface: #fbfbf6;
+  --line: #16321f24;
+  --input-line: #6f8073;
+  --error: #b0341c;
+  --error-bg: #fbe9e4;
   /* Border of invalid fields: at least 3:1 against the surface. */
-  --error-line: #c4291f;
+  --error-line: #b0341c;
   /* Green for actions. Success, warning and error have their own hue and always come with their own symbol. */
-  --accent: #1f6e3c;
+  --accent: #1c6b3c;
   --on-accent: #ffffff;
   --accent-hover: #175a30;
-  --ink: #1c6436;
-  --tint: rgba(40, 140, 75, 0.13);
+  --ink: #1c6b3c;
+  --tint: #16321f12;
   --success: #00657a;
   --success-bg: #e2f4f8;
   --warning: #7a4d00;
   --warning-bg: #fdf0d2;
-  --glass: rgba(250, 250, 252, 0.86);
-  --glass-line: rgba(0, 0, 0, 0.09);
-  --shadow: 0 1px 3px rgba(37, 45, 53, 0.08), 0 10px 30px rgba(37, 45, 53, 0.07);
+  --glass: #fbfbf6c4;
+  --glass-line: #16321f24;
+  --shadow: 0 12px 30px -14px #1b32221f;
+  /* Ticket paper carries the event, green carries the action. */
+  --paper-mint: #cbe0c8;
+  --paper-yellow: #f1e2b6;
+  --paper-rose: #eccfc4;
+  --paper-blue: #cddde1;
+  --paper-shadow: #1b32221f;
 }
 
 :root.dark {
   color-scheme: dark;
-  --accent: #6dd394;
-  --on-accent: #04200f;
-  --accent-hover: #8fdfae;
-  --ink: #85dca6;
-  --tint: rgba(109, 211, 148, 0.14);
+  --accent: #7fd39b;
+  --on-accent: #0b1c11;
+  --accent-hover: #9bdfb2;
+  --ink: #7fd39b;
+  --tint: #ffffff12;
   --success: #7ed4e6;
   --success-bg: #0f333c;
   --warning: #ffcf6b;
   --warning-bg: #3a2d0c;
-  --glass: rgba(30, 30, 35, 0.86);
-  --glass-line: rgba(255, 255, 255, 0.12);
-  --text: #e9ecf0;
-  --text-muted: #b6bec8;
-  --page: #111114;
-  --surface: #1d1d21;
-  --line: #35353c;
-  --input-line: #8c97a3;
-  --error: #ffb3ab;
+  --glass: #19211cc4;
+  --glass-line: #ffffff1f;
+  --text: #eef3e9;
+  --text-muted: #a5b6aa;
+  --page: #0d1310;
+  --surface: #19211c;
+  --line: #ffffff1f;
+  --input-line: #7f9284;
+  --error: #ff9179;
   --error-bg: #3d1f1d;
   --error-line: #ff6b5e;
   --shadow: none;
+  --paper-mint: #28452f;
+  --paper-yellow: #4a4022;
+  --paper-rose: #4f322a;
+  --paper-blue: #29404a;
+  --paper-shadow: #0008;
+}
+
+/* Besley (SIL Open Font License, /fonts/besley-OFL.txt), served by the application itself. */
+@font-face {
+  font-family: 'Besley';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/besley-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Besley';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/besley-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Unlayered, so headings keep the print face whatever weight a page asks for. */
+h1,
+h2,
+.print {
+  font-family: var(--font-print);
+  font-weight: 800;
+  font-variant-numeric: normal;
+  letter-spacing: -0.02em;
 }
 
 html {
@@ -98,6 +139,7 @@ html {
 
 body {
   margin: 0;
+  font-variant-numeric: tabular-nums;
   background: var(--page);
   color: var(--text);
   font-family: var(--font-sans);
@@ -160,35 +202,235 @@ body {
   }
 }
 
-/* The band in the organizer's colour behind the cards of an event page. */
-.shop-hero {
+/* The ticket: two paper halves with bitten corners, joined at the tear line. */
+[data-paper='mint'] { --paper: var(--paper-mint); }
+[data-paper='yellow'] { --paper: var(--paper-yellow); }
+[data-paper='rose'] { --paper: var(--paper-rose); }
+[data-paper='blue'] { --paper: var(--paper-blue); }
+.tw {
+  display: block;
+  width: 100%;
+  color: var(--text);
+  text-decoration: none;
+  filter: drop-shadow(0 1px 0 color-mix(in srgb, var(--text) 16%, transparent)) drop-shadow(0 9px 10px var(--paper-shadow));
+  transition: transform 0.25s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+a.tw {
+  color: var(--text);
+}
+a.tw:hover {
+  transform: translateY(-3px) rotate(-0.35deg);
+}
+.tk {
+  display: flex;
+}
+.tm,
+.ts {
+  --bite: 9px;
+  --bitten:
+    radial-gradient(circle var(--bite) at 0 0, #0000 96%, #000) 0 0 / 51% 51% no-repeat,
+    radial-gradient(circle var(--bite) at 100% 0, #0000 96%, #000) 100% 0 / 51% 51% no-repeat,
+    radial-gradient(circle var(--bite) at 0 100%, #0000 96%, #000) 0 100% / 51% 51% no-repeat,
+    radial-gradient(circle var(--bite) at 100% 100%, #0000 96%, #000) 100% 100% / 51% 51% no-repeat;
   position: relative;
-  overflow: hidden;
-  background: linear-gradient(160deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #3a1f10));
+  background: var(--paper);
+  -webkit-mask: var(--bitten);
+  mask: var(--bitten);
 }
-.dark .shop-hero {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 48%, #140a07), color-mix(in srgb, var(--accent) 22%, #140a07));
+.tm {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 24px;
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
-.shop-hero::before,
-.shop-hero::after {
+.ts {
+  flex: none;
+  width: var(--stub, 112px);
+  padding: 18px 10px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+}
+.ts::before {
   content: '';
   position: absolute;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.16);
+  left: -1.5px;
+  top: 13px;
+  bottom: 13px;
+  border-left: 3px dotted var(--behind, var(--page));
 }
-.dark .shop-hero::before,
-.dark .shop-hero::after {
-  background: rgb(255 255 255 / 0.07);
+.tm::after {
+  content: '';
+  position: absolute;
+  inset: 7px 14px;
+  border-block: 1.5px solid color-mix(in srgb, var(--text) 30%, transparent);
+  pointer-events: none;
 }
-.shop-hero::before {
-  width: 380px;
-  height: 380px;
-  right: 8%;
-  top: -250px;
+.tk-small .tm::after {
+  display: none;
 }
-.shop-hero::after {
-  width: 220px;
-  height: 220px;
-  left: 14%;
-  bottom: -130px;
+
+/* On a card the tear line and the holes show the card behind them. */
+[data-slot='card'],
+.choice {
+  --behind: var(--surface);
+}
+
+/* The punch: a real hole with an inner edge; dashed while still to come. */
+.pu {
+  width: 30px;
+  height: 30px;
+  display: block;
+  overflow: visible;
+  flex: none;
+}
+.pu-mark {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text) 55%, transparent);
+  stroke-width: 1.3;
+  stroke-dasharray: 2.2 2.2;
+}
+.pu-edge {
+  fill: color-mix(in srgb, var(--text) 58%, #000);
+}
+.pu-hole {
+  fill: color-mix(in srgb, var(--behind, var(--page)) 84%, var(--text));
+}
+.dark .pu-edge {
+  fill: #eef3e9b0;
+}
+.dark .pu-hole {
+  fill: #070b09;
+}
+
+/* Cards in the hand: the covered ones show name and date, the top one everything. */
+.ticket-stack .tw {
+  margin-bottom: -10px;
+  position: relative;
+}
+.ticket-stack .tw:last-of-type {
+  margin-bottom: 0;
+}
+.ticket-stack .tw:not(:last-of-type) :is(.ticket-name, small ~ small, .ts small) {
+  display: none;
+}
+.ticket-stack .tw:not(:last-of-type) .tm {
+  min-height: 0;
+  padding-bottom: 22px;
+}
+.ticket-stack .tw:not(:last-of-type) .ts {
+  padding-block: 12px 18px;
+}
+.ticket-stack .tm {
+  padding: 16px 18px;
+  min-height: 104px;
+}
+.ticket-stack .ts {
+  width: 90px;
+}
+.ticket-stack small {
+  display: block;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+.ticket-title,
+.ticket-name {
+  display: block;
+  font-family: var(--font-print);
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: normal;
+}
+.ticket-title {
+  font-size: 1.1rem;
+}
+.ticket-name {
+  margin-top: 6px;
+}
+
+/* Sold places as a bar on the stub. */
+.meter {
+  height: 9px;
+  width: 100%;
+  max-width: 104px;
+  margin: 8px 0 4px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px var(--text);
+  background: linear-gradient(var(--text), var(--text)) 0 0 / calc(var(--share) * 1%) 100% no-repeat;
+}
+
+.pu-large {
+  width: 46px;
+  height: 46px;
+}
+.pu-step {
+  width: 22px;
+  height: 22px;
+}
+@media (max-width: 560px) {
+  .pu-large {
+    width: 36px;
+    height: 36px;
+  }
+  .event-tickets .tm {
+    padding: 18px 16px;
+  }
+  .event-tickets .ts {
+    --stub: 100px;
+    padding-inline: 6px;
+  }
+  .event-tickets .ts .print {
+    font-size: 1.15rem;
+  }
+  .hero .ts {
+    --stub: 92px;
+    padding-inline: 6px;
+  }
+  .hero .tm {
+    padding: 22px 18px;
+  }
+}
+.hero .ts {
+  --stub: 128px;
+}
+@media (max-width: 560px) {
+  .hero .ts {
+    --stub: 88px;
+  }
+}
+
+/* Paper and punch to choose from; the shapes are solid so they can be told apart. */
+.choice .pu-edge,
+.choice .pu-hole,
+.dark .choice .pu-edge,
+.dark .choice .pu-hole {
+  fill: var(--text);
+}
+.choice {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+  background: var(--paper, var(--tint));
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+.choice:has(:checked) {
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+.choice:has(:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* The chosen area in the side bar is notched like a ticket. */
+@media (min-width: 768px) {
+  .nav-notch[aria-current='page'] {
+    -webkit-mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
+    mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
+  }
 }

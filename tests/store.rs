@@ -100,6 +100,8 @@ async fn published_event(
         description: String::new(),
         ends_at: String::new(),
         address: String::new(),
+        paper: String::new(),
+        punch: String::new(),
         ticket_types: vec![TicketTypeInput {
             name: "Teilnahmekarte".into(),
             price_cents: 12900,

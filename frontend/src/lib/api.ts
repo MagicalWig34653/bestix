@@ -1,3 +1,4 @@
+import type { Paper, Shape } from './ticket/design';
 // All calls to the service. Errors carry a sentence that can be shown as it is.
 
 export class ApiError extends Error {
@@ -95,6 +96,8 @@ export interface TicketType {
   description: string;
 }
 export interface EventSummary {
+  paper: Paper;
+  punch: Shape;
   id: number;
   name: string;
   starts_at: string;
@@ -104,6 +107,8 @@ export interface EventSummary {
   capacity: number | null;
 }
 export interface EventDetail {
+  paper: Paper;
+  punch: Shape;
   id: number;
   organizer_id: number;
   name: string;

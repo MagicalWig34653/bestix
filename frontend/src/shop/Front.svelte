@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { ChevronRight } from '@lucide/svelte';
   import * as Card from '$lib/components/ui/card';
   import { formatPrice, formatStart } from '$lib/api';
   import { pageHeading, type Front } from '$lib/shop/shop.svelte';
+  import Punch from '$lib/ticket/Punch.svelte';
+  import Ticket from '$lib/ticket/Ticket.svelte';
 
   let { front, base }: { front: Front; base: string } = $props();
 </script>
@@ -16,27 +17,31 @@
     </Card.Content>
   </Card.Root>
 {:else}
-  <ul class="m-0 flex list-none flex-col gap-3 p-0">
+  <ul class="event-tickets m-0 flex list-none flex-col gap-4 p-0">
     {#each front.events as event (event.id)}
       <li>
-        <a href="#{base}/event/{event.id}" class="block text-foreground no-underline">
-          <Card.Root>
-            <Card.Content class="flex items-center gap-3">
-              <div class="min-w-0 flex-1">
-                <h2 class="m-0 text-lg font-semibold break-words">{event.name}</h2>
-                <p class="m-0 text-sm text-muted-foreground">{formatStart(event.starts_at)} · {event.location}</p>
-                <p class="m-0 text-sm font-medium">
-                  {#if event.sold_out}
-                    Ausverkauft
-                  {:else if event.from_cents !== null}
-                    {event.from_cents === 0 ? 'Kostenlos' : `ab ${formatPrice(event.from_cents)}`}
-                  {/if}
-                </p>
+        <Ticket paper={event.paper} href="#{base}/event/{event.id}">
+          {#snippet main()}
+            <div class="flex items-center gap-3 sm:gap-4">
+              <Punch shape={event.punch} on class="pu-large" />
+              <div class="min-w-0">
+                <h2 class="m-0 text-xl leading-tight break-words sm:text-2xl">{event.name}</h2>
+                <p class="m-0 mt-1 text-sm">{formatStart(event.starts_at)}</p>
+                <p class="m-0 text-sm text-muted-foreground">{event.location}</p>
               </div>
-              <ChevronRight class="shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Card.Content>
-          </Card.Root>
-        </a>
+            </div>
+          {/snippet}
+          {#snippet stub()}
+            {#if event.sold_out}
+              <b class="print">Ausverkauft</b>
+            {:else if event.from_cents === 0}
+              <b class="print">Kostenlos</b>
+            {:else if event.from_cents !== null}
+              <small class="text-muted-foreground">ab</small>
+              <span class="print text-xl whitespace-nowrap">{formatPrice(event.from_cents)}</span>
+            {/if}
+          {/snippet}
+        </Ticket>
       </li>
     {/each}
   </ul>

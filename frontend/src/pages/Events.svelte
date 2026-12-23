@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CalendarDays, ChevronRight, Plus } from '@lucide/svelte';
+  import { CalendarDays, Plus } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
@@ -8,9 +8,10 @@
   import Notice from '$lib/app/Notice.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+  import Punch from '$lib/ticket/Punch.svelte';
+  import Ticket from '$lib/ticket/Ticket.svelte';
 
   const load = () => api<EventSummary[]>(`/events?organizer=${app.organizer!.id}`);
-  const sold = (e: EventSummary) => (e.capacity === null ? `${e.sold} Karten` : `${e.sold} von ${e.capacity} Karten`);
   onDestroy(() => (app.flash = ''));
 </script>
 
@@ -36,27 +37,35 @@
           </Card.Content>
         </Card.Root>
       {:else}
-        <Card.Root class="py-0">
-          <ul class="m-0 list-none divide-y p-0">
-            {#each events as event (event.id)}
-              <li>
-                <a href="#/events/{event.id}" class="flex min-h-16 items-center gap-3 px-4 py-3 text-foreground no-underline hover:bg-tint">
-                  <div class="min-w-0 flex-1">
-                    <h2 class="m-0 text-base font-semibold break-words">{event.name}</h2>
-                    <p class="m-0 text-sm text-muted-foreground">{formatStart(event.starts_at)} · {event.location}</p>
-                    <p class="m-0 text-sm text-muted-foreground tabular-nums">{sold(event)}</p>
+        <ul class="event-tickets m-0 flex list-none flex-col gap-4 p-0">
+          {#each events as event (event.id)}
+            {@const published = event.status === 'published'}
+            <li>
+              <Ticket paper={event.paper} href="#/events/{event.id}">
+                {#snippet main()}
+                  <div class="flex items-center gap-3 sm:gap-4">
+                    <Punch shape={event.punch} on={published} class="pu-large" />
+                    <div class="min-w-0">
+                      <h2 class="m-0 text-lg leading-tight break-words sm:text-2xl">{event.name}</h2>
+                      <p class="m-0 mt-1 text-sm">{formatStart(event.starts_at)}</p>
+                      <p class="m-0 text-sm text-muted-foreground">{event.location}</p>
+                      <p class="m-0 text-sm font-semibold">{published ? 'Veröffentlicht' : 'Entwurf'}</p>
+                    </div>
                   </div>
-                  <span
-                    class="rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap {event.status === 'published'
-                      ? 'bg-tint text-ink'
-                      : 'bg-secondary text-foreground'}">{event.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}</span
-                  >
-                  <ChevronRight class="shrink-0 text-muted-foreground" size={18} aria-hidden="true" />
-                </a>
-              </li>
-            {/each}
-          </ul>
-        </Card.Root>
+                {/snippet}
+                {#snippet stub()}
+                  <span class="print text-3xl leading-none">{event.sold}</span>
+                  {#if event.capacity !== null}
+                    <span class="meter" style="--share:{event.capacity ? (event.sold / event.capacity) * 100 : 0}" aria-hidden="true"></span>
+                    <small class="text-muted-foreground">von {event.capacity} Karten</small>
+                  {:else}
+                    <small class="text-muted-foreground">Karten</small>
+                  {/if}
+                {/snippet}
+              </Ticket>
+            </li>
+          {/each}
+        </ul>
       {/if}
     {/snippet}
   </Load>
