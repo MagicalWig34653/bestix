@@ -19,33 +19,30 @@
 
   let values = $state(Object.fromEntries(fields.map((f) => [f, ''])) as Record<Name, string>);
   let url = $state('');
-  let ready = $state(true);
+  let warnings = $state<string[]>([]);
+  let loaded = false;
   let savedDomain = $state('');
-  let message = $state('');
   let error = $state('');
   let checking = $state(false);
   let findings = $state<{ label: string; finding: Finding }[]>([]);
 
   async function load() {
-    const view = await api<Record<string, string> & { ready_for_paid: boolean }>(`/organizers/${id}/shop`);
+    const view = await api<Record<string, string> & { warnings: string[] }>(`/organizers/${id}/shop`);
     for (const f of fields) values[f] = view[f];
     url = view.shop_url;
-    ready = view.ready_for_paid;
+    warnings = view.warnings;
+    loaded = true;
     savedDomain = view.shop_domain;
     return true;
   }
 
-  async function save(event: Event) {
-    event.preventDefault();
-    message = error = '';
+  /** Saved together with the rest of the settings page; fails with the sentence to show. */
+  export async function save() {
+    // Never write empty fields over a shop that could not be loaded.
+    if (!loaded) return;
     findings = [];
-    try {
-      await api(`/organizers/${id}/shop`, 'PUT', values);
-      await load();
-      message = 'Shop gespeichert.';
-    } catch (e) {
-      error = (e as Error).message;
-    }
+    await api(`/organizers/${id}/shop`, 'PUT', values);
+    await load();
   }
 
   async function check() {
@@ -100,12 +97,10 @@
     <h2 class="m-0 mb-3 text-lg font-semibold">{title}</h2>
     <Load {load}>
       {#snippet children()}
-        {#if !ready}
-          <Notice kind="warning" title="Bezahlte Karten können noch nicht bestellt werden" class="mb-4">
-            Dafür fehlen Angaben auf der Rechnung: Anschrift, Steuernummer, IBAN und Ansprechperson.
-          </Notice>
-        {/if}
-        <form class="flex flex-col gap-4" onsubmit={save} novalidate>
+        {#each warnings as warning (warning)}
+          <Notice kind="warning" class="mb-4">{warning}</Notice>
+        {/each}
+        <div class="flex flex-col gap-4">
           {#each groups as group (group.heading)}
             <fieldset class="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
               <legend class="mb-2 p-0 font-semibold">{group.heading}</legend>
@@ -141,11 +136,7 @@
             </fieldset>
           {/each}
           {#if error}<Notice kind="error">{error}</Notice>{/if}
-          <div class="flex flex-wrap items-center gap-3">
-            <Button type="submit" class="min-h-11">Shop speichern</Button>
-            {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
-          </div>
-        </form>
+        </div>
       {/snippet}
     </Load>
   </Card.Content>

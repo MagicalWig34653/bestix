@@ -92,6 +92,7 @@ export interface TicketType {
   price_cents: number;
   capacity: number | null;
   sold: number;
+  description: string;
 }
 export interface EventSummary {
   id: number;
@@ -110,6 +111,10 @@ export interface EventDetail {
   location: string;
   status: 'draft' | 'published';
   max_per_order: number;
+  summary: string;
+  description: string;
+  ends_at: string;
+  address: string;
   ticket_types: TicketType[];
 }
 
@@ -128,6 +133,16 @@ export const formatStart = (value: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : `${day.format(date)}, ${value.slice(11, 16)} Uhr`;
 };
+
+const longDay = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const hour = (value: string) => value.slice(11, 16).replace(/^0/, '');
+/** The day of an event and its hours, e.g. "Samstag, 13. März 2027" and "9:00 bis 17:00 Uhr". */
+export function eventTime(start: string, end: string): { day: string; hours: string } {
+  const day = longDay.format(new Date(start));
+  if (!end) return { day, hours: `${hour(start)} Uhr` };
+  if (end.slice(0, 10) === start.slice(0, 10)) return { day, hours: `${hour(start)} bis ${hour(end)} Uhr` };
+  return { day, hours: `${hour(start)} Uhr bis ${longDay.format(new Date(end))}, ${hour(end)} Uhr` };
+}
 
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 export const formatTime = (value: string) => dateTime.format(new Date(value));

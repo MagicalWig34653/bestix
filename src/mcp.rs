@@ -114,8 +114,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "event_save",
         right: Some(EVENTS_MANAGE),
-        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited, max_per_order is the most tickets in one order (default 10).",
-        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"max_per_order":{"type":"integer"},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"}},"required":["name","price_cents"]}}}"#,
+        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited, max_per_order is the most tickets in one order (default 10). Optional texts for the event page: summary (one sentence, 200), description (2000, line breaks allowed), ends_at (like starts_at), address (street of the venue) and per ticket type a description (200). Leaving an optional text out on a change clears it.",
+        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"max_per_order":{"type":"integer"},"summary":{"type":"string"},"description":{"type":"string"},"ends_at":{"type":"string"},"address":{"type":"string"},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"},"description":{"type":"string"}},"required":["name","price_cents"]}}}"#,
         required: &["name", "starts_at", "location", "ticket_types"],
     },
     Tool {
@@ -331,8 +331,9 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "event_publish" => {
             confirmed(a)?;
-            events::publish(db, actor, number(a, "id")?).await?;
-            json!({"ok": true})
+            let id = number(a, "id")?;
+            events::publish(db, actor, id).await?;
+            json!({"ok": true, "warnings": shop::event_warnings(db, actor, id).await?})
         }
         "settings_read" => json!({"app_name": settings::app_name(db).await?}),
         "settings_save" => {

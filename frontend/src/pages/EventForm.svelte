@@ -2,6 +2,7 @@
   import { ArrowLeft, Plus, Trash2 } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
+  import { Label } from '$lib/components/ui/label';
   import { api, formatPrice, formatStart, parsePrice, type EventDetail } from '$lib/api';
   import Field from '$lib/app/Field.svelte';
   import FormDialog from '$lib/app/FormDialog.svelte';
@@ -18,9 +19,10 @@
     name: string;
     price: string;
     places: string;
+    note: string;
   }
   let next = 0;
-  const row = (name = '', price = '', places = ''): Row => ({ key: next++, name, price, places });
+  const row = (name = '', price = '', places = '', note = ''): Row => ({ key: next++, name, price, places, note });
 
   // The number of an event once it exists, so a second try changes it instead of creating another one.
   // svelte-ignore state_referenced_locally
@@ -31,6 +33,12 @@
   let location_ = $state('');
   let rows = $state<Row[]>([row('Teilnahmekarte')]);
   let most = $state('10');
+  let endsAt = $state('');
+  let address = $state('');
+  let summary = $state('');
+  let description = $state('');
+  // What the shop still misses, shown before and after publishing.
+  let warnings = $state<string[]>([]);
   let error = $state('');
   let message = $state('');
   let busy = $state(false);
@@ -47,11 +55,19 @@
     startsAt = event.starts_at;
     location_ = event.location;
     most = String(event.max_per_order);
+    endsAt = event.ends_at;
+    address = event.address;
+    summary = event.summary;
+    description = event.description;
     rows = event.ticket_types.map((t) =>
-      row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? ''),
+      row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? '', t.description),
     );
+    if (status === 'published') warnings = await shopWarnings(event.ticket_types.some((t) => t.price_cents > 0));
     return true;
   }
+
+  const shopWarnings = async (paid: boolean) =>
+    (await api<{ warnings: string[] }>(`/organizers/${app.organizer!.id}/publish-warnings?paid=${paid}`)).warnings;
 
   /** What is sent, or the sentence that says what is missing. */
   function body() {
@@ -60,11 +76,22 @@
       if (price_cents === null) throw new Error('Bitte geben Sie jeder Kartenart einen Preis, z. B. 129 oder 129,50.');
       const places = r.places.trim();
       if (places && !/^\d{1,6}$/.test(places)) throw new Error('Bitte geben Sie die Plätze als ganze Zahl an.');
-      return { name: r.name, price_cents, capacity: places ? Number(places) : null };
+      return { name: r.name, price_cents, capacity: places ? Number(places) : null, description: r.note };
     });
     if (!/^\d{1,3}$/.test(most.trim())) throw new Error('Bitte geben Sie die Höchstmenge als ganze Zahl an.');
     const max_per_order = Number(most);
-    return { organizer_id: app.organizer!.id, name, starts_at: startsAt, location: location_, max_per_order, ticket_types };
+    return {
+      organizer_id: app.organizer!.id,
+      name,
+      starts_at: startsAt,
+      location: location_,
+      max_per_order,
+      summary,
+      description,
+      ends_at: endsAt,
+      address,
+      ticket_types,
+    };
   }
 
   async function save() {
@@ -89,7 +116,7 @@
   async function publish() {
     await save();
     await api(`/events/${saved}/publish`, 'POST', {});
-    app.flash = `„${name.trim()}“ ist veröffentlicht.`;
+    app.flash = [`„${name.trim()}“ ist veröffentlicht.`, ...warnings].join(' ');
     location.hash = '/events';
   }
 
@@ -98,10 +125,11 @@
     saveDraft();
   }
 
-  function askPublish() {
+  async function askPublish() {
     error = message = '';
     try {
-      body();
+      const { ticket_types } = body();
+      warnings = await shopWarnings(ticket_types.some((t) => t.price_cents > 0));
       confirmOpen = true;
     } catch (e) {
       error = (e as Error).message;
@@ -117,6 +145,9 @@
   <Load {load}>
     {#snippet children()}
       {#if status === 'published'}
+        {#each warnings as warning (warning)}
+          <Notice kind="warning" class="mb-4">{warning}</Notice>
+        {/each}
         <Notice kind="success" title="Veröffentlicht" class="mb-4">
           Eine veröffentlichte Veranstaltung lässt sich noch nicht ändern.
           <a class="block min-h-11 py-2 font-medium" href="#/shop/{app.organizer?.id}/event/{id}">Im Shop ansehen</a>
@@ -149,9 +180,33 @@
                   <Field id="ticket-{ticket.key}-price" label="Preis in Euro" inputmode="decimal" autocomplete="off" disabled={!editable} bind:value={ticket.price} />
                   <Field id="ticket-{ticket.key}-places" label="Plätze" inputmode="numeric" autocomplete="off" placeholder="ohne Grenze" disabled={!editable} bind:value={ticket.places} />
                 </div>
+                <Field id="ticket-{ticket.key}-note" label="Erklärung zur Kartenart" help="Freiwillig, zum Beispiel: In Ausbildung, mit Nachweis." autocomplete="off" disabled={!editable} bind:value={ticket.note} />
               </Card.Content>
             </Card.Root>
           {/each}
+          {#if editable}
+          <Button type="button" variant="ghost" class="min-h-11 self-start text-ink" onclick={() => (rows = [...rows, row()])}>
+            <Plus size={18} aria-hidden="true" />Weitere Kartenart
+          </Button>
+          {/if}
+          <Card.Root>
+            <Card.Content class="flex flex-col gap-4">
+              <div>
+                <h2 class="m-0 text-lg font-semibold">Für die Veranstaltungsseite</h2>
+                <p class="m-0 text-sm text-muted-foreground">Das lesen Käufer im Shop. Alles hier ist freiwillig.</p>
+              </div>
+              <Field id="event-summary" label="Kurztext" help="Ein Satz unter dem Namen." autocomplete="off" disabled={!editable} bind:value={summary} />
+              <div class="flex flex-col gap-1.5">
+                <Label for="event-description">Beschreibung</Label>
+                <textarea id="event-description" rows="4" maxlength="2000" disabled={!editable} bind:value={description}
+                  class="w-full min-w-0 rounded-lg border border-input bg-transparent px-3 py-2 text-base disabled:opacity-50 md:text-sm"></textarea>
+              </div>
+              <div class="grid gap-4 sm:grid-cols-2">
+                <Field id="event-end" label="Ende" type="datetime-local" disabled={!editable} bind:value={endsAt} />
+                <Field id="event-address" label="Straße und Hausnummer des Orts" autocomplete="off" disabled={!editable} bind:value={address} />
+              </div>
+            </Card.Content>
+          </Card.Root>
           <details class="rounded-xl border bg-card px-4">
             <summary class="min-h-11 cursor-pointer py-2 font-medium">Weitere Einstellungen</summary>
             <div class="pb-4">
@@ -159,9 +214,6 @@
             </div>
           </details>
           {#if editable}
-            <Button type="button" variant="ghost" class="min-h-11 self-start text-ink" onclick={() => (rows = [...rows, row()])}>
-              <Plus size={18} aria-hidden="true" />Weitere Kartenart
-            </Button>
             {#if error}<Notice kind="error">{error}</Notice>{/if}
             {#if message}<Notice kind="success">{message}</Notice>{/if}
             <div class="flex flex-wrap gap-3">
@@ -175,6 +227,7 @@
             <p class="m-0 text-sm text-muted-foreground">Vorschau</p>
             <div>
               <h2 class="m-0 text-lg font-semibold break-words">{name.trim() || 'Ihre Veranstaltung'}</h2>
+              {#if summary.trim()}<p class="m-0 text-sm break-words">{summary.trim()}</p>{/if}
               <p class="m-0 text-sm text-muted-foreground">
                 {[formatStart(startsAt), location_.trim()].filter(Boolean).join(' · ') || 'Datum und Ort'}
               </p>
@@ -200,4 +253,8 @@
   description="Danach ist die Veranstaltung öffentlich und lässt sich noch nicht wieder ändern."
   action="Jetzt veröffentlichen"
   onsubmit={publish}
-/>
+>
+  {#each warnings as warning (warning)}
+    <Notice kind="warning">{warning}</Notice>
+  {/each}
+</FormDialog>

@@ -573,6 +573,22 @@ async fn event_update(
     ok()
 }
 
+#[derive(Deserialize)]
+struct PaidQuery {
+    #[serde(default)]
+    paid: bool,
+}
+
+async fn publish_warnings(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Query(q): Query<PaidQuery>,
+) -> Answer {
+    let warnings = shop::publish_warnings(&app.db, &s.actor, id, q.paid).await?;
+    Ok(Json(json!({ "warnings": warnings })))
+}
+
 async fn event_publish(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
     events::publish(&app.db, &s.actor, id).await?;
     ok()
@@ -693,6 +709,10 @@ pub fn router(app: Arc<App>) -> Router {
             get(shop_settings).put(shop_settings_save),
         )
         .route("/api/organizers/{id}/shop/check", post(shop_check))
+        .route(
+            "/api/organizers/{id}/publish-warnings",
+            get(publish_warnings),
+        )
         .route("/api/shop", get(shop_front))
         .route("/api/shop/events/{id}", get(shop_event))
         .route("/api/shop/challenge", get(shop_challenge))

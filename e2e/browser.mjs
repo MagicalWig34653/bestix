@@ -334,7 +334,23 @@ await page.getByLabel('Veranstalter', { exact: true }).fill('Akademie Beispielst
 await page.getByRole('button', { name: 'Speichern', exact: true }).click();
 await page.getByText('Gespeichert.', { exact: true }).waitFor();
 await page.getByText('Bezahlte Karten können noch nicht bestellt werden').waitFor();
+await page.getByText('Im Shop fehlen die Links zum Impressum und zur Datenschutzerklärung').waitFor();
 await shot(page, 'shop-settings-empty-desktop-light');
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${SHOTS}/shop-settings-empty-full-desktop-light.png`, fullPage: true });
+assert.equal(await page.locator('main button[type="submit"]').count(), 1, 'one save button for the page');
+// Publishing without the invoice data says what buyers will not be able to do.
+await go(page, desktop, 'Veranstaltungen');
+await page.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+await page.getByLabel('Name', { exact: true }).fill('Infoabend');
+await page.getByLabel('Datum und Uhrzeit').fill('2027-04-07T18:00');
+await page.getByLabel('Ort', { exact: true }).fill('Forum am Park');
+await page.getByLabel('Preis in Euro').fill('20');
+await page.getByRole('button', { name: 'Veröffentlichen' }).click();
+await page.getByRole('dialog').getByText('Bezahlte Karten können noch nicht bestellt werden').waitFor();
+await shot(page, 'publish-warning-desktop-light');
+await page.getByRole('button', { name: 'Abbrechen' }).click();
+await go(page, desktop, 'Einstellungen');
 for (const [label, value] of [
   ['Eigene Domain', 'shop.localhost'],
   ['Link zum Impressum', 'https://www.example.test/impressum'],
@@ -349,11 +365,11 @@ for (const [label, value] of [
   ['Telefon', '+49 30 1234567'],
   ['E-Mail für Rückfragen', 'tickets@example.test'],
 ]) await page.getByLabel(label, { exact: true }).fill(value);
-await page.getByRole('button', { name: 'Shop speichern' }).click();
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
 await page.getByText('Die IBAN stimmt nicht').waitFor();
 await page.getByLabel('IBAN', { exact: true }).fill('DE02 1203 0000 0000 2020 51');
-await page.getByRole('button', { name: 'Shop speichern' }).click();
-await page.getByText('Shop gespeichert.').waitFor();
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Gespeichert.').waitFor();
 await page.getByRole('button', { name: 'Domain prüfen' }).click();
 await page.getByText('Unter dieser Domain erscheint Ihr Shop.').waitFor();
 await shot(page, 'shop-settings-checked-desktop-light');
@@ -365,12 +381,18 @@ await page.getByRole('link', { name: 'Neue Veranstaltung' }).click();
 await page.getByLabel('Name', { exact: true }).fill('Fachtag Frühjahr 2027');
 await page.getByLabel('Datum und Uhrzeit').fill('2027-03-13T09:00');
 await page.getByLabel('Ort', { exact: true }).fill('Stadthalle Beispielstadt');
+await page.getByLabel('Ende', { exact: true }).fill('2027-03-13T17:00');
+await page.getByLabel('Straße und Hausnummer des Orts').fill('Beispielweg 1');
+await page.getByLabel('Kurztext').fill('Ein Tag Vorträge und Austausch.');
+await page.getByLabel('Beschreibung', { exact: true }).fill('Vier Vorträge, Mittagessen und Zeit für Gespräche.\nDie Teilnahmebescheinigung erhalten Sie nach der Veranstaltung.');
 await page.getByLabel('Preis in Euro').fill('129');
 await page.getByLabel('Plätze').fill('38');
+await page.getByLabel('Erklärung zur Kartenart').fill('Alle Vorträge und Mittagessen');
 await page.getByRole('button', { name: 'Weitere Kartenart' }).click();
 await page.getByLabel('Bezeichnung').nth(1).fill('Ermäßigte Karte');
 await page.getByLabel('Preis in Euro').nth(1).fill('69');
 await page.getByLabel('Plätze').nth(1).fill('1');
+await page.getByLabel('Erklärung zur Kartenart').nth(1).fill('In Ausbildung, mit Nachweis');
 await page.getByText('Weitere Einstellungen').click();
 await page.getByLabel('Höchstmenge je Bestellung').fill('4');
 await page.getByRole('button', { name: 'Veröffentlichen' }).click();
@@ -405,18 +427,24 @@ async function buy(view, scheme) {
   const suffix = `${view.name}-${scheme}`;
   await p.goto(SHOP);
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
-  assert.equal(await p.title(), 'Akademie Beispielstadt');
+  assert.equal(await p.title(), 'Veranstaltungen – Akademie Beispielstadt');
   assert.equal(await p.getByRole('button', { name: 'Anmelden' }).count(), 0);
   await shopShot(p, `shop-front-${suffix}`);
   await p.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
   await p.getByRole('heading', { level: 1, name: 'Fachtag Frühjahr 2027' }).waitFor();
   assert.ok(await p.getByRole('button', { name: 'Weiter' }).isDisabled());
+  for (const text of ['Ein Tag Vorträge und Austausch.', '9:00 bis 17:00 Uhr', 'Beispielweg 1', 'Die Teilnahmebescheinigung erhalten Sie', 'In Ausbildung, mit Nachweis'])
+    await p.getByText(text).waitFor();
+  assert.equal(await p.title(), 'Fachtag Frühjahr 2027 – Akademie Beispielstadt');
+  await p.waitForFunction(() => document.activeElement?.tagName === 'H1');
   await shopShot(p, `shop-event-empty-choice-${suffix}`);
   await p.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
   await p.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
   await shopShot(p, `shop-event-${suffix}`);
   await p.getByRole('button', { name: 'Weiter' }).click();
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
+  assert.equal(await p.title(), 'Ihre Angaben – Akademie Beispielstadt');
+  await p.waitForFunction(() => document.activeElement?.tagName === 'H1');
   await p.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
   await p.getByText('Bitte geben Sie Ihren Namen an.').waitFor();
   // The first wrong field gets the focus and is not hidden under the header.
@@ -426,6 +454,8 @@ async function buy(view, scheme) {
   });
   await shopShot(p, `shop-checkout-invalid-${suffix}`);
   await p.getByLabel('Name', { exact: true }).fill('Robin Beispiel');
+  await p.getByLabel('E-Mail', { exact: true }).fill('robin@example');
+  await p.getByText('Bitte geben Sie eine E-Mail-Adresse an').waitFor();
   await p.getByLabel('E-Mail', { exact: true }).fill('robin@example.test');
   // 258 € needs the address for the invoice.
   await p.getByLabel('Straße und Hausnummer').fill('Musterstraße 4');
@@ -439,6 +469,10 @@ async function buy(view, scheme) {
     const submit = await p.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).boundingBox();
     assert.ok(summary.y < submit.y, 'what is ordered stands above the order button');
   }
+  await p.reload();
+  await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
+  assert.equal(await p.getByLabel('Name', { exact: true }).inputValue(), 'Robin Beispiel', 'a reload keeps the inputs');
+  await p.getByText('2 × Teilnahmekarte').waitFor();
   await shopShot(p, `shop-checkout-${suffix}`);
   await p.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor({ timeout: 60000 });
@@ -448,7 +482,16 @@ async function buy(view, scheme) {
   assert.match(download.suggestedFilename(), /^Rechnung-RE-.*\.pdf$/);
   await p.reload();
   await p.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor();
+  await p.getByText('bekommen Sie Ihre Karten per E-Mail').waitFor();
+  assert.equal(await p.getByText('noch nicht verschickt').count(), 0);
+  assert.equal(await p.title(), 'Bestellung – Akademie Beispielstadt');
+  await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.getByRole('button', { name: 'Link kopieren' }).click();
+  await p.getByText('Link kopiert').waitFor();
+  assert.equal(await p.evaluate(() => navigator.clipboard.readText()), p.url());
   await shopShot(p, `shop-done-${suffix}`);
+  await p.evaluate(() => window.scrollTo(0, 0));
+  await p.screenshot({ path: `${SHOTS}/shop-done-full-${suffix}.png`, fullPage: true });
   await p.context().close();
 }
 
@@ -494,7 +537,8 @@ answerShop();
 await buyer.getByRole('heading', { level: 1, name: 'Fachtag Herbst 2027' }).waitFor();
 await buyer.unroute('**/api/shop/events/*');
 await buyer.goto(`${SHOP}/#/event/999999`);
-await buyer.getByText('Das gibt es nicht (mehr).').waitFor();
+await buyer.getByText('Diese Veranstaltung gibt es hier nicht').waitFor();
+assert.equal(await buyer.getByRole('button', { name: 'Erneut versuchen' }).count(), 0);
 await shot(buyer, 'shop-not-found-mobile-light');
 await buyer.context().close();
 // The same shop on the system address, and a shop with nothing on sale.

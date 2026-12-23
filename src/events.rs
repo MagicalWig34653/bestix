@@ -33,6 +33,17 @@ pub struct EventInput {
     /// Most tickets in one order.
     #[serde(default)]
     pub max_per_order: Option<u32>,
+    /// One sentence below the name.
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub description: String,
+    /// Like `starts_at`; empty: no end given.
+    #[serde(default)]
+    pub ends_at: String,
+    /// Street of the venue.
+    #[serde(default)]
+    pub address: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +53,9 @@ pub struct TicketTypeInput {
     /// Number of places; none means unlimited.
     #[serde(default)]
     pub capacity: Option<u32>,
+    /// Who the ticket is for or what it includes.
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Serialize)]
@@ -66,6 +80,10 @@ pub struct Event {
     pub location: String,
     pub status: String,
     pub max_per_order: u32,
+    pub summary: String,
+    pub description: String,
+    pub ends_at: String,
+    pub address: String,
     pub ticket_types: Vec<TicketType>,
 }
 
@@ -76,6 +94,7 @@ pub struct TicketType {
     pub price_cents: u64,
     pub capacity: Option<u32>,
     pub sold: u32,
+    pub description: String,
 }
 
 /// A date and time that exists, as the database takes it.
@@ -116,12 +135,29 @@ fn text<'a>(value: &'a str, max: usize, message: &'static str) -> Result<&'a str
     Ok(value)
 }
 
+/// A text that may be left out. `lines` allows line breaks.
+fn optional_text(value: &str, max: usize, lines: bool, message: &'static str) -> Result<String> {
+    let value = value.replace("\r\n", "\n").trim().to_string();
+    if value.chars().count() > max
+        || value
+            .chars()
+            .any(|c| c.is_control() && !(lines && c == '\n'))
+    {
+        return Err(Error::Invalid(message));
+    }
+    Ok(value)
+}
+
 struct Clean<'a> {
     name: &'a str,
     starts_at: String,
     location: &'a str,
     max_per_order: u32,
-    ticket_types: Vec<(&'a str, u64, Option<u32>)>,
+    summary: String,
+    description: String,
+    ends_at: Option<String>,
+    address: String,
+    ticket_types: Vec<(&'a str, u64, Option<u32>, String)>,
 }
 
 fn clean(input: &EventInput) -> Result<Clean<'_>> {
@@ -137,6 +173,27 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
         return Err(Error::Invalid(
             "Die Höchstmenge je Bestellung liegt zwischen 1 und 100.",
         ));
+    }
+    let summary = optional_text(
+        &input.summary,
+        200,
+        false,
+        "Der Kurztext ist zu lang (höchstens 200 Zeichen).",
+    )?;
+    let description = optional_text(
+        &input.description,
+        2000,
+        true,
+        "Die Beschreibung ist zu lang (höchstens 2000 Zeichen).",
+    )?;
+    let address = optional_text(&input.address, 200, false, "Die Anschrift ist zu lang.")?;
+    let ends_at = match input.ends_at.trim() {
+        "" => None,
+        value => Some(start_time(value)?),
+    };
+    // Both are `YYYY-MM-DD HH:MM:SS`, so the text order is the time order.
+    if ends_at.as_ref().is_some_and(|end| *end <= starts_at) {
+        return Err(Error::Invalid("Das Ende liegt nach dem Beginn."));
     }
     if input.ticket_types.is_empty() || input.ticket_types.len() > 20 {
         return Err(Error::Invalid(
@@ -156,7 +213,13 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
                     "Die Zahl der Plätze liegt zwischen 1 und 100.000. Ohne Grenze lassen Sie das Feld leer.",
                 ));
             }
-            Ok((name, t.price_cents, t.capacity))
+            let description = optional_text(
+                &t.description,
+                200,
+                false,
+                "Die Erklärung zur Kartenart ist zu lang (höchstens 200 Zeichen).",
+            )?;
+            Ok((name, t.price_cents, t.capacity, description))
         })
         .collect::<Result<_>>()?;
     Ok(Clean {
@@ -164,6 +227,10 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
         starts_at,
         location,
         max_per_order,
+        summary,
+        description,
+        ends_at,
+        address,
         ticket_types,
     })
 }
@@ -209,11 +276,18 @@ pub async fn save(
                 return Err(Error::Invalid(PUBLISHED));
             }
             let event = clean(input)?;
-            sqlx::query("UPDATE events SET name = ?, starts_at = ?, location = ?, max_per_order = ? WHERE id = ?")
+            sqlx::query(
+                "UPDATE events SET name = ?, starts_at = ?, location = ?, max_per_order = ?, summary = ?, \
+                 description = ?, ends_at = ?, address = ? WHERE id = ?",
+            )
                 .bind(event.name)
                 .bind(&event.starts_at)
                 .bind(event.location)
                 .bind(event.max_per_order)
+                .bind(&event.summary)
+                .bind(&event.description)
+                .bind(&event.ends_at)
+                .bind(&event.address)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -236,14 +310,18 @@ pub async fn save(
                 .await?;
             exists.ok_or(Error::NotFound)?;
             let id = sqlx::query(
-                "INSERT INTO events (organizer_id, name, starts_at, location, max_per_order) \
-                 VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO events (organizer_id, name, starts_at, location, max_per_order, summary, \
+                 description, ends_at, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(organizer_id)
             .bind(event.name)
             .bind(&event.starts_at)
             .bind(event.location)
             .bind(event.max_per_order)
+            .bind(&event.summary)
+            .bind(&event.description)
+            .bind(&event.ends_at)
+            .bind(&event.address)
             .execute(&mut *tx)
             .await?
             .last_insert_id();
@@ -256,7 +334,7 @@ pub async fn save(
 }
 
 async fn write_ticket_types(c: &mut MySqlConnection, event: u64, input: &Clean<'_>) -> Result<()> {
-    for (position, (name, price, capacity)) in input.ticket_types.iter().enumerate() {
+    for (position, (name, price, capacity, description)) in input.ticket_types.iter().enumerate() {
         let quota = sqlx::query("INSERT INTO quotas (event_id, capacity) VALUES (?, ?)")
             .bind(event)
             .bind(capacity)
@@ -264,13 +342,15 @@ async fn write_ticket_types(c: &mut MySqlConnection, event: u64, input: &Clean<'
             .await?
             .last_insert_id();
         sqlx::query(
-            "INSERT INTO ticket_types (event_id, quota_id, name, price_cents, position) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO ticket_types (event_id, quota_id, name, price_cents, position, description) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(event)
         .bind(quota)
         .bind(name)
         .bind(price)
         .bind(position as u32)
+        .bind(description)
         .execute(&mut *c)
         .await?;
     }
@@ -343,13 +423,14 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
     let mut c = db.acquire().await?;
     let (organizer_id, status) = head(&mut c, actor, id, false).await?;
     let row = sqlx::query(
-        "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order FROM events WHERE id = ?",
+        "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, description, \
+         COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address FROM events WHERE id = ?",
     )
     .bind(id)
     .fetch_one(&mut *c)
     .await?;
     let types = sqlx::query(
-        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used FROM ticket_types t \
+        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used, t.description FROM ticket_types t \
          JOIN quotas q ON q.id = t.quota_id WHERE t.event_id = ? ORDER BY t.position, t.id",
     )
     .bind(id)
@@ -363,6 +444,10 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
         starts_at: row.try_get(1)?,
         location: row.try_get(2)?,
         max_per_order: row.try_get(3)?,
+        summary: row.try_get(4)?,
+        description: row.try_get(5)?,
+        ends_at: row.try_get(6)?,
+        address: row.try_get(7)?,
         ticket_types: types
             .into_iter()
             .map(|r| {
@@ -372,6 +457,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
                     price_cents: r.try_get(2)?,
                     capacity: r.try_get(3)?,
                     sold: r.try_get(4)?,
+                    description: r.try_get(5)?,
                 })
             })
             .collect::<std::result::Result<_, sqlx::Error>>()?,
