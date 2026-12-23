@@ -10,6 +10,7 @@
 
   import Punch from '$lib/ticket/Punch.svelte';
   import Ticket from '$lib/ticket/Ticket.svelte';
+  import Steps from './Steps.svelte';
   import TicketStack from '$lib/ticket/TicketStack.svelte';
 
   let { id, base }: { id: number; base: string } = $props();
@@ -53,6 +54,7 @@
   {#snippet children(event)}
     {@const time = eventTime(event.starts_at, event.ends_at)}
     {@const day = new Date(event.starts_at)}
+    {#if event.open && !soldOut(event)}<Steps step={1} punch={event.punch} />{/if}
     <Ticket paper={event.paper} class="hero mb-4">
       {#snippet main()}
         <div class="flex flex-col gap-3">

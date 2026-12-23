@@ -454,6 +454,7 @@ async function buy(view, scheme) {
   // Every chosen place lies there as a ticket, not holed before it is paid.
   const stack = p.getByRole('group', { name: 'Ihre Karten' });
   assert.equal(await stack.locator('[data-ticket] [data-punch="open"]').count(), 2);
+  assert.equal(await p.locator('[aria-current="step"]').innerText(), 'Karten');
   await shopShot(p, `shop-event-${suffix}`);
   await p.getByRole('button', { name: 'Weiter' }).click();
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();

@@ -46,7 +46,7 @@
                   <div class="flex items-center gap-3 sm:gap-4">
                     <Punch shape={event.punch} on={published} class="pu-large" />
                     <div class="min-w-0">
-                      <h2 class="m-0 text-xl leading-tight break-words sm:text-2xl">{event.name}</h2>
+                      <h2 class="m-0 text-lg leading-tight break-words sm:text-2xl">{event.name}</h2>
                       <p class="m-0 mt-1 text-sm">{formatStart(event.starts_at)}</p>
                       <p class="m-0 text-sm text-muted-foreground">{event.location}</p>
                       <p class="m-0 text-sm font-semibold">{published ? 'Veröffentlicht' : 'Entwurf'}</p>
