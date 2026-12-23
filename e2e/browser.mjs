@@ -590,6 +590,37 @@ await elsewhere.route('**/api/shop?*', async (r) => {
 await elsewhere.reload();
 await elsewhere.getByText('Zurzeit gibt es keine Karten').waitFor();
 await shot(elsewhere, 'shop-front-empty-desktop-light');
+// Long words and the words on the stub fit on small phones: nothing splits, nothing touches the tear line.
+await elsewhere.unroute('**/api/shop?*');
+await elsewhere.route('**/api/shop?*', async (r) => {
+  const answer = await r.fetch();
+  const front = await answer.json();
+  const names = ['Werkstattgespräch', 'Informationsabend', 'Austauschabend'];
+  const events = names.map((name, i) => ({ ...front.events[0], id: i + 1, name, sold_out: i === 0, from_cents: i === 1 ? 0 : 12900 }));
+  await r.fulfill({ response: answer, json: { ...front, events } });
+});
+for (const width of [320, 390]) {
+  await elsewhere.setViewportSize({ width, height: 800 });
+  await elsewhere.reload();
+  await elsewhere.getByText('Ausverkauft').waitFor();
+  const misfits = await elsewhere.evaluate(async () => {
+    await document.fonts.ready;
+    const out = [];
+    for (const el of document.querySelectorAll('[data-ticket] :is(h2, .ts b, .ts span)')) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      if (el.tagName === 'H2') {
+        if (range.getClientRects().length > 1) out.push(`split: ${el.textContent}`);
+      } else {
+        const box = range.getBoundingClientRect();
+        const stub = el.closest('.ts').getBoundingClientRect();
+        if (box.left < stub.left + 3 || box.right > stub.right - 3) out.push(`touches the stub: ${el.textContent}`);
+      }
+    }
+    return out;
+  });
+  assert.deepEqual(misfits, [], `${width}px`);
+}
 await elsewhere.context().close();
 
 // Delete again: the full lifecycle is reachable in the interface.

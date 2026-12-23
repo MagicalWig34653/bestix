@@ -406,9 +406,36 @@ a.tw:hover {
 }
 
 /* A whole word on the stub must fit between tear line and edge. */
-.stub-word {
+.tw .ts .stub-word {
   font-size: 0.875rem;
   overflow-wrap: normal;
+}
+@media (max-width: 560px) {
+  .tw .ts .stub-word {
+    font-size: 0.75rem;
+  }
+  /* Long words need the width: narrower stub, smaller punch. */
+  .event-tickets .ts {
+    --stub: 92px;
+    padding-inline: 4px;
+  }
+  .event-tickets .tm {
+    padding-inline: 12px;
+  }
+  .event-tickets .tm > div {
+    gap: 8px;
+  }
+  .event-tickets .pu-large {
+    width: 28px;
+    height: 28px;
+  }
+}
+/* Very narrow: the punch lies above the title. */
+@media (max-width: 360px) {
+  .event-tickets .tm > div {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 /* Motion: a punched snippet falls, a changed digit turns, the frame moves to the chosen paper. */
