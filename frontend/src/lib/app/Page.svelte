@@ -7,7 +7,7 @@
 
 <header class="mb-5 flex flex-wrap items-start justify-between gap-3">
   <div class="min-w-0">
-    <h1 class="m-0 text-2xl font-semibold">{title}</h1>
+    <h1 class="m-0 text-[2rem] leading-tight font-extrabold break-words md:text-[2.375rem]">{title}</h1>
     {#if intro}<p class="m-0 mt-1 text-muted-foreground">{intro}</p>{/if}
   </div>
   {@render actions?.()}

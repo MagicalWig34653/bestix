@@ -203,6 +203,7 @@ body {
 }
 
 /* The ticket: two paper halves with bitten corners, joined at the tear line. */
+[data-paper='none'] { --paper: var(--surface); }
 [data-paper='mint'] { --paper: var(--paper-mint); }
 [data-paper='yellow'] { --paper: var(--paper-yellow); }
 [data-paper='rose'] { --paper: var(--paper-rose); }
@@ -224,6 +225,10 @@ a.tw:hover {
 .tk {
   display: flex;
 }
+/* The quiet grey misses 4.5:1 on the paper colours, so it is darker there. */
+:root:not(.dark) .tk {
+  --text-muted: #46594e;
+}
 .tm,
 .ts {
   --bite: 9px;
@@ -241,8 +246,7 @@ a.tw:hover {
   flex: 1;
   min-width: 0;
   padding: 22px 24px;
-  overflow-wrap: anywhere;
-  hyphens: auto;
+  overflow-wrap: break-word;
 }
 .ts {
   flex: none;
@@ -307,20 +311,16 @@ a.tw:hover {
 
 /* Cards in the hand: the covered ones show name and date, the top one everything. */
 .ticket-stack .tw {
-  margin-bottom: -10px;
   position: relative;
 }
-.ticket-stack .tw:last-of-type {
-  margin-bottom: 0;
-}
-.ticket-stack .tw:not(:last-of-type) :is(.ticket-name, small ~ small, .ts small) {
+.ticket-stack .lay:not(:last-of-type) :is(.ticket-name, small ~ small, .ts small) {
   display: none;
 }
-.ticket-stack .tw:not(:last-of-type) .tm {
+.ticket-stack .lay:not(:last-of-type) .tm {
   min-height: 0;
   padding-bottom: 22px;
 }
-.ticket-stack .tw:not(:last-of-type) .ts {
+.ticket-stack .lay:not(:last-of-type) .ts {
   padding-block: 12px 18px;
 }
 .ticket-stack .tm {
@@ -376,7 +376,10 @@ a.tw:hover {
     height: 36px;
   }
   .event-tickets .tm {
-    padding: 18px 16px;
+    padding: 18px 14px;
+  }
+  .event-tickets h2 {
+    font-size: min(1.125rem, 4.5vw);
   }
   .event-tickets .ts {
     --stub: 100px;
@@ -400,6 +403,81 @@ a.tw:hover {
   .hero .ts {
     --stub: 88px;
   }
+}
+
+/* A whole word on the stub must fit between tear line and edge. */
+.tw .ts .stub-word {
+  font-size: 0.875rem;
+  overflow-wrap: normal;
+}
+@media (max-width: 560px) {
+  .tw .ts .stub-word {
+    font-size: 0.75rem;
+  }
+  /* Long words need the width: narrower stub, smaller punch. */
+  .event-tickets .ts {
+    --stub: 92px;
+    padding-inline: 4px;
+  }
+  .event-tickets .tm {
+    padding-inline: 12px;
+  }
+  .event-tickets .tm > div {
+    gap: 8px;
+  }
+  .event-tickets .pu-large {
+    width: 28px;
+    height: 28px;
+  }
+}
+/* Very narrow: the punch lies above the title. */
+@media (max-width: 360px) {
+  .event-tickets .tm > div {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* Motion: a punched snippet falls, a changed digit turns, the frame moves to the chosen paper. */
+.ticket-stack .lay:not(:last-of-type) .tw {
+  margin-bottom: -10px;
+}
+.pu-chip {
+  display: none;
+}
+.ticket-stack [data-punch='holed'] .pu-chip {
+  display: block;
+  fill: var(--paper);
+  stroke: color-mix(in srgb, var(--text) 40%, transparent);
+  animation: snippet 0.7s 0.15s cubic-bezier(0.5, 0, 0.9, 0.5) both;
+}
+@keyframes snippet {
+  from { transform: none; opacity: 1; }
+  to { transform: translate(5px, 30px) rotate(70deg); opacity: 0; }
+}
+.tick {
+  display: inline-block;
+  animation: tick 0.22s ease-out;
+}
+@keyframes tick {
+  from { transform: translateY(-0.6em); opacity: 0; }
+}
+.paper-row {
+  position: relative;
+}
+.paper-row .choice:has(:checked) {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.paper-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 3px var(--accent);
+  pointer-events: none;
+  transition: translate 0.24s cubic-bezier(0.2, 1.2, 0.4, 1);
 }
 
 /* Paper and punch to choose from; the shapes are solid so they can be told apart. */
@@ -432,5 +510,9 @@ a.tw:hover {
   .nav-notch[aria-current='page'] {
     -webkit-mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
     mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
+  }
+  .nav-notch[aria-current='page']:focus-visible {
+    -webkit-mask: none;
+    mask: none;
   }
 }

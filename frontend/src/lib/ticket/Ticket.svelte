@@ -10,7 +10,7 @@
     class: cls = '',
     main,
     stub,
-  }: { paper: Paper; href?: string; small?: boolean; class?: string; main: Snippet; stub: Snippet } = $props();
+  }: { paper: Paper | 'none'; href?: string; small?: boolean; class?: string; main: Snippet; stub: Snippet } = $props();
 </script>
 
 <svelte:element this={href ? 'a' : 'div'} {href} class="tw {cls}" data-ticket data-paper={paper}>

@@ -9,6 +9,7 @@
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
   import Punch from '$lib/ticket/Punch.svelte';
+  import TicketSkeleton from '$lib/ticket/TicketSkeleton.svelte';
   import Ticket from '$lib/ticket/Ticket.svelte';
 
   const load = () => api<EventSummary[]>(`/events?organizer=${app.organizer!.id}`);
@@ -23,6 +24,9 @@
   {/snippet}
   {#if app.flash}<Notice kind="success" class="mb-4">{app.flash}</Notice>{/if}
   <Load {load}>
+    {#snippet shape()}
+      <div class="event-tickets flex flex-col gap-4"><TicketSkeleton /><TicketSkeleton /><TicketSkeleton /></div>
+    {/snippet}
     {#snippet children(events)}
       {#if events.length === 0}
         <Card.Root>
@@ -49,17 +53,22 @@
                       <h2 class="m-0 text-lg leading-tight break-words sm:text-2xl">{event.name}</h2>
                       <p class="m-0 mt-1 text-sm">{formatStart(event.starts_at)}</p>
                       <p class="m-0 text-sm text-muted-foreground">{event.location}</p>
-                      <p class="m-0 text-sm font-semibold">{published ? 'Veröffentlicht' : 'Entwurf'}</p>
+                      {#if published}<p class="m-0 text-sm font-semibold">Veröffentlicht</p>{/if}
                     </div>
                   </div>
                 {/snippet}
                 {#snippet stub()}
-                  <span class="print text-3xl leading-none">{event.sold}</span>
-                  {#if event.capacity !== null}
-                    <span class="meter" style="--share:{event.capacity ? (event.sold / event.capacity) * 100 : 0}" aria-hidden="true"></span>
-                    <small class="text-muted-foreground">von {event.capacity} Karten</small>
+                  {#if published}
+                    <span class="print text-3xl leading-none">{event.sold}</span>
+                    {#if event.capacity !== null}
+                      <span class="meter" style="--share:{event.capacity ? (event.sold / event.capacity) * 100 : 0}" aria-hidden="true"></span>
+                      <small class="text-muted-foreground">von {event.capacity} Karten</small>
+                    {:else}
+                      <small class="text-muted-foreground">Karten</small>
+                    {/if}
                   {:else}
-                    <small class="text-muted-foreground">Karten</small>
+                    <b class="print stub-word">Entwurf</b>
+                    <small class="text-muted-foreground">nicht im Verkauf</small>
                   {/if}
                 {/snippet}
               </Ticket>

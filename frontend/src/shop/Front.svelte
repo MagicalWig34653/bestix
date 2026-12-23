@@ -33,9 +33,9 @@
           {/snippet}
           {#snippet stub()}
             {#if event.sold_out}
-              <b class="print">Ausverkauft</b>
+              <b class="print stub-word">Ausverkauft</b>
             {:else if event.from_cents === 0}
-              <b class="print">Kostenlos</b>
+              <b class="print stub-word">Kostenlos</b>
             {:else if event.from_cents !== null}
               <small class="text-muted-foreground">ab</small>
               <span class="print text-xl whitespace-nowrap">{formatPrice(event.from_cents)}</span>

@@ -10,6 +10,7 @@
   {#if on}
     <path class="pu-edge" d={path} />
     <path class="pu-hole" transform="translate(.35 1.3)" d={path} />
+    <path class="pu-chip" d={path} />
   {:else}
     <path class="pu-mark" d={path} />
   {/if}

@@ -185,7 +185,8 @@ assert.equal(await page.getByLabel('Höchstmenge je Bestellung').inputValue(), '
 await page.getByLabel('Höchstmenge je Bestellung').scrollIntoViewIfNeeded();
 await shot(page, 'event-limit-desktop-light');
 await go(page, desktop, 'Veranstaltungen');
-await page.getByText('Entwurf').waitFor();
+await page.getByText('Entwurf', { exact: true }).waitFor();
+await page.getByText('nicht im Verkauf').waitFor();
 // A draft is not holed yet.
 await page.locator('[data-ticket][data-paper="rose"] [data-punch="open"]').waitFor();
 // The headings are set in Besley, served by the application itself.
@@ -200,6 +201,16 @@ await page.getByText('von 100 Karten').waitFor();
 await shot(page, 'events-list-desktop-light');
 await page.reload();
 await page.getByText('Veröffentlicht', { exact: true }).waitFor();
+// A published event shows its card once, in the preview; no empty box.
+await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
+await page.getByText('Vorschau', { exact: true }).waitFor();
+assert.equal(await page.getByRole('heading', { name: 'Ihre Eintrittskarte' }).isVisible(), false);
+await go(page, desktop, 'Veranstaltungen');
+// The notch must not cut off the focus ring of the chosen area.
+await page.locator('.nav-notch[aria-current="page"]').focus();
+await page.keyboard.press('Shift+Tab');
+await page.keyboard.press('Tab');
+assert.equal(await page.locator('.nav-notch[aria-current="page"]').evaluate((e) => getComputedStyle(e).maskImage), 'none');
 
 // Someone without rights sees no management and gets an explanation on a direct link.
 const guest = await open(VIEWS[1], 'light');
@@ -236,7 +247,7 @@ await page.route('**/api/events?*', async (r) => {
   await r.continue();
 });
 await go(page, desktop, 'Veranstaltungen');
-await page.locator('[data-slot="skeleton"]').first().waitFor();
+await page.locator('[data-ticket] [data-slot="skeleton"]').first().waitFor();
 await shot(page, 'events-loading-desktop-light');
 answer();
 await page.getByText('Fachtag Herbst 2027').waitFor();
@@ -579,6 +590,37 @@ await elsewhere.route('**/api/shop?*', async (r) => {
 await elsewhere.reload();
 await elsewhere.getByText('Zurzeit gibt es keine Karten').waitFor();
 await shot(elsewhere, 'shop-front-empty-desktop-light');
+// Long words and the words on the stub fit on small phones: nothing splits, nothing touches the tear line.
+await elsewhere.unroute('**/api/shop?*');
+await elsewhere.route('**/api/shop?*', async (r) => {
+  const answer = await r.fetch();
+  const front = await answer.json();
+  const names = ['Werkstattgespräch', 'Informationsabend', 'Austauschabend'];
+  const events = names.map((name, i) => ({ ...front.events[0], id: i + 1, name, sold_out: i === 0, from_cents: i === 1 ? 0 : 12900 }));
+  await r.fulfill({ response: answer, json: { ...front, events } });
+});
+for (const width of [320, 390]) {
+  await elsewhere.setViewportSize({ width, height: 800 });
+  await elsewhere.reload();
+  await elsewhere.getByText('Ausverkauft').waitFor();
+  const misfits = await elsewhere.evaluate(async () => {
+    await document.fonts.ready;
+    const out = [];
+    for (const el of document.querySelectorAll('[data-ticket] :is(h2, .ts b, .ts span)')) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      if (el.tagName === 'H2') {
+        if (range.getClientRects().length > 1) out.push(`split: ${el.textContent}`);
+      } else {
+        const box = range.getBoundingClientRect();
+        const stub = el.closest('.ts').getBoundingClientRect();
+        if (box.left < stub.left + 3 || box.right > stub.right - 3) out.push(`touches the stub: ${el.textContent}`);
+      }
+    }
+    return out;
+  });
+  assert.deepEqual(misfits, [], `${width}px`);
+}
 await elsewhere.context().close();
 
 // Delete again: the full lifecycle is reachable in the interface.
