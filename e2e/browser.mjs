@@ -173,6 +173,12 @@ await page.getByLabel('Ort', { exact: true }).fill('Stadthalle Beispielstadt');
 await page.getByLabel('Plätze').fill('100');
 await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
 await page.getByText('Als Entwurf gespeichert.').waitFor();
+// The event's ticket: paper and punch are chosen here and survive a reload.
+await page.locator('label.choice', { hasText: 'Rosa' }).click();
+await page.locator('label.choice', { hasText: 'Herz' }).click();
+await page.locator('[data-ticket][data-paper="rose"] [data-shape="heart"]').waitFor();
+await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
+await page.getByText('Als Entwurf gespeichert.').waitFor();
 await shot(page, 'event-new-desktop-light');
 await page.getByText('Weitere Einstellungen').click();
 assert.equal(await page.getByLabel('Höchstmenge je Bestellung').inputValue(), '10');
@@ -180,12 +186,17 @@ await page.getByLabel('Höchstmenge je Bestellung').scrollIntoViewIfNeeded();
 await shot(page, 'event-limit-desktop-light');
 await go(page, desktop, 'Veranstaltungen');
 await page.getByText('Entwurf').waitFor();
+// A draft is not holed yet.
+await page.locator('[data-ticket][data-paper="rose"] [data-punch="open"]').waitFor();
+// The headings are set in Besley, served by the application itself.
+assert.ok(await page.evaluate(async () => (await document.fonts.load('800 20px Besley')).length > 0), 'Besley is loaded');
 await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
 assert.equal(await page.getByLabel('Ort', { exact: true }).inputValue(), 'Stadthalle Beispielstadt');
 await page.getByRole('button', { name: 'Veröffentlichen' }).click();
 await page.getByRole('button', { name: 'Jetzt veröffentlichen' }).click();
 await page.getByText('ist veröffentlicht.').waitFor();
-await page.getByText('0 von 100 Karten').waitFor();
+await page.locator('[data-ticket][data-paper="rose"] [data-punch="holed"]').waitFor();
+await page.getByText('von 100 Karten').waitFor();
 await shot(page, 'events-list-desktop-light');
 await page.reload();
 await page.getByText('Veröffentlicht', { exact: true }).waitFor();
@@ -290,7 +301,7 @@ for (const view of VIEWS) {
     await signIn(p);
     await shot(p, `overview-${view.name}-${scheme}`);
     await go(p, view, 'Veranstaltungen');
-    await p.getByText('0 von 100 Karten').waitFor();
+    await p.getByText('von 100 Karten').waitFor();
     await shot(p, `events-${view.name}-${scheme}`);
     await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
     await p.getByLabel('Name', { exact: true }).fill('Austauschabend Praxis');
@@ -440,6 +451,9 @@ async function buy(view, scheme) {
   await shopShot(p, `shop-event-empty-choice-${suffix}`);
   await p.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
   await p.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
+  // Every chosen place lies there as a ticket, not holed before it is paid.
+  const stack = p.getByRole('group', { name: 'Ihre Karten' });
+  assert.equal(await stack.locator('[data-ticket] [data-punch="open"]').count(), 2);
   await shopShot(p, `shop-event-${suffix}`);
   await p.getByRole('button', { name: 'Weiter' }).click();
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
@@ -473,6 +487,7 @@ async function buy(view, scheme) {
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
   assert.equal(await p.getByLabel('Name', { exact: true }).inputValue(), 'Robin Beispiel', 'a reload keeps the inputs');
   await p.getByText('2 × Teilnahmekarte').waitFor();
+  if (view.name !== 'mobile') assert.equal(await p.getByRole('group', { name: 'Ihre Karten' }).getByText('Robin Beispiel').count(), 2, 'the name is printed on the tickets');
   await shopShot(p, `shop-checkout-${suffix}`);
   await p.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor({ timeout: 60000 });
@@ -489,9 +504,20 @@ async function buy(view, scheme) {
   await p.getByRole('button', { name: 'Link kopieren' }).click();
   await p.getByText('Link kopiert').waitFor();
   assert.equal(await p.evaluate(() => navigator.clipboard.readText()), p.url());
+  const tickets = p.getByRole('group', { name: 'Ihre Karten' }).locator('[data-ticket]');
+  assert.equal(await tickets.locator('[data-punch="open"]').count(), 2, 'reserved tickets are not holed');
   await shopShot(p, `shop-done-${suffix}`);
   await p.evaluate(() => window.scrollTo(0, 0));
   await p.screenshot({ path: `${SHOTS}/shop-done-full-${suffix}.png`, fullPage: true });
+  // Once the money is there the tickets are holed (the server's answer, changed to "paid").
+  await p.route('**/api/shop/orders/*', async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: { ...(await answer.json()), status: 'paid', payment: null } });
+  });
+  await p.reload();
+  await p.getByRole('heading', { level: 1, name: 'Ihre Zahlung ist angekommen' }).waitFor();
+  assert.equal(await tickets.locator('[data-punch="holed"]').count(), 2);
+  await p.screenshot({ path: `${SHOTS}/shop-paid-${suffix}.png`, fullPage: true });
   await p.context().close();
 }
 

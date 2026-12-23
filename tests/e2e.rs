@@ -1025,6 +1025,82 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
 }
 
 /// Invites a person into the given groups and signs them in.
+#[tokio::test]
+async fn each_event_has_its_own_paper_and_punch_everywhere() {
+    let s = start().await;
+    let a = s.admin().await;
+    let make = |body: Value| a.call(Method::POST, "/api/events", body);
+    let first = make(fachtag(1)).await.1["id"].as_u64().unwrap();
+    let second = make(fachtag(1)).await.1["id"].as_u64().unwrap();
+    let one = a.get(&format!("/api/events/{first}")).await.1;
+    let two = a.get(&format!("/api/events/{second}")).await.1;
+    assert_ne!(one["paper"], two["paper"], "{one} {two}");
+    assert_ne!(one["punch"], two["punch"], "{one} {two}");
+
+    // Chosen values are kept, also by a change that leaves them out.
+    let mut chosen = fachtag(1);
+    chosen["paper"] = json!("blue");
+    chosen["punch"] = json!("bolt");
+    let path = format!("/api/events/{second}");
+    assert_eq!(a.call(Method::PUT, &path, chosen.clone()).await.0, 200);
+    assert_eq!(a.call(Method::PUT, &path, fachtag(1)).await.0, 200);
+    let read = a.get(&path).await.1;
+    assert_eq!(
+        (&read["paper"], &read["punch"]),
+        (&json!("blue"), &json!("bolt")),
+        "{read}"
+    );
+    for field in ["paper", "punch"] {
+        let mut bad = fachtag(1);
+        bad[field] = json!("purple");
+        let (code, body) = a.call(Method::PUT, &path, bad).await;
+        assert_eq!(code, 400, "{field}: {body}");
+    }
+
+    // The assistant chooses them too.
+    let token = a
+        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut by_assistant = fachtag(1);
+    by_assistant["paper"] = json!("rose");
+    by_assistant["punch"] = json!("heart");
+    let (ok, out) = s.tool(&token, "event_save", by_assistant).await;
+    assert!(ok, "{out}");
+    let id = serde_json::from_str::<Value>(&out).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let (ok, out) = s.tool(&token, "event_read", json!({"id": id})).await;
+    assert!(ok && out.contains("rose") && out.contains("heart"), "{out}");
+
+    // Buyers see the same paper on the start page, the event page and their order.
+    a.call(Method::PUT, "/api/organizers/1/shop", organizer_data())
+        .await;
+    assert_eq!(
+        a.call(Method::POST, &format!("{path}/publish"), json!({}))
+            .await
+            .0,
+        200
+    );
+    let list = a.get("/api/events?organizer=1").await.1;
+    let row = list.as_array().unwrap().iter().find(|e| e["id"] == second);
+    assert_eq!(row.unwrap()["paper"], "blue", "{list}");
+    let (_, front) = shop_get(&s, "/api/shop?organizer=1").await;
+    assert_eq!(front["events"][0]["paper"], "blue", "{front}");
+    let (_, page) = shop_get(&s, &format!("/api/shop/events/{second}")).await;
+    assert_eq!(page["punch"], "bolt", "{page}");
+    let ticket = page["ticket_types"][0]["id"].as_u64().unwrap();
+    let (status, placed) = order(&s, buyer(second, ticket, 1)).await;
+    assert_eq!(status, 201, "{placed}");
+    let token = placed["token"].as_str().unwrap();
+    let (_, seen) = shop_get(&s, &format!("/api/shop/orders/{token}")).await;
+    assert_eq!(seen["event"]["paper"], "blue", "{seen}");
+    assert_eq!(seen["event"]["punch"], "bolt", "{seen}");
+}
+
 async fn invited(s: &Service, a: &Session, email: &str, group_ids: &[u64]) -> Session {
     let (code, made) = a
         .call(

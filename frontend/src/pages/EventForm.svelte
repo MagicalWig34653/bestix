@@ -3,13 +3,17 @@
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { Label } from '$lib/components/ui/label';
-  import { api, formatPrice, formatStart, parsePrice, type EventDetail } from '$lib/api';
+  import { api, formatPrice, formatStart, parsePrice, type EventDetail, type EventSummary } from '$lib/api';
   import Field from '$lib/app/Field.svelte';
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+
+  import { nextDesign, PAPERS, PUNCHES, type Paper, type Shape } from '$lib/ticket/design';
+  import Punch from '$lib/ticket/Punch.svelte';
+  import Ticket from '$lib/ticket/Ticket.svelte';
 
   // A new event (`id` null), a draft to finish, or a published one to read.
   let { id }: { id: number | null } = $props();
@@ -31,6 +35,8 @@
   let name = $state('');
   let startsAt = $state('');
   let location_ = $state('');
+  let paper = $state<Paper>('mint');
+  let punch = $state<Shape>('star');
   let rows = $state<Row[]>([row('Teilnahmekarte')]);
   let most = $state('10');
   let endsAt = $state('');
@@ -48,12 +54,17 @@
   const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
 
   async function load() {
-    if (id === null) return true;
+    if (id === null) {
+      ({ paper, punch } = nextDesign((await api<EventSummary[]>(`/events?organizer=${app.organizer!.id}`)).length));
+      return true;
+    }
     const event = await api<EventDetail>(`/events/${id}`);
     status = event.status;
     name = event.name;
     startsAt = event.starts_at;
     location_ = event.location;
+    paper = event.paper;
+    punch = event.punch;
     most = String(event.max_per_order);
     endsAt = event.ends_at;
     address = event.address;
@@ -85,6 +96,8 @@
       name,
       starts_at: startsAt,
       location: location_,
+      paper,
+      punch,
       max_per_order,
       summary,
       description,
@@ -162,6 +175,45 @@
                 <Field id="event-start" label="Datum und Uhrzeit" type="datetime-local" disabled={!editable} bind:value={startsAt} />
                 <Field id="event-location" label="Ort" autocomplete="off" disabled={!editable} bind:value={location_} />
               </div>
+            </Card.Content>
+          </Card.Root>
+          <Card.Root>
+            <Card.Content class="flex flex-col gap-4">
+              <h2 class="m-0 text-lg">Ihre Eintrittskarte</h2>
+              <Ticket {paper}>
+                {#snippet main()}
+                  <p class="ticket-title m-0">{name || 'Name der Veranstaltung'}</p>
+                  <p class="m-0 text-sm">{startsAt ? formatStart(startsAt) : 'Datum und Uhrzeit'}</p>
+                  <p class="m-0 text-sm text-muted-foreground">{location_ || 'Ort'}</p>
+                {/snippet}
+                {#snippet stub()}<Punch shape={punch} on class="pu-large" />{/snippet}
+              </Ticket>
+              {#if editable}
+                <fieldset class="m-0 border-0 p-0">
+                  <legend class="mb-2 p-0 text-sm font-semibold">Papier</legend>
+                  <div class="flex flex-wrap gap-2">
+                    {#each Object.entries(PAPERS) as [value, label] (value)}
+                      <label class="choice" data-paper={value}>
+                        <input type="radio" class="sr-only" name="paper" {value} bind:group={paper} />
+                        <span class="sr-only">{label}</span>
+                      </label>
+                    {/each}
+                  </div>
+                </fieldset>
+                <fieldset class="m-0 border-0 p-0">
+                  <legend class="mb-2 p-0 text-sm font-semibold">Lochform</legend>
+                  <div class="flex flex-wrap gap-2">
+                    {#each Object.entries(PUNCHES) as [value, shape] (value)}
+                      <label class="choice">
+                        <input type="radio" class="sr-only" name="punch" {value} bind:group={punch} />
+                        <Punch shape={value as Shape} on />
+                        <span class="sr-only">{shape.label}</span>
+                      </label>
+                    {/each}
+                  </div>
+                </fieldset>
+                <p class="m-0 text-sm text-muted-foreground">So sehen Käufer die Karten dieser Veranstaltung im Shop. Bezahlte Karten werden in dieser Form gelocht.</p>
+              {/if}
             </Card.Content>
           </Card.Root>
           {#each rows as ticket, i (ticket.key)}

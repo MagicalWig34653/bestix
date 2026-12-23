@@ -1,4 +1,5 @@
 // The public shop: its data, the buyer's selection and the task of the bot protection.
+import type { Paper, Shape } from '../ticket/design';
 import { api } from '$lib/api';
 
 export interface ShopOrganizer {
@@ -9,7 +10,7 @@ export interface ShopOrganizer {
 }
 export interface Front {
   organizer: ShopOrganizer;
-  events: { id: number; name: string; starts_at: string; location: string; from_cents: number | null; sold_out: boolean }[];
+  events: { id: number; name: string; starts_at: string; location: string; from_cents: number | null; sold_out: boolean; paper: Paper; punch: Shape }[];
 }
 export interface ShopTicket {
   id: number;
@@ -19,6 +20,8 @@ export interface ShopTicket {
   description: string;
 }
 export interface ShopEvent {
+  paper: Paper;
+  punch: Shape;
   id: number;
   name: string;
   starts_at: string;
@@ -40,7 +43,7 @@ export interface Confirmation {
   reserved_until: string;
   email: string;
   items: { name: string; quantity: number; unit_price_cents: number }[];
-  event: { id: number; name: string; starts_at: string; location: string };
+  event: { id: number; name: string; starts_at: string; location: string; paper: Paper; punch: Shape };
   organizer: ShopOrganizer;
   has_invoice: boolean;
   payment: { recipient: string; iban: string; bic: string; reference: string; qr_svg: string | null } | null;

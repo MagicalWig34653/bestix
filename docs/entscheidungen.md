@@ -163,3 +163,17 @@ nicht vor dem Bestellen und werden danach geleert.
 
 ## 2026-12-23 · Ein Speicherknopf in den Einstellungen
 Namen und Shop-Angaben werden zusammen gespeichert.
+
+## 2026-12-23 · Designsprache „Eintrittskarte“
+Freigegeben vom Auftraggeber. Veranstaltungen und gekaufte Plätze sind Karten aus zwei Papierhälften mit
+Abrisslinie; gelocht heißt bezahlt, gestrichelt heißt offen. Bei einer Veranstaltung heißt gelocht „im Verkauf“,
+ein Entwurf ist noch nicht gelocht. Die Schrift Besley (OFL, `frontend/public/fonts`) steht nur für Überschriften
+und für das, was auf einer Karte gedruckt wäre; Grün und die schwebenden Leisten bleiben.
+
+## 2026-12-23 · Papier und Lochform gehören zur Veranstaltung
+`events.paper` und `events.punch`, wählbar im Formular und per MCP. Ohne Wahl bekommt eine neue Veranstaltung die
+nächsten in der Reihe, damit sich Veranstaltungen eines Veranstalters unterscheiden.
+
+## 2026-12-23 · Einlass durch Abreißen erst mit dem Einlass
+Die Designsprache sieht das Abreißen am Einlass vor. Eine Einlass-Ansicht gibt es noch nicht und entsteht nicht
+nebenbei beim Umgestalten; ebenso die Bestellliste und die Verkaufsübersicht aus dem Entwurf.

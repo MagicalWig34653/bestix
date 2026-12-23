@@ -50,7 +50,7 @@
 <div class="min-h-dvh">
   <header class="glass fixed inset-x-2 top-2 z-30 flex min-h-13 items-center gap-2 rounded-2xl px-3 py-1 md:hidden">
     <img src="/icon.svg" alt="" width="28" height="28" />
-    <span class="min-w-0 flex-1 truncate font-semibold">{app.name}</span>
+    <span class="print min-w-0 flex-1 truncate text-lg">{app.name}</span>
     <span class="max-w-44 min-w-0">{@render organizer('organizer-top')}</span>
   </header>
 
@@ -61,7 +61,7 @@
     <div class="mb-3 hidden items-center gap-2 px-1 md:flex">
       <img src="/icon.svg" alt="" width="34" height="34" />
       <div class="min-w-0 flex-1">
-        <p class="m-0 leading-tight font-semibold break-words">{app.name}</p>
+        <p class="print m-0 text-xl leading-tight break-words">{app.name}</p>
         {@render organizer('organizer-side')}
       </div>
     </div>
@@ -76,7 +76,7 @@
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
-            class="flex min-h-11 items-center gap-3 rounded-xl px-3 font-medium text-foreground no-underline hover:bg-tint aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
+            class="flex min-h-11 items-center gap-3 rounded-xl px-3 font-medium text-foreground no-underline hover:bg-tint aria-[current=page]:bg-(--paper-mint) aria-[current=page]:font-bold nav-notch"
             aria-current={current(e.route) ? 'page' : undefined}
           >
             <e.icon size={20} aria-hidden="true" />{e.title}
@@ -90,7 +90,7 @@
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
-            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold text-muted-foreground no-underline aria-[current=page]:bg-tint aria-[current=page]:text-ink"
+            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold text-muted-foreground no-underline aria-[current=page]:bg-(--paper-mint) aria-[current=page]:text-foreground"
             aria-current={current(e.route) ? 'page' : undefined}
           >
             <e.icon size={22} aria-hidden="true" />{e.title}
@@ -100,8 +100,8 @@
       <li class="flex-1">
         <button
           type="button"
-          class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-semibold {behindMore || menuOpen
-            ? 'bg-tint text-ink'
+          class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold {behindMore || menuOpen
+            ? 'bg-(--paper-mint) text-foreground'
             : 'text-muted-foreground'}"
           aria-expanded={menuOpen}
           aria-controls="navigation"

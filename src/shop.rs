@@ -473,13 +473,15 @@ struct OnSale {
     description: String,
     ends_at: String,
     address: String,
+    paper: String,
+    punch: String,
 }
 
 /// A published event that has not started yet; anything else does not exist for buyers.
 async fn on_sale(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<OnSale> {
     let r = sqlx::query(concat!(
         "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, \
-         description, COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address FROM events WHERE id = ? AND status = 'published' AND starts_at > ",
+         description, COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch FROM events WHERE id = ? AND status = 'published' AND starts_at > ",
         venue_now!()
     ))
     .bind(id)
@@ -500,6 +502,8 @@ async fn on_sale(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<OnSale> {
         description: r.try_get(6)?,
         ends_at: r.try_get(7)?,
         address: r.try_get(8)?,
+        paper: r.try_get(9)?,
+        punch: r.try_get(10)?,
     })
 }
 
@@ -517,7 +521,7 @@ async fn takes_payment(db: &MySqlPool, organizer: u64) -> Result<bool> {
 pub async fn front(db: &MySqlPool, id: u64) -> Result<Value> {
     let organizer = organizer(db, id).await?;
     let rows = sqlx::query(concat!(
-        "SELECT id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location FROM events \
+        "SELECT id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, paper, punch FROM events \
          WHERE organizer_id = ? AND status = 'published' AND starts_at > ",
         venue_now!(),
         " ORDER BY starts_at, id"
@@ -534,6 +538,8 @@ pub async fn front(db: &MySqlPool, id: u64) -> Result<Value> {
             "name": r.try_get::<String, _>(1)?,
             "starts_at": r.try_get::<String, _>(2)?,
             "location": r.try_get::<String, _>(3)?,
+            "paper": r.try_get::<String, _>(4)?,
+            "punch": r.try_get::<String, _>(5)?,
             "from_cents": tickets.iter().map(|t| t.price_cents).min(),
             "sold_out": tickets.iter().all(|t| t.remaining == Some(0)),
         }));
@@ -554,6 +560,8 @@ pub async fn event(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<Value> 
         "description": e.description,
         "ends_at": e.ends_at,
         "address": e.address,
+        "paper": e.paper,
+        "punch": e.punch,
         "max_per_order": e.max_per_order,
         "open": !paid || takes_payment(db, e.organizer).await?,
         "address_from_cents": ADDRESS_FROM_CENTS,
@@ -797,7 +805,7 @@ pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<
     })
     .collect::<std::result::Result<_, sqlx::Error>>()?;
     let e = sqlx::query(
-        "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location FROM events WHERE id = ?",
+        "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, paper, punch FROM events WHERE id = ?",
     )
     .bind(found.event)
     .fetch_one(db)
@@ -826,6 +834,8 @@ pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<
             "name": e.try_get::<String, _>(0)?,
             "starts_at": e.try_get::<String, _>(1)?,
             "location": e.try_get::<String, _>(2)?,
+            "paper": e.try_get::<String, _>(3)?,
+            "punch": e.try_get::<String, _>(4)?,
         },
         "organizer": organizer(db, found.organizer).await?,
         "has_invoice": invoice.is_some(),

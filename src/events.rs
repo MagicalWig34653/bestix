@@ -44,6 +44,24 @@ pub struct EventInput {
     /// Street of the venue.
     #[serde(default)]
     pub address: String,
+    /// One of `PAPERS`; empty keeps the event's paper, or takes the next one for a new event.
+    #[serde(default)]
+    pub paper: String,
+    /// Like `paper`, one of `PUNCHES`.
+    #[serde(default)]
+    pub punch: String,
+}
+
+/// The ticket paper and the punch shapes, the same as in `frontend/src/lib/ticket/design.ts`.
+pub const PAPERS: [&str; 4] = ["mint", "yellow", "rose", "blue"];
+pub const PUNCHES: [&str; 6] = ["star", "moon", "leaf", "heart", "drop", "bolt"];
+
+fn chosen(value: &str, allowed: &[&str], wrong: &'static str) -> Result<()> {
+    if value.is_empty() || allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(Error::Invalid(wrong))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +78,8 @@ pub struct TicketTypeInput {
 
 #[derive(Serialize)]
 pub struct Summary {
+    pub paper: String,
+    pub punch: String,
     pub id: u64,
     pub name: String,
     pub starts_at: String,
@@ -73,6 +93,8 @@ pub struct Summary {
 
 #[derive(Serialize)]
 pub struct Event {
+    pub paper: String,
+    pub punch: String,
     pub id: u64,
     pub organizer_id: u64,
     pub name: String,
@@ -166,6 +188,8 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
         150,
         "Bitte geben Sie der Veranstaltung einen Namen.",
     )?;
+    chosen(&input.paper, &PAPERS, "Dieses Papier gibt es nicht.")?;
+    chosen(&input.punch, &PUNCHES, "Diese Lochform gibt es nicht.")?;
     let starts_at = start_time(&input.starts_at)?;
     let location = text(&input.location, 200, "Bitte geben Sie den Ort an.")?;
     let max_per_order = input.max_per_order.unwrap_or(10);
@@ -278,7 +302,8 @@ pub async fn save(
             let event = clean(input)?;
             sqlx::query(
                 "UPDATE events SET name = ?, starts_at = ?, location = ?, max_per_order = ?, summary = ?, \
-                 description = ?, ends_at = ?, address = ? WHERE id = ?",
+                 description = ?, ends_at = ?, address = ?, paper = COALESCE(NULLIF(?, ''), paper), \
+                 punch = COALESCE(NULLIF(?, ''), punch) WHERE id = ?",
             )
                 .bind(event.name)
                 .bind(&event.starts_at)
@@ -288,6 +313,8 @@ pub async fn save(
                 .bind(&event.description)
                 .bind(&event.ends_at)
                 .bind(&event.address)
+                .bind(&input.paper)
+                .bind(&input.punch)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -309,9 +336,18 @@ pub async fn save(
                 .fetch_optional(&mut *tx)
                 .await?;
             exists.ok_or(Error::NotFound)?;
+            let before: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE organizer_id = ?")
+                    .bind(organizer_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let next = |value: &str, all: &[&'static str]| match value {
+                "" => all[before as usize % all.len()].to_string(),
+                v => v.to_string(),
+            };
             let id = sqlx::query(
                 "INSERT INTO events (organizer_id, name, starts_at, location, max_per_order, summary, \
-                 description, ends_at, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 description, ends_at, address, paper, punch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(organizer_id)
             .bind(event.name)
@@ -322,6 +358,8 @@ pub async fn save(
             .bind(&event.description)
             .bind(&event.ends_at)
             .bind(&event.address)
+            .bind(next(&input.paper, &PAPERS))
+            .bind(next(&input.punch, &PUNCHES))
             .execute(&mut *tx)
             .await?
             .last_insert_id();
@@ -393,7 +431,7 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
     let rows = sqlx::query(
         "SELECT e.id, e.name, DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i'), e.location, e.status, \
          CAST(COALESCE(SUM(q.used), 0) AS SIGNED), \
-         IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL) \
+         IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch \
          FROM events e LEFT JOIN quotas q ON q.event_id = e.id WHERE e.organizer_id = ? \
          GROUP BY e.id ORDER BY e.starts_at, e.id",
     )
@@ -414,6 +452,8 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
             status: r.try_get(4)?,
             sold: r.try_get(5)?,
             capacity: r.try_get(6)?,
+            paper: r.try_get(7)?,
+            punch: r.try_get(8)?,
         });
     }
     Ok(out)
@@ -424,7 +464,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
     let (organizer_id, status) = head(&mut c, actor, id, false).await?;
     let row = sqlx::query(
         "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, description, \
-         COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address FROM events WHERE id = ?",
+         COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch FROM events WHERE id = ?",
     )
     .bind(id)
     .fetch_one(&mut *c)
@@ -448,6 +488,8 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
         description: row.try_get(5)?,
         ends_at: row.try_get(6)?,
         address: row.try_get(7)?,
+        paper: row.try_get(8)?,
+        punch: row.try_get(9)?,
         ticket_types: types
             .into_iter()
             .map(|r| {

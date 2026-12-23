@@ -6,6 +6,7 @@
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import { pageHeading, type Confirmation } from '$lib/shop/shop.svelte';
+  import TicketStack from '$lib/ticket/TicketStack.svelte';
   import Steps from './Steps.svelte';
 
   let { token, base }: { token: string; base: string } = $props();
@@ -36,13 +37,23 @@
       </Notice>
     {/snippet}
     {#snippet children(order)}
-      <Steps step={3} />
+      <Steps step={3} punch={order.event.punch} />
       {#if order.status === 'expired' || order.status === 'cancelled'}
         <h1 class="sr-only" use:pageHeading={`Bestellung – ${order.organizer.name}`}>Ihre Bestellung</h1>
         <Notice kind="warning" title={order.status === 'expired' ? 'Die Reservierung ist abgelaufen' : 'Diese Bestellung ist storniert'}>
           Die Plätze sind nicht mehr für Sie reserviert. <a href="#{base}/event/{order.event.id}">Zur Veranstaltung</a>
         </Notice>
       {:else}
+        <div class="mb-4">
+          <TicketStack
+            paper={order.event.paper}
+            punch={order.event.punch}
+            event={order.event.name}
+            when={formatStart(order.event.starts_at)}
+            paid={order.status === 'paid'}
+            items={order.items.map((i) => ({ name: i.name, quantity: i.quantity, price_cents: i.unit_price_cents }))}
+          />
+        </div>
         <Card.Root>
           <Card.Content class="flex flex-col gap-4">
             <div class="flex items-start gap-3">

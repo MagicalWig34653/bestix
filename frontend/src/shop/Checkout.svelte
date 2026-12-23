@@ -8,6 +8,7 @@
   import Notice from '$lib/app/Notice.svelte';
   import { cart, chooseEvent, dropTask, emptyCart, pageHeading, prepareTask, selected, task, type ShopEvent } from '$lib/shop/shop.svelte';
   import Input from './Input.svelte';
+  import TicketStack from '$lib/ticket/TicketStack.svelte';
   import Steps from './Steps.svelte';
 
   let { id, base }: { id: number; base: string } = $props();
@@ -92,7 +93,7 @@
     <a href="#{base}/event/{id}" class="mb-1 inline-flex min-h-11 items-center gap-2 font-medium text-ink no-underline">
       <ArrowLeft size={18} aria-hidden="true" />Auswahl ändern
     </a>
-    <Steps step={2} />
+    <Steps step={2} punch={event.punch} />
     <form class="grid items-start gap-4 md:grid-cols-[1.4fr_1fr]" onsubmit={(e) => submit(e, event)} oninput={() => Object.keys(errors).length && check(event)} novalidate>
       <Card.Root class="min-w-0 md:row-start-1">
         <Card.Content class="flex flex-col gap-4">
@@ -121,6 +122,9 @@
         </Card.Content>
       </Card.Root>
       <div class="flex min-w-0 flex-col gap-4 md:col-start-2 md:row-span-2 md:row-start-1">
+        <div class="max-md:hidden">
+          <TicketStack paper={event.paper} punch={event.punch} event={event.name} when={formatStart(event.starts_at)} buyer={cart.name} items={selected(event)} />
+        </div>
         <Card.Root>
           <Card.Content class="flex flex-col gap-2">
             <h2 class="m-0 text-xl font-semibold">Ihre Bestellung</h2>
