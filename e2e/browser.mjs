@@ -176,7 +176,7 @@ await page.getByText('Als Entwurf gespeichert.').waitFor();
 // The event's ticket: paper and punch are chosen here and survive a reload.
 await page.locator('label.choice', { hasText: 'Rosa' }).click();
 await page.locator('label.choice', { hasText: 'Herz' }).click();
-await page.locator('[data-ticket][data-paper="rose"] [data-shape="heart"]').waitFor();
+await page.locator('[data-ticket][data-paper="rose"] [data-shape="heart"]').filter({ visible: true }).waitFor();
 await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
 await page.getByText('Als Entwurf gespeichert.').waitFor();
 await shot(page, 'event-new-desktop-light');
