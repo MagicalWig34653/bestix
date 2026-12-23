@@ -336,6 +336,8 @@ await page.getByText('Gespeichert.', { exact: true }).waitFor();
 await page.getByText('Bezahlte Karten können noch nicht bestellt werden').waitFor();
 await page.getByText('Im Shop fehlen die Links zum Impressum und zur Datenschutzerklärung').waitFor();
 await shot(page, 'shop-settings-empty-desktop-light');
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${SHOTS}/shop-settings-empty-full-desktop-light.png`, fullPage: true });
 assert.equal(await page.locator('main button[type="submit"]').count(), 1, 'one save button for the page');
 // Publishing without the invoice data says what buyers will not be able to do.
 await go(page, desktop, 'Veranstaltungen');
@@ -488,6 +490,7 @@ async function buy(view, scheme) {
   await p.getByText('Link kopiert').waitFor();
   assert.equal(await p.evaluate(() => navigator.clipboard.readText()), p.url());
   await shopShot(p, `shop-done-${suffix}`);
+  await p.evaluate(() => window.scrollTo(0, 0));
   await p.screenshot({ path: `${SHOTS}/shop-done-full-${suffix}.png`, fullPage: true });
   await p.context().close();
 }
