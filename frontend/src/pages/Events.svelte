@@ -62,7 +62,7 @@
                     <span class="print text-3xl leading-none">{event.sold}</span>
                     {#if event.capacity !== null}
                       <span class="meter" style="--share:{event.capacity ? (event.sold / event.capacity) * 100 : 0}" aria-hidden="true"></span>
-                      <small class="text-muted-foreground">von {event.capacity} Karten</small>
+                      <small class="text-muted-foreground">von {event.capacity} {event.capacity === 1 ? 'Karte' : 'Karten'}</small>
                     {:else}
                       <small class="text-muted-foreground">Karten</small>
                     {/if}
