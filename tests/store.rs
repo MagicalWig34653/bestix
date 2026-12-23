@@ -96,10 +96,15 @@ async fn published_event(
         starts_at: "2099-03-13T09:00".into(),
         location: "Stadthalle".into(),
         max_per_order: None,
+        summary: String::new(),
+        description: String::new(),
+        ends_at: String::new(),
+        address: String::new(),
         ticket_types: vec![TicketTypeInput {
             name: "Teilnahmekarte".into(),
             price_cents: 12900,
             capacity,
+            description: String::new(),
         }],
     };
     let id = events::save(db, actor, organizer, None, &input)

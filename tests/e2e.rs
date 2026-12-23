@@ -1795,3 +1795,99 @@ async fn an_assistant_sets_up_the_shop() {
         .await;
     assert!(ok && out.contains("\"dns\""), "{out}");
 }
+
+#[tokio::test]
+async fn buyers_read_what_an_event_is_about() {
+    let s = start().await;
+    let a = s.admin().await;
+    let body = |ends_at: &str| {
+        json!({
+            "organizer_id": 1, "name": "Fachtag", "starts_at": "2027-09-18T09:00",
+            "location": "Stadthalle Beispielstadt", "summary": "Ein Tag Vorträge.",
+            "description": "Vier Vorträge.\nMittagessen.", "ends_at": ends_at, "address": "Beispielweg 1",
+            "ticket_types": [{"name": "Teilnahmekarte", "price_cents": 0, "description": "Mit Mittagessen"}],
+        })
+    };
+    let (status, v) = a
+        .call(Method::POST, "/api/events", body("2027-09-18T08:00"))
+        .await;
+    assert_eq!(status, 400, "an event does not end before it starts: {v}");
+    let (status, v) = a
+        .call(Method::POST, "/api/events", body("2027-09-18T17:00"))
+        .await;
+    assert_eq!(status, 201, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let (status, v) = a
+        .call(
+            Method::POST,
+            &format!("/api/events/{id}/publish"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    for path in [
+        format!("/api/events/{id}"),
+        format!("/api/shop/events/{id}"),
+    ] {
+        let (_, v) = a.get(&path).await;
+        assert_eq!(v["summary"], "Ein Tag Vorträge.", "{path}: {v}");
+        assert_eq!(v["description"], "Vier Vorträge.\nMittagessen.");
+        assert_eq!(v["ends_at"], "2027-09-18T17:00");
+        assert_eq!(v["address"], "Beispielweg 1");
+        assert_eq!(v["ticket_types"][0]["description"], "Mit Mittagessen");
+    }
+}
+
+#[tokio::test]
+async fn publishing_says_what_the_shop_still_misses() {
+    let s = start().await;
+    let a = s.admin().await;
+    let draft = |price: u64| {
+        json!({
+            "organizer_id": 1, "name": "Fachtag", "starts_at": "2027-09-18T09:00",
+            "location": "Stadthalle Beispielstadt",
+            "ticket_types": [{"name": "Teilnahmekarte", "price_cents": price}],
+        })
+    };
+    let (_, v) = a.get("/api/organizers/1/publish-warnings?paid=true").await;
+    let text = v["warnings"].to_string();
+    assert!(
+        text.contains("Rechnung") && text.contains("Impressum") && text.contains("Datenschutz"),
+        "{v}"
+    );
+    let (_, v) = a.get("/api/organizers/1/publish-warnings?paid=false").await;
+    assert!(!v["warnings"].to_string().contains("Rechnung"), "{v}");
+
+    let (_, v) = a.call(Method::POST, "/api/events", draft(12900)).await;
+    let id = v["id"].as_u64().unwrap();
+    let (status, v) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "test"}))
+        .await;
+    assert_eq!(status, 201, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    let (ok, out) = s
+        .tool(&token, "event_publish", json!({"id": id, "confirm": true}))
+        .await;
+    assert!(ok && out.contains("Rechnung"), "{out}");
+
+    let (status, v) = a
+        .call(Method::PUT, "/api/organizers/1/shop", organizer_data())
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (_, v) = a.get("/api/organizers/1/publish-warnings?paid=true").await;
+    assert_eq!(v["warnings"], json!([]));
+}
+
+#[tokio::test]
+async fn an_address_that_cannot_receive_mail_is_refused() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (event, ticket) = on_sale(&a, "Fachtag", 0, 5, 4).await;
+    for bad in ["kim@x", "kim@example.", "kim@.test", "kim@example.t"] {
+        let mut new = buyer(event, ticket, 1);
+        new["email"] = json!(bad);
+        let (status, v) = order(&s, new).await;
+        assert_eq!(status, 400, "{bad}: {v}");
+        assert!(v["error"].as_str().unwrap().contains("E-Mail"), "{v}");
+    }
+}

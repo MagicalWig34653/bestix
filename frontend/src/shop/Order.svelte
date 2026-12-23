@@ -1,25 +1,44 @@
 <script lang="ts">
-  import { CircleCheck, Download } from '@lucide/svelte';
+  import { CircleCheck, Download, Link } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { api, formatPrice, formatStart } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
-  import type { Confirmation } from '$lib/shop/shop.svelte';
+  import { pageHeading, type Confirmation } from '$lib/shop/shop.svelte';
   import Steps from './Steps.svelte';
 
   let { token, base }: { token: string; base: string } = $props();
 
   const load = () => api<Confirmation>(`/shop/orders/${token}`);
+
+  let copied = $state(false);
+  let link = $state('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      copied = true;
+    } catch {
+      // Without access to the clipboard the link is shown for copying by hand.
+      link = location.href;
+    }
+  }
   const day = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Berlin' });
   const iban = (value: string) => value.replace(/(.{4})/g, '$1 ').trim();
 </script>
 
 <div class="mx-auto max-w-2xl">
   <Load {load}>
+    {#snippet missing()}
+      <Notice kind="warning" title="Diese Bestellung gibt es nicht">
+        Bitte prüfen Sie, ob der Link vollständig ist.
+        <a class="block min-h-11 py-2 font-medium" href="#{base || '/'}">Alle Veranstaltungen ansehen</a>
+      </Notice>
+    {/snippet}
     {#snippet children(order)}
       <Steps step={3} />
       {#if order.status === 'expired' || order.status === 'cancelled'}
+        <h1 class="sr-only" use:pageHeading={`Bestellung – ${order.organizer.name}`}>Ihre Bestellung</h1>
         <Notice kind="warning" title={order.status === 'expired' ? 'Die Reservierung ist abgelaufen' : 'Diese Bestellung ist storniert'}>
           Die Plätze sind nicht mehr für Sie reserviert. <a href="#{base}/event/{order.event.id}">Zur Veranstaltung</a>
         </Notice>
@@ -29,7 +48,7 @@
             <div class="flex items-start gap-3">
               <CircleCheck class="mt-1 shrink-0 text-success" size={32} aria-hidden="true" />
               <div class="min-w-0">
-                <h1 class="m-0 text-2xl font-bold">
+                <h1 class="m-0 text-2xl font-bold outline-none" use:pageHeading={`Bestellung – ${order.organizer.name}`}>
                   {order.status === 'reserved' ? 'Danke, Ihre Plätze sind reserviert' : order.total_cents ? 'Ihre Zahlung ist angekommen' : 'Danke, Sie sind angemeldet'}
                 </h1>
                 <p class="m-0 text-muted-foreground break-words">Bestellt für {order.email}</p>
@@ -73,14 +92,34 @@
                 </div>
               </div>
             {/if}
-            <p class="m-0 border-t pt-3 text-sm text-muted-foreground">
-              Eine E-Mail wird noch nicht verschickt. Bitte speichern Sie {order.has_invoice ? 'die Rechnung und ' : ''}den Link zu dieser Seite.
-            </p>
+            <div class="border-t pt-3">
+              <h2 class="m-0 mb-1 text-lg font-semibold">So geht es weiter</h2>
+              <p class="m-0 break-words">
+                {#if order.status === 'reserved'}
+                  Sobald das Geld da ist, bekommen Sie Ihre Karten per E-Mail an {order.email}. Geht es nicht rechtzeitig
+                  ein, werden die Plätze wieder frei.
+                {:else}
+                  Ihre Karten bekommen Sie per E-Mail an {order.email}.
+                {/if}
+              </p>
+              <p class="m-0 mt-2 text-sm text-muted-foreground">
+                Diese Seite finden Sie nur über ihren Link wieder. Speichern Sie ihn, zum Beispiel als Lesezeichen.
+              </p>
+              {#if link}
+                <input class="mt-2 min-h-11 w-full rounded-lg border bg-background px-3" readonly value={link} aria-label="Link zu dieser Seite" onfocus={(e) => e.currentTarget.select()} />
+              {/if}
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <Button variant="outline" class="min-h-11" onclick={copy}>
+                <Link size={18} aria-hidden="true" />Link kopieren
+              </Button>
+              <span class="text-sm font-medium" role="status">{copied ? 'Link kopiert' : ''}</span>
             {#if order.has_invoice}
-              <Button variant="outline" class="min-h-11 self-start" href="/api/shop/orders/{token}/invoice" download>
+              <Button variant="outline" class="min-h-11" href="/api/shop/orders/{token}/invoice" download>
                 <Download size={18} aria-hidden="true" />Rechnung als PDF
               </Button>
             {/if}
+            </div>
           </Card.Content>
         </Card.Root>
       {/if}

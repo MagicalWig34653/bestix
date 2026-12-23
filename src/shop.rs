@@ -199,6 +199,53 @@ pub async fn settings(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Settings
     read_settings(db, id).await
 }
 
+/// What the organizer's shop still misses, in words for the organizer. `paid`: whether paid tickets are concerned.
+async fn warnings(db: &MySqlPool, id: u64, paid: bool) -> Result<Vec<String>> {
+    let s = read_settings(db, id).await?;
+    let mut out = Vec::new();
+    if paid && !takes_payment(db, id).await? {
+        out.push(
+            "Bezahlte Karten können noch nicht bestellt werden. Dafür fehlen in den Einstellungen beim Shop die \
+             Angaben auf der Rechnung: Anschrift, Steuernummer, IBAN und Ansprechperson."
+                .to_string(),
+        );
+    }
+    let links = match (s.imprint_url.is_empty(), s.privacy_url.is_empty()) {
+        (true, true) => "fehlen die Links zum Impressum und zur Datenschutzerklärung",
+        (true, false) => "fehlt der Link zum Impressum",
+        (false, true) => "fehlt der Link zur Datenschutzerklärung",
+        (false, false) => "",
+    };
+    if !links.is_empty() {
+        out.push(format!(
+            "Im Shop {links}. Beides muss für Käufer erreichbar sein, bevor Sie verkaufen."
+        ));
+    }
+    Ok(out)
+}
+
+/// The warnings for someone about to publish an event; they need no right to change the settings.
+pub async fn publish_warnings(
+    db: &MySqlPool,
+    actor: &Actor,
+    id: u64,
+    paid: bool,
+) -> Result<Vec<String>> {
+    if actor.rights_within(id).is_empty() {
+        return Err(Error::Forbidden(
+            "Für diesen Veranstalter sind Sie nicht freigeschaltet.",
+        ));
+    }
+    warnings(db, id, paid).await
+}
+
+/// The same for a stored event.
+pub async fn event_warnings(db: &MySqlPool, actor: &Actor, event: u64) -> Result<Vec<String>> {
+    let event = crate::events::get(db, actor, event).await?;
+    let paid = event.ticket_types.iter().any(|t| t.price_cents > 0);
+    publish_warnings(db, actor, event.organizer_id, paid).await
+}
+
 /// Settings plus where the shop is and what is still missing.
 pub async fn settings_view(
     db: &MySqlPool,
@@ -207,12 +254,12 @@ pub async fn settings_view(
     public_url: &str,
 ) -> Result<Value> {
     let s = settings(db, actor, id).await?;
-    let mut c = db.acquire().await?;
-    let ready = invoices::seller(&mut c, id).await.is_ok();
+    let ready = takes_payment(db, id).await?;
     let url = shop_url(public_url, id, &s.shop_domain);
     let mut view = json!(s);
     view["shop_url"] = json!(url);
     view["ready_for_paid"] = json!(ready);
+    view["warnings"] = json!(warnings(db, id, true).await?);
     Ok(view)
 }
 
@@ -390,11 +437,12 @@ struct Ticket {
     price_cents: u64,
     /// None: no limit.
     remaining: Option<u64>,
+    description: String,
 }
 
 async fn tickets(db: &MySqlPool, event: u64) -> Result<Vec<Ticket>> {
     sqlx::query(
-        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used FROM ticket_types t \
+        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used, t.description FROM ticket_types t \
          JOIN quotas q ON q.id = t.quota_id WHERE t.event_id = ? ORDER BY t.position, t.id",
     )
     .bind(event)
@@ -409,6 +457,7 @@ async fn tickets(db: &MySqlPool, event: u64) -> Result<Vec<Ticket>> {
             name: r.try_get(1)?,
             price_cents: r.try_get(2)?,
             remaining: capacity.map(|c| u64::from(c.saturating_sub(used))),
+            description: r.try_get(5)?,
         })
     })
     .collect()
@@ -420,13 +469,17 @@ struct OnSale {
     starts_at: String,
     location: String,
     max_per_order: u32,
+    summary: String,
+    description: String,
+    ends_at: String,
+    address: String,
 }
 
 /// A published event that has not started yet; anything else does not exist for buyers.
 async fn on_sale(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<OnSale> {
     let r = sqlx::query(concat!(
-        "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order \
-         FROM events WHERE id = ? AND status = 'published' AND starts_at > ",
+        "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, \
+         description, COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address FROM events WHERE id = ? AND status = 'published' AND starts_at > ",
         venue_now!()
     ))
     .bind(id)
@@ -443,6 +496,10 @@ async fn on_sale(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<OnSale> {
         starts_at: r.try_get(2)?,
         location: r.try_get(3)?,
         max_per_order: r.try_get(4)?,
+        summary: r.try_get(5)?,
+        description: r.try_get(6)?,
+        ends_at: r.try_get(7)?,
+        address: r.try_get(8)?,
     })
 }
 
@@ -493,12 +550,17 @@ pub async fn event(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<Value> 
         "name": e.name,
         "starts_at": e.starts_at,
         "location": e.location,
+        "summary": e.summary,
+        "description": e.description,
+        "ends_at": e.ends_at,
+        "address": e.address,
         "max_per_order": e.max_per_order,
         "open": !paid || takes_payment(db, e.organizer).await?,
         "address_from_cents": ADDRESS_FROM_CENTS,
         "organizer": organizer(db, e.organizer).await?,
         "ticket_types": tickets.iter().map(|t| json!({
             "id": t.id, "name": t.name, "price_cents": t.price_cents, "remaining": t.remaining,
+            "description": t.description,
         })).collect::<Vec<_>>(),
     }))
 }

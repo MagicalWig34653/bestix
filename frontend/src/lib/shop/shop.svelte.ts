@@ -16,12 +16,17 @@ export interface ShopTicket {
   name: string;
   price_cents: number;
   remaining: number | null;
+  description: string;
 }
 export interface ShopEvent {
   id: number;
   name: string;
   starts_at: string;
   location: string;
+  summary: string;
+  description: string;
+  ends_at: string;
+  address: string;
   max_per_order: number;
   /** False while the organizer cannot issue invoices yet. */
   open: boolean;
@@ -41,8 +46,7 @@ export interface Confirmation {
   payment: { recipient: string; iban: string; bic: string; reference: string; qr_svg: string | null } | null;
 }
 
-/** What the buyer has chosen and typed; survives going back and forth between the steps. */
-export const cart = $state({
+const blank = () => ({
   event: 0,
   quantities: {} as Record<number, number>,
   name: '',
@@ -54,6 +58,45 @@ export const cart = $state({
   city: '',
   newsletter: false,
 });
+
+const STORE = 'bestix-cart';
+function stored() {
+  try {
+    return { ...blank(), ...JSON.parse(sessionStorage.getItem(STORE) ?? '{}') } as ReturnType<typeof blank>;
+  } catch {
+    return blank();
+  }
+}
+
+/** What the buyer has chosen and typed; survives the steps and a reload, and ends with the browser tab. */
+export const cart = $state(stored());
+
+$effect.root(() => {
+  $effect(() => {
+    const value = JSON.stringify(cart);
+    try {
+      sessionStorage.setItem(STORE, value);
+    } catch {
+      // Storage is switched off: a reload then starts over.
+    }
+  });
+});
+
+/** Forgets choice and inputs after an order. */
+export function emptyCart() {
+  Object.assign(cart, blank());
+}
+
+let firstHeading = true;
+/** For the heading of a shop page: names the tab and, after a change of step, takes the focus there. */
+export function pageHeading(node: HTMLElement, title: string) {
+  document.title = title;
+  if (!firstHeading) {
+    node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+  }
+  firstHeading = false;
+}
 
 export function chooseEvent(id: number) {
   if (cart.event !== id) {

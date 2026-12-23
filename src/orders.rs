@@ -110,9 +110,14 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     let address = address.trim();
     if email.len() > 254
         || email.chars().any(|c| c.is_whitespace() || c.is_control())
-        || !email
-            .split_once('@')
-            .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+        || !email.split_once('@').is_some_and(|(local, domain)| {
+            // A domain without a dot or with a one letter ending cannot receive the invoice and the tickets.
+            !local.is_empty()
+                && domain.split('.').all(|label| !label.is_empty())
+                && domain
+                    .rsplit_once('.')
+                    .is_some_and(|(_, last)| last.len() >= 2)
+        })
     {
         return Err(Error::Invalid(
             "Die E-Mail-Adresse sieht nicht richtig aus.",

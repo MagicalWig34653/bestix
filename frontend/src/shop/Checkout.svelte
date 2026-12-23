@@ -6,7 +6,7 @@
   import { api, ApiError, formatPrice, formatStart } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
-  import { cart, chooseEvent, dropTask, prepareTask, selected, task, type ShopEvent } from '$lib/shop/shop.svelte';
+  import { cart, chooseEvent, dropTask, emptyCart, pageHeading, prepareTask, selected, task, type ShopEvent } from '$lib/shop/shop.svelte';
   import Input from './Input.svelte';
   import Steps from './Steps.svelte';
 
@@ -31,7 +31,7 @@
   function check(event: ShopEvent) {
     const found: Record<string, string> = {};
     if (!cart.name.trim()) found.name = 'Bitte geben Sie Ihren Namen an.';
-    if (!/^[^\s@]+@[^\s@]+$/.test(cart.email.trim())) found.email = 'Bitte geben Sie eine E-Mail-Adresse an, zum Beispiel name@example.de.';
+    if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*\.[^\s@.]{2,}$/.test(cart.email.trim())) found.email = 'Bitte geben Sie eine E-Mail-Adresse an, zum Beispiel name@example.de.';
     if (cart.company && !cart.companyName.trim()) found.company = 'Bitte geben Sie den Namen der Firma an.';
     if (needsAddress(event)) {
       if (!cart.street.trim()) found.street = 'Bitte geben Sie Straße und Hausnummer an.';
@@ -69,7 +69,7 @@
         nonce,
       });
       dropTask();
-      cart.quantities = {};
+      emptyCart();
       location.hash = `${base}/order/${token}`;
     } catch (e) {
       failed = (e as Error).message;
@@ -82,6 +82,12 @@
 </script>
 
 <Load {load}>
+  {#snippet missing()}
+    <Notice kind="warning" title="Diese Veranstaltung gibt es hier nicht">
+      Vielleicht ist sie schon vorbei oder der Link ist unvollständig.
+      <a class="block min-h-11 py-2 font-medium" href="#{base || '/'}">Alle Veranstaltungen ansehen</a>
+    </Notice>
+  {/snippet}
   {#snippet children(event)}
     <a href="#{base}/event/{id}" class="mb-1 inline-flex min-h-11 items-center gap-2 font-medium text-ink no-underline">
       <ArrowLeft size={18} aria-hidden="true" />Auswahl ändern
@@ -90,7 +96,7 @@
     <form class="grid items-start gap-4 md:grid-cols-[1.4fr_1fr]" onsubmit={(e) => submit(e, event)} oninput={() => Object.keys(errors).length && check(event)} novalidate>
       <Card.Root class="min-w-0 md:row-start-1">
         <Card.Content class="flex flex-col gap-4">
-          <h1 class="m-0 text-xl font-semibold">Ihre Angaben</h1>
+          <h1 class="m-0 text-xl font-semibold outline-none" use:pageHeading={`Ihre Angaben – ${event.organizer.name}`}>Ihre Angaben</h1>
           <Input id="buyer-name" label="Name" autocomplete="name" error={errors.name} bind:value={cart.name} />
           <Input id="buyer-email" label="E-Mail" type="email" autocomplete="email" error={errors.email} bind:value={cart.email} />
           <label class="flex min-h-11 items-center gap-3">

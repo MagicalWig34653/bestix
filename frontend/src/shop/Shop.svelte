@@ -2,7 +2,7 @@
   import { api } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import { app } from '$lib/app/state.svelte';
-  import type { Front, ShopOrganizer } from '$lib/shop/shop.svelte';
+  import type { Front } from '$lib/shop/shop.svelte';
   import CheckoutPage from './Checkout.svelte';
   import EventPage from './EventPage.svelte';
   import FrontPage from './Front.svelte';
@@ -19,11 +19,6 @@
 
   const load = () => api<Front>(`/shop?organizer=${organizerId}`);
 
-  function title(organizer: ShopOrganizer) {
-    document.title = organizer.name;
-    return '';
-  }
-
   $effect(() => {
     void path;
     window.scrollTo(0, 0);
@@ -33,7 +28,7 @@
 {#key organizerId}
   <Load {load}>
     {#snippet children(front)}
-      {title(front.organizer)}
+      <div class="overflow-x-clip">
       <header class="glass sticky top-0 z-20 rounded-none border-x-0 border-t-0">
         <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2">
           <a href="#{base || '/'}" class="flex min-h-11 min-w-0 items-center gap-2 font-semibold text-foreground no-underline">
@@ -68,6 +63,7 @@
           <a class="inline-flex min-h-11 items-center" href={front.organizer.privacy_url} target="_blank" rel="noopener">Datenschutz</a>
         {/if}
       </footer>
+      </div>
     {/snippet}
   </Load>
 {/key}

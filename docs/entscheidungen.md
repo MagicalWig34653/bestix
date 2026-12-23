@@ -138,7 +138,28 @@ Firma steht als „Firma (Person)“ auf der Rechnung. Freie Plätze werden nur 
 Überweisung (QR-Code auf der Bestätigungsseite).
 
 ## 2026-12-22 · Bestätigung vorerst nur als Seite
-Ohne Mailversand zeigt die Bestätigungsseite Zahlungsangaben und die Rechnung als PDF; ihre Adresse ist der
+Ohne Mailversand (Wortlaut dazu siehe 2026-12-23) zeigt die Bestätigungsseite Zahlungsangaben und die Rechnung als PDF; ihre Adresse ist der
 Zugang. Der Haken für Neuigkeiten wird nur gespeichert. Bestätigungsmail (auch für kostenlose Karten) und die
 Bestätigung der Neuigkeiten per Mail folgen mit dem Mailversand; vorher wird niemandem etwas geschickt.
 
+
+## 2026-12-23 · Veranstaltungsseite wie im angenommenen Entwurf
+Veranstaltungen haben freiwillige Angaben für Käufer: Kurztext, Beschreibung, Ende, Straße des Orts und je
+Kartenart eine Erklärung (Oberfläche und MCP). Oben liegt das farbige Kopfband; die Schrittanzeige steht wie im
+Entwurf erst ab „Ihre Angaben“.
+
+## 2026-12-23 · Bestätigung sagt, wie es weitergeht
+Sie nennt, dass die Karten nach Zahlungseingang per E-Mail kommen (Wortlaut des Entwurfs). Der Versand ist noch
+nicht gebaut und muss vor dem ersten echten Verkauf stehen.
+
+## 2026-12-23 · Veröffentlichen warnt, statt zu sperren
+Fehlen Rechnungsangaben (bei bezahlten Karten) oder die Links zu Impressum und Datenschutz, sagen das der
+Dialog vor dem Veröffentlichen, die Shop-Einstellungen und `event_publish` per MCP. Gesperrt wird nicht: Die
+Angaben lassen sich jederzeit nachtragen.
+
+## 2026-12-23 · Angaben überstehen das Neuladen
+Auswahl und Eingaben der Bestellung liegen im Speicher des Browser-Tabs (sessionStorage), verlassen das Gerät
+nicht vor dem Bestellen und werden danach geleert.
+
+## 2026-12-23 · Ein Speicherknopf in den Einstellungen
+Namen und Shop-Angaben werden zusammen gespeichert.

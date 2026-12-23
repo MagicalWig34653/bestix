@@ -13,6 +13,7 @@
   let organizers = $state<{ id: number; name: string }[]>([]);
   let message = $state('');
   let error = $state('');
+  let shops = $state<Record<number, ReturnType<typeof ShopSettings>>>({});
   const load = async () => {
     const settings = await api<{ app_name: string }>('/settings');
     name = settings.app_name;
@@ -27,6 +28,7 @@
     try {
       await api('/settings', 'PUT', { app_name: name });
       for (const o of organizers) await api(`/organizers/${o.id}`, 'PUT', { name: o.name });
+      for (const o of organizers) await shops[o.id]?.save();
       await app.refresh();
       name = name.trim();
       app.rename(name);
@@ -40,9 +42,9 @@
 <Page title="Einstellungen">
   <Load {load} rows={1}>
     {#snippet children()}
-      <Card.Root>
-        <Card.Content>
-          <form class="flex flex-col gap-4" onsubmit={save} novalidate>
+      <form onsubmit={save} novalidate>
+        <Card.Root>
+          <Card.Content class="flex flex-col gap-4">
             <Field id="app-name" label="Name des Systems" help="Steht oben im Menü, auf der Anmeldeseite und im Titel des Browsers." bind:value={name} />
             {#each organizers as organizer (organizer.id)}
               <Field
@@ -52,17 +54,17 @@
                 bind:value={organizer.name}
               />
             {/each}
-            {#if error}<Notice kind="error">{error}</Notice>{/if}
-            <div class="flex items-center gap-3">
-              <Button type="submit" class="min-h-11">Speichern</Button>
-              {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
-            </div>
-          </form>
-        </Card.Content>
-      </Card.Root>
-      {#each organizers as organizer (organizer.id)}
-        <ShopSettings id={organizer.id} title={organizers.length === 1 ? 'Shop' : `Shop von ${organizer.name}`} />
-      {/each}
+          </Card.Content>
+        </Card.Root>
+        {#each organizers as organizer (organizer.id)}
+          <ShopSettings bind:this={shops[organizer.id]} id={organizer.id} title={organizers.length === 1 ? 'Shop' : `Shop von ${organizer.name}`} />
+        {/each}
+        {#if error}<Notice kind="error" class="mt-4">{error}</Notice>{/if}
+        <div class="mt-4 flex flex-wrap items-center gap-3">
+          <Button type="submit" class="min-h-11">Speichern</Button>
+          {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
+        </div>
+      </form>
     {/snippet}
   </Load>
 </Page>

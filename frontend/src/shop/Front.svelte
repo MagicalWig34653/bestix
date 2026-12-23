@@ -2,12 +2,12 @@
   import { ChevronRight } from '@lucide/svelte';
   import * as Card from '$lib/components/ui/card';
   import { formatPrice, formatStart } from '$lib/api';
-  import type { Front } from '$lib/shop/shop.svelte';
+  import { pageHeading, type Front } from '$lib/shop/shop.svelte';
 
   let { front, base }: { front: Front; base: string } = $props();
 </script>
 
-<h1 class="mt-2 mb-4 text-3xl font-bold tracking-tight">Veranstaltungen</h1>
+<h1 class="mt-2 mb-4 text-3xl font-bold tracking-tight outline-none" use:pageHeading={`Veranstaltungen – ${front.organizer.name}`}>Veranstaltungen</h1>
 {#if front.events.length === 0}
   <Card.Root>
     <Card.Content>

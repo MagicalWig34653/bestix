@@ -159,3 +159,36 @@ body {
     scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
   }
 }
+
+/* The band in the organizer's colour behind the cards of an event page. */
+.shop-hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #3a1f10));
+}
+.dark .shop-hero {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 48%, #140a07), color-mix(in srgb, var(--accent) 22%, #140a07));
+}
+.shop-hero::before,
+.shop-hero::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.16);
+}
+.dark .shop-hero::before,
+.dark .shop-hero::after {
+  background: rgb(255 255 255 / 0.07);
+}
+.shop-hero::before {
+  width: 380px;
+  height: 380px;
+  right: 8%;
+  top: -250px;
+}
+.shop-hero::after {
+  width: 220px;
+  height: 220px;
+  left: 14%;
+  bottom: -130px;
+}
