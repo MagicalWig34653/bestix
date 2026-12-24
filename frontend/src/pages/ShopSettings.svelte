@@ -8,7 +8,7 @@
   import Notice from '$lib/app/Notice.svelte';
 
   // An organizer's shop: own domain with its state, legal links, and what invoices state.
-  let { id, title }: { id: number; title: string } = $props();
+  let { id, title, invalid }: { id: number; title: string; invalid?: { field: string; message: string } } = $props();
 
   interface Finding {
     ok: boolean;
@@ -36,13 +36,21 @@
     return true;
   }
 
-  /** Saved together with the rest of the settings page; fails with the sentence to show. */
-  export async function save() {
-    // Never write empty fields over a shop that could not be loaded.
-    if (!loaded) return;
+  /** Saved with the rest of the settings page. Nothing for a shop that could not be loaded: its empty
+      fields would overwrite what is stored. */
+  export function changes() {
     findings = [];
-    await api(`/organizers/${id}/shop`, 'PUT', values);
-    await load();
+    return loaded ? { ...values } : undefined;
+  }
+
+  /** Shows what is stored now. */
+  export async function reload() {
+    if (loaded) await load();
+  }
+
+  /** The label of a field, for the summary next to the save button. */
+  export function labelOf(field: string) {
+    return groups.flatMap((g) => g.rows).find(([name]) => name === field)?.[1];
   }
 
   async function check() {
@@ -105,7 +113,7 @@
             <fieldset class="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
               <legend class="mb-2 p-0 font-semibold">{group.heading}</legend>
               {#each group.rows as [name, label, help] (name)}
-                <Field id="shop-{id}-{name}" {label} help={help ?? ''} autocomplete="off" bind:value={values[name]} />
+                <Field id="shop-{id}-{name}" {label} help={help ?? ''} error={invalid?.field === name ? invalid.message : ''} autocomplete="off" bind:value={values[name]} />
               {/each}
               {#if group.heading === 'Adresse des Shops'}
                 <div class="flex flex-wrap gap-3">

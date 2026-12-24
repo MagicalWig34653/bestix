@@ -215,3 +215,10 @@ Die Liste (Oberfläche und `events_list`) zeigt kommende zuerst (nächste oben),
 „Vorbei“, ungelocht, weil nicht mehr im Verkauf. Vorbei ist eine Veranstaltung nach ihrem Ende, ohne Ende erst nach
 dem Tag des Beginns: Der Shop verkauft schon ab Beginn nicht mehr, aber am Veranstaltungstag soll sie beim
 Veranstalter nicht als vorbei stehen.
+
+## 2026-12-24 · Einstellungen: alles oder nichts
+Ein Speichern ist ein Aufruf (`PUT /api/settings` mit Systemname, Veranstalternamen und Shop-Angaben) in einer
+Transaktion. Schlägt eine Regel an, ist nichts gespeichert; die Antwort nennt Feld und Veranstalter, die Oberfläche
+zeigt den Satz am Feld und setzt den Fokus dorthin. Die Einzelwege `PUT /api/organizers/{id}` und `…/shop` sind
+entfallen. Die MCP-Werkzeuge bleiben je eine Änderung und damit schon ganz oder gar nicht.
+Grund: Vorher wurden die Namen gespeichert, obwohl die IBAN abgelehnt wurde.

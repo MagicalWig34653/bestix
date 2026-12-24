@@ -51,7 +51,15 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status =
             StatusCode::from_u16(self.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, Json(json!({"error": self.message()}))).into_response()
+        let mut body = json!({"error": self.message()});
+        if let Error::Field {
+            field, organizer, ..
+        } = self
+        {
+            body["field"] = json!(field);
+            body["organizer"] = json!(organizer);
+        }
+        (status, Json(body)).into_response()
     }
 }
 
@@ -188,16 +196,6 @@ async fn shop_settings(State(app): Shared, s: Signed, Path(id): Path<u64>) -> An
     Ok(Json(
         shop::settings_view(&app.db, &s.actor, id, &app.config.public_url).await?,
     ))
-}
-
-async fn shop_settings_save(
-    State(app): Shared,
-    s: Signed,
-    Path(id): Path<u64>,
-    Json(b): Json<shop::Settings>,
-) -> Answer {
-    shop::save_settings(&app.db, &s.actor, id, &app.config.public_url, &b).await?;
-    ok()
 }
 
 async fn shop_check(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
@@ -404,13 +402,42 @@ async fn settings_read(State(app): Shared, s: Signed) -> Answer {
     ))
 }
 
+/// What one save of the settings page changes; left out means unchanged.
 #[derive(Deserialize)]
 struct Settings {
-    app_name: String,
+    app_name: Option<String>,
+    #[serde(default)]
+    organizers: Vec<OrganizerChange>,
 }
 
+#[derive(Deserialize)]
+struct OrganizerChange {
+    id: u64,
+    name: Option<String>,
+    shop: Option<shop::Settings>,
+}
+
+/// All or nothing: the first rule that fails undoes what was written before it.
 async fn settings_save(State(app): Shared, s: Signed, Json(b): Json<Settings>) -> Answer {
-    settings::set_app_name(&app.db, &s.actor, &b.app_name).await?;
+    s.actor.require(accounts::SETTINGS_MANAGE)?;
+    let url = &app.config.public_url;
+    let mut tx = app.db.begin().await?;
+    if let Some(name) = &b.app_name {
+        settings::set_app_name(&mut tx, &s.actor, name).await?;
+    }
+    for o in &b.organizers {
+        if let Some(name) = &o.name {
+            organizers::rename(&mut tx, &s.actor, o.id, name)
+                .await
+                .map_err(|e| e.of(o.id))?;
+        }
+        if let Some(new) = &o.shop {
+            shop::save_settings(&mut tx, &s.actor, o.id, url, new)
+                .await
+                .map_err(|e| e.of(o.id))?;
+        }
+    }
+    tx.commit().await?;
     ok()
 }
 
@@ -522,16 +549,6 @@ async fn organizer_names(State(app): Shared, s: Signed) -> Answer {
         .map(|(id, name)| json!({"id": id, "name": name}))
         .collect();
     Ok(Json(json!(all)))
-}
-
-async fn organizer_update(
-    State(app): Shared,
-    s: Signed,
-    Path(id): Path<u64>,
-    Json(b): Json<Name>,
-) -> Answer {
-    organizers::rename(&app.db, &s.actor, id, &b.name).await?;
-    ok()
 }
 
 #[derive(Deserialize)]
@@ -703,11 +720,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/rights", get(rights))
         .route("/api/organizers", get(organizer_list))
         .route("/api/organizers/all", get(organizer_names))
-        .route("/api/organizers/{id}", put(organizer_update))
-        .route(
-            "/api/organizers/{id}/shop",
-            get(shop_settings).put(shop_settings_save),
-        )
+        .route("/api/organizers/{id}/shop", get(shop_settings))
         .route("/api/organizers/{id}/shop/check", post(shop_check))
         .route(
             "/api/organizers/{id}/publish-warnings",

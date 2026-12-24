@@ -5,6 +5,9 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The field a rule is about, and whose it is. */
+    readonly field?: string,
+    readonly organizer?: number,
   ) {
     super(message);
   }
@@ -38,7 +41,7 @@ export async function api<T = unknown>(path: string, method = 'GET', body?: unkn
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && path !== '/login') onSignedOut();
-    throw new ApiError(data?.error ?? 'Der Server antwortet gerade nicht richtig. Bitte versuchen Sie es erneut.', response.status);
+    throw new ApiError(data?.error ?? 'Der Server antwortet gerade nicht richtig. Bitte versuchen Sie es erneut.', response.status, data?.field, data?.organizer ?? undefined);
   }
   return data as T;
 }
