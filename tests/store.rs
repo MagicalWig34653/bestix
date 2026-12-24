@@ -466,6 +466,30 @@ async fn invoices_are_written_as_zugferd_and_xrechnung() {
 }
 
 #[tokio::test]
+async fn an_invoice_with_characters_outside_the_font_stays_valid_and_its_xml_keeps_them() {
+    let s = shop(None).await;
+    for sql in [
+        "UPDATE events SET name = 'Sommerfest 🎉'",
+        "UPDATE ticket_types SET name = 'Karte ❤️'",
+        "UPDATE organizers SET name = 'Verein ☀️ 中文'",
+    ] {
+        sqlx::query(sql).execute(&s.db).await.unwrap();
+    }
+    let mut new = order(&s, 1, "a@example.test");
+    new.name = "王小明".into();
+    let placed = orders::place(&s.db, &key(), new).await.unwrap();
+    let invoice = invoices::of_order(&s.db, &key(), &s.owner, placed.id)
+        .await
+        .unwrap()
+        .remove(0);
+    let xml = einvoice::xml(&invoice, Profile::Zugferd).unwrap();
+    for kept in ["王小明", "Karte ❤️", "Verein ☀️ 中文"] {
+        assert!(xml.contains(kept), "{kept} missing in {xml}");
+    }
+    keep("zugferd-symbols.pdf", &einvoice::pdf(&invoice).unwrap());
+}
+
+#[tokio::test]
 async fn no_invoice_without_the_sellers_data() {
     let s = shop(None).await;
     sqlx::query("UPDATE organizers SET iban = ''")
