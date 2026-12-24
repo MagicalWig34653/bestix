@@ -263,3 +263,9 @@ dem eigenen Passwort.
 Wie bei der Anmeldebremse, damit die Grenze auch bei gleichzeitigen Bestellungen und mehreren Replicas gilt. Eine
 abgelehnte Bestellung wird wieder ausgetragen und zählt nicht. Treffen mehrere genau an der Grenze zusammen, können
 alle abgelehnt werden, obwohl noch eine Platz hätte; ein neuer Versuch geht dann.
+
+## 2026-12-25 · Rechnung: nicht druckbare Zeichen werden ein Kästchen
+PDF/A erlaubt keine Zeichen, die der Schrift fehlen (Emoji, chinesische und arabische Schrift). Im lesbaren Teil
+steht dafür „□“, die XML-Daten in der Rechnung behalten das Original. Nicht abgelehnt wird die Eingabe, weil Namen
+von Menschen gültig sind und schon gespeicherte Rechnungen sich sonst weiter nicht laden ließen. Welche Zeichen die
+Schrift hat, liest `skrifa`, das die PDF-Bibliothek ohnehin mitbringt.
