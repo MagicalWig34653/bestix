@@ -6,6 +6,7 @@
 use crate::auth::{self, digest, secret};
 use crate::error::{Error, Result};
 use serde::Serialize;
+use serde_json::{Value, json};
 use sqlx::{MySqlConnection, MySqlPool, Row};
 use std::collections::BTreeSet;
 
@@ -26,6 +27,14 @@ pub const RIGHTS: &[(&str, &str)] = &[
     (ORDERS_VIEW, "Bestellungen ansehen"),
     (PAYMENTS_MANAGE, "Zahlungen, Rechnungen und Storno"),
 ];
+
+/// All rights as a group is put together from them, for the interface and the assistant.
+pub fn right_list() -> Value {
+    RIGHTS
+        .iter()
+        .map(|(id, label)| json!({"id": id, "label": label, "organizer": ORGANIZER_RIGHTS.contains(id)}))
+        .collect()
+}
 
 /// The rights a role of one organizer may carry; the others concern the whole system.
 pub const ORGANIZER_RIGHTS: &[&str] = &[EVENTS_VIEW, EVENTS_MANAGE, ORDERS_VIEW, PAYMENTS_MANAGE];
@@ -246,12 +255,13 @@ pub async fn users(db: &MySqlPool, actor: &Actor) -> Result<Vec<User>> {
     list(db).await
 }
 
+/// The one check for names of people, groups, access keys, passkeys, organizers and the system.
 pub(crate) fn clean_name(name: &str, max: usize) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > max || name.chars().any(char::is_control) {
-        return Err(Error::Invalid(
-            "Bitte geben Sie einen Namen an (höchstens 100 Zeichen, Gruppen 64).",
-        ));
+        return Err(Error::InvalidText(format!(
+            "Bitte geben Sie einen Namen an (höchstens {max} Zeichen)."
+        )));
     }
     Ok(name)
 }

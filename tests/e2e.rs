@@ -424,6 +424,50 @@ async fn the_app_name_is_set_in_one_place() {
 }
 
 #[tokio::test]
+async fn a_name_that_is_too_long_is_refused_with_the_limit_that_applies() {
+    let s = start().await;
+    let a = s.admin().await;
+    let long = |n: usize| "x".repeat(n + 1);
+    for (method, path, body, limit) in [
+        (Method::POST, "/api/tokens", json!({"name": long(64)}), 64),
+        (
+            Method::POST,
+            "/api/groups",
+            json!({"name": long(64), "rights": []}),
+            64,
+        ),
+        (
+            Method::POST,
+            "/api/users",
+            json!({"email": "kim@example.test", "name": long(100), "group_ids": []}),
+            100,
+        ),
+        (
+            Method::PUT,
+            "/api/settings",
+            json!({"organizers": [{"id": 1, "name": long(100)}]}),
+            100,
+        ),
+        (
+            Method::PUT,
+            "/api/settings",
+            json!({"app_name": long(60)}),
+            60,
+        ),
+    ] {
+        let (code, v) = a.call(method, path, body).await;
+        assert_eq!(code, 400, "{path}: {v}");
+        assert_eq!(
+            v["error"],
+            format!("Bitte geben Sie einen Namen an (höchstens {limit} Zeichen)."),
+            "{path}"
+        );
+    }
+    let (ok, out) = s.cli(&["organizer", "create", "--name", &long(100)]);
+    assert!(!ok && out.contains("höchstens 100 Zeichen"), "{out}");
+}
+
+#[tokio::test]
 async fn settings_are_saved_completely_or_not_at_all() {
     let s = start().await;
     let a = s.admin().await;
@@ -720,6 +764,31 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
     let (ok, out) = s.tool(&token, "service_status", json!({})).await;
     assert!(ok, "{out}");
     assert!(!out.to_string().contains("database"), "{out}");
+    // Interface and assistant offer the same rights to choose from.
+    let (ok, out) = s.tool(&token, "groups_list", json!({})).await;
+    assert!(ok, "{out}");
+    let listed = serde_json::from_str::<Value>(&out).unwrap()["rights"].clone();
+    assert_eq!(listed, a.get("/api/rights").await.1);
+    let offered: Vec<(&str, bool)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            assert!(!r["label"].as_str().unwrap().is_empty());
+            (r["id"].as_str().unwrap(), r["organizer"].as_bool().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("users.manage", false),
+            ("settings.manage", false),
+            ("events.view", true),
+            ("events.manage", true),
+            ("orders.view", true),
+            ("payments.manage", true),
+        ]
+    );
     let (ok, out) = s
         .tool(
             &token,

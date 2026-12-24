@@ -6,6 +6,8 @@ use std::borrow::Cow;
 pub enum Error {
     /// Input or rule violation (400).
     Invalid(&'static str),
+    /// Like `Invalid`, for a message that states a value such as the limit (400).
+    InvalidText(String),
     /// Invalid input of one field (400); the interface shows the message there.
     Field {
         field: Cow<'static, str>,
@@ -24,7 +26,7 @@ pub enum Error {
 impl Error {
     pub fn status(&self) -> u16 {
         match self {
-            Error::Invalid(_) | Error::Field { .. } => 400,
+            Error::Invalid(_) | Error::InvalidText(_) | Error::Field { .. } => 400,
             Error::NotSignedIn => 401,
             Error::Forbidden(_) => 403,
             Error::NotFound => 404,
@@ -38,6 +40,11 @@ impl Error {
     pub fn at(self, field: &'static str) -> Self {
         match self {
             Error::Invalid(message) => Error::Field {
+                field: field.into(),
+                organizer: None,
+                message: message.into(),
+            },
+            Error::InvalidText(message) => Error::Field {
                 field: field.into(),
                 organizer: None,
                 message: message.into(),
@@ -61,6 +68,7 @@ impl Error {
     pub fn message(&self) -> &str {
         match self {
             Error::Invalid(m) | Error::Forbidden(m) => m,
+            Error::InvalidText(m) => m,
             Error::Field { message, .. } => message,
             Error::NotSignedIn => "Bitte melden Sie sich an.",
             Error::NotFound => "Das gibt es nicht (mehr).",

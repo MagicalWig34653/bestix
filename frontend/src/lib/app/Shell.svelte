@@ -1,23 +1,14 @@
 <script lang="ts">
-  import { Bot, CalendarDays, CircleUser, Ellipsis, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
+  import { Ellipsis } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
+  import { pages } from './pages';
   import { app } from './state.svelte';
   import { travelMark } from '$lib/motion';
 
   let { children }: { children: Snippet } = $props();
   let menuOpen = $state(false);
 
-  // `tab`: always in the bottom bar on phones; the others are behind "Mehr" there.
-  const entries = [
-    { route: '/', title: 'Übersicht', icon: House, tab: true, shown: () => true },
-    { route: '/events', title: 'Veranstaltungen', icon: CalendarDays, tab: true, shown: () => app.organizer !== null },
-    { route: '/people', title: 'Personen', icon: UserRound, tab: false, shown: () => app.can('users.manage') },
-    { route: '/groups', title: 'Gruppen', icon: UsersRound, tab: false, shown: () => app.can('users.manage') },
-    { route: '/assistant', title: 'Assistent', icon: Bot, tab: false, shown: () => true },
-    { route: '/settings', title: 'Einstellungen', icon: Settings, tab: false, shown: () => app.can('settings.manage') },
-    { route: '/account', title: 'Mein Konto', icon: CircleUser, tab: false, shown: () => true },
-  ];
-  const visible = $derived(entries.filter((e) => e.shown()));
+  const visible = $derived(pages.filter((p) => p.open()));
   const current = (route: string) => app.route === route || (route !== '/' && app.route.startsWith(`${route}/`));
   const behindMore = $derived(visible.some((e) => !e.tab && current(e.route)));
   $effect(() => {

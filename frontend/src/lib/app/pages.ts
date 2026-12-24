@@ -1,0 +1,27 @@
+// Every page of the administration, in the order of the menu: the menu and the router both read this list.
+import { Bot, CalendarDays, CircleUser, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
+import Account from '../../pages/Account.svelte';
+import Assistant from '../../pages/Assistant.svelte';
+import Events from '../../pages/Events.svelte';
+import Groups from '../../pages/Groups.svelte';
+import Overview from '../../pages/Overview.svelte';
+import People from '../../pages/People.svelte';
+import SettingsPage from '../../pages/Settings.svelte';
+import { app } from './state.svelte';
+
+const everyone = () => true;
+const managesUsers = () => app.can('users.manage');
+
+// `tab`: always in the bottom bar on phones; the others are behind "Mehr" there.
+// `open`: whether this person may use the page; it is in their menu only then.
+export const overview = { route: '/', title: 'Übersicht', icon: House, tab: true, component: Overview, open: everyone };
+
+export const pages = [
+  overview,
+  { route: '/events', title: 'Veranstaltungen', icon: CalendarDays, tab: true, component: Events, open: () => app.organizer !== null },
+  { route: '/people', title: 'Personen', icon: UserRound, tab: false, component: People, open: managesUsers },
+  { route: '/groups', title: 'Gruppen', icon: UsersRound, tab: false, component: Groups, open: managesUsers },
+  { route: '/assistant', title: 'Assistent', icon: Bot, tab: false, component: Assistant, open: everyone },
+  { route: '/settings', title: 'Einstellungen', icon: Settings, tab: false, component: SettingsPage, open: () => app.can('settings.manage') },
+  { route: '/account', title: 'Mein Konto', icon: CircleUser, tab: false, component: Account, open: everyone },
+];
