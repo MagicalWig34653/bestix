@@ -100,7 +100,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "events_list",
         right: Some(EVENTS_VIEW),
-        description: "Events of an organizer with status, sold places and capacity: coming ones first, then past ones (past: true).",
+        description: "Events of an organizer with status, sold places and capacity.",
         params: r#"{"organizer_id":{"type":"integer"}}"#,
         required: &["organizer_id"],
     },
