@@ -63,14 +63,28 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await page.getByLabel('Passwort', { exact: true }).fill(password);
       // A button that takes time shows the perforation, and its answer when it failed.
       await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
-      let release = await hold('**/api/auth/login');
+      let release = await hold('**/api/login');
       await reset();
       await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
       await page.locator('button[aria-busy="true"]').waitFor();
       await moved('perforation', 'perforation while the button works');
       await frames('button');
       await release();
-      await page.locator('button[data-answer="Fehler"]').waitFor();
+      const failed = page.locator('button[data-answer="Fehler"]');
+      await failed.waitFor();
+      const cover = await failed.evaluate((e) => getComputedStyle(e, '::after').backgroundColor);
+      assert.notEqual(cover, 'rgba(0, 0, 0, 0)', `${label}: the answer covers the label`);
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `${shots}/motion-answer-${device}-${reducedMotion}.png` });
+      await failed.waitFor({ state: 'detached' });
+      release = await hold('**/api/login/passkey/challenge');
+      await page.getByRole('button', { name: 'Mit Passkey anmelden' }).click();
+      await page.locator('button[aria-busy="true"]').waitFor();
+      assert.equal(await page.locator('button[aria-busy="true"]').textContent().then((t) => t.trim()), 'Mit Passkey anmelden', `${label}: the passkey button works`);
+      await page.route('**/api/login/passkey/challenge', (r) => r.abort());
+      await release();
+      await page.goto(base);
+      await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
       await page.getByLabel('Passwort', { exact: true }).fill(password);
       await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
       await page.getByText('Alles in Ordnung').waitFor();
@@ -87,7 +101,10 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await open('Personen').catch(() => {});
       await page.waitForTimeout(250);
       assert.equal(await page.locator('[data-printer]').count(), 0, `${label}: no printer before half a second`);
+      const first = page.locator('[data-slot="skeleton"]').first();
+      const before = (await first.boundingBox()).y;
       await page.locator('[data-printer]').waitFor();
+      assert.equal((await first.boundingBox()).y, before, `${label}: the printer moves nothing`);
       await moved('print', 'printer pushes line by line');
       await frames('printer');
       await release();
@@ -155,6 +172,11 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await reset();
       await page.getByRole('button', { name: /bestellen|anmelden/i }).click();
       await moved('shove', 'field pushes back');
+      // And again on every check, not only the first time.
+      await page.waitForTimeout(400);
+      await reset();
+      await page.getByRole('button', { name: /bestellen|anmelden/i }).click();
+      await moved('shove', 'field pushes back again');
       await mail.fill('kim@example.test');
       await page.locator('.field-check[data-good]').waitFor();
       await frames('field');
