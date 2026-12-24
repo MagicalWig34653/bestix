@@ -201,8 +201,8 @@ Die Begründungen stehen an der Stelle, die sie betreffen (vor allem `deploy/swa
 Abweichung ADR: die Entscheidungen stehen in dieser Datei; ein Ordner docs/adr/ wäre eine zweite Ablage.
 
 ## 2026-12-24 · Bewegung: zweiter Teil
-Vorlage ist der Elementkatalog `bestix.html`. Gebaut: Drucker beim Laden (ab einer halben Sekunde; er ersetzt die
-grauen Balken, die Platzhalter in Kartenform bleiben), wandernde Menü-Markierung, Perforation und Antwort auf
+Vorlage ist der Elementkatalog `bestix.html`. Gebaut: Drucker beim Laden (ab einer halben Sekunde; er legt sich auf
+die Platzhalter in Inhaltsform, damit nichts springt), wandernde Menü-Markierung, Perforation und Antwort auf
 Knöpfen, die warten lassen, Fenster aus dem Knopf und zurück, Meldung, Schalter, Feldprüfung, Auswahlliste, Karte
 auflegen beim Wechsel der Veranstaltung, Zeichen für Hell und Dunkel. „Gesperrt“ bei einer Person ist als einzige
 Ein/Aus-Einstellung jetzt ein Schalter; Häkchen bleiben, wo mehrere Dinge gewählt oder Zustimmungen gegeben

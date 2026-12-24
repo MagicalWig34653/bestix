@@ -564,7 +564,7 @@ button[data-answer]::after {
   animation: say 0.2s cubic-bezier(0.2, 0.85, 0.25, 1);
 }
 button[data-answer='Fehler']::after {
-  background: var(--destructive);
+  background: var(--error);
 }
 button[data-answer='Fehler'] {
   animation: shove 0.24s ease-out;

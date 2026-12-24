@@ -45,7 +45,7 @@
 </script>
 
 <Page title="Einstellungen">
-  <Load {load}>
+  <Load {load} rows={1}>
     {#snippet children()}
       <form onsubmit={save} novalidate>
         <Card.Root>

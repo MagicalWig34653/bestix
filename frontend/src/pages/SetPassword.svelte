@@ -63,6 +63,6 @@
       <Button type="submit" class="min-h-11" disabled={busy} {busy} failed={!!error}>Passwort speichern</Button>
     </form>
   {:else}
-    <Loading />
+    <Loading rows={2} />
   {/if}
 </AuthFrame>

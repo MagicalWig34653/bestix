@@ -11,27 +11,33 @@
   let password = $state('');
   let error = $state('');
   let busy = $state(false);
+  // Each way to sign in shows its own work and failure.
+  let passkeyBusy = $state(false);
+  let passwordFailed = $state(false);
 
   async function passkey() {
-    busy = true;
+    passkeyBusy = true;
+    passwordFailed = false;
     error = '';
     try {
       app.signedIn(await signInWithPasskey());
     } catch (e) {
       error = (e as Error).message;
     } finally {
-      busy = false;
+      passkeyBusy = false;
     }
   }
 
   async function submit(event: Event) {
     event.preventDefault();
     busy = true;
+    passwordFailed = false;
     error = '';
     try {
       app.signedIn(await api<Me>('/login', 'POST', { email, password }));
     } catch (e) {
       error = (e as Error).message;
+      passwordFailed = true;
     } finally {
       busy = false;
     }
@@ -43,9 +49,9 @@
     <Field id="email" label="E-Mail-Adresse" type="email" autocomplete="username" bind:value={email} />
     <Field id="password" label="Passwort" type="password" autocomplete="current-password" bind:value={password} />
     {#if error}<Notice kind="error">{error}</Notice>{/if}
-    <Button type="submit" class="min-h-11" disabled={busy} {busy} failed={!!error}>Anmelden</Button>
+    <Button type="submit" class="min-h-11" disabled={busy || passkeyBusy} {busy} failed={passwordFailed}>Anmelden</Button>
     {#if passkeysSupported()}
-      <Button type="button" variant="outline" class="min-h-11" disabled={busy} onclick={passkey}>Mit Passkey anmelden</Button>
+      <Button type="button" variant="outline" class="min-h-11" disabled={busy || passkeyBusy} busy={passkeyBusy} failed={!!error} onclick={passkey}>Mit Passkey anmelden</Button>
     {/if}
     <p class="m-0 text-sm text-muted-foreground">
       Passwort vergessen? Wer Personen verwaltet, kann Ihnen einen neuen Link geben.

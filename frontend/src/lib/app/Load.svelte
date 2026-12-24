@@ -11,12 +11,14 @@
   let {
     load,
     children,
+    rows = 3,
     fresh = false,
     shape,
     missing,
   }: {
     load: () => Promise<T>;
     children: Snippet<[T, () => Promise<void>]>;
+    rows?: number;
     fresh?: boolean;
     /** Placeholder in the shape of the page, instead of the one for lists. */
     shape?: Snippet;
@@ -53,5 +55,5 @@
 {#if data}
   {@render children(data.value, reload)}
 {:else if !error}
-  <Loading {shape} />
+  <Loading {rows} {shape} />
 {/if}

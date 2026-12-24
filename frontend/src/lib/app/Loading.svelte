@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Snippet } from 'svelte';
+  import { Skeleton } from '$lib/components/ui/skeleton';
 
-  // A page may bring a placeholder in its own shape (after 200 ms). The printer only shows when loading takes
-  // longer than half a second.
-  let { shape }: { shape?: Snippet } = $props();
+  // Placeholder in the shape of a list (or of the page), only after 200 ms so fast pages do not flicker. When
+  // loading takes longer than half a second the printer lies on top of it, so nothing moves.
+  let { rows = 3, shape }: { rows?: number; shape?: Snippet } = $props();
   let visible = $state(false);
   let printing = $state(false);
   onMount(() => {
@@ -17,12 +18,16 @@
   });
 </script>
 
-<div role="status" class="flex flex-col gap-3">
+<div role="status" class="relative flex min-h-19 flex-col gap-3">
   <span class="sr-only">Wird geladen</span>
-  {#if printing}
-    <div class="printer" data-printer aria-hidden="true"><i></i></div>
-  {/if}
   {#if visible && shape}
     {@render shape()}
+  {:else if visible}
+    {#each { length: rows }, i (i)}
+      <Skeleton class="h-16 w-full motion-reduce:animate-none" />
+    {/each}
+  {/if}
+  {#if printing}
+    <div class="printer absolute! top-0 left-1/2 z-10 -translate-x-1/2" data-printer aria-hidden="true"><i></i></div>
   {/if}
 </div>

@@ -40,7 +40,7 @@
       Passkeys neu anlegen.
     </p>
     {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
-    <Load {load} bind:this={list}>
+    <Load {load} rows={1} bind:this={list}>
       {#snippet children(passkeys: Passkey[])}
         {#if passkeys.length === 0}
           <p class="m-0">Noch kein Passkey.</p>

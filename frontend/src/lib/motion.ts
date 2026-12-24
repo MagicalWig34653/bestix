@@ -52,15 +52,15 @@ export const fieldCheck: Action<HTMLElement> = (box) => {
   // After the value is bound, so that a filled-in address is ticked as well.
   queueMicrotask(check);
   input.addEventListener('input', check);
-  const observer = new MutationObserver(() => {
-    if (input.getAttribute('aria-invalid') === 'true') box.classList.add('shove');
-  });
-  observer.observe(input, { attributeFilter: ['aria-invalid'] });
+  // On every check that refuses it, after the page has marked the field.
+  const form = box.closest('form');
+  const refused = () => requestAnimationFrame(() => box.classList.toggle('shove', input.getAttribute('aria-invalid') === 'true'));
+  form?.addEventListener('submit', refused);
   const settle = () => box.classList.remove('shove');
   box.addEventListener('animationend', settle);
   return {
     destroy: () => {
-      observer.disconnect();
+      form?.removeEventListener('submit', refused);
       input.removeEventListener('input', check);
       box.removeEventListener('animationend', settle);
     },
