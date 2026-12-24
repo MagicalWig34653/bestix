@@ -248,3 +248,8 @@ der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum versc
 `frontend/src/lib/app/pages.ts` nennt jede Seite der Verwaltung einmal (Adresse, Titel, Zeichen, Inhalt, wer sie
 öffnen darf); Menü und Seitenwahl lesen dieselbe Liste. Die Rechteliste für Gruppen baut `accounts::right_list`
 für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinanderlaufen.
+
+## 2026-12-24 · Eine Gesundheitsprüfung
+`/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
+eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
+Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.

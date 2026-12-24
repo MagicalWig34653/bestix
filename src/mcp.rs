@@ -30,7 +30,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "service_status",
         right: None,
-        description: "Health of the service: database and version.",
+        description: "Health of the service: its version; an error if the database does not answer.",
         params: "{}",
         required: &[],
     },
@@ -287,7 +287,7 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
     }
     let (db, url) = (&app.db, app.config.public_url.as_str());
     Ok(match name {
-        "service_status" => app.status().await,
+        "service_status" => app.status().await?,
         "account_read" => json!(accounts::user(db, actor.user_id).await?),
         "account_rename" => {
             accounts::rename_self(db, actor.user_id, text(a, "name")?).await?;
