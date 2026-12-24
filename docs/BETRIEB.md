@@ -1,5 +1,9 @@
 # Bestix betreiben
 
+Zwei Wege, beide mit denselben Images (`ghcr.io/magicalwig34653/bestix`, Tags `sha-<Commit>`, `latest` und bei
+Releases `1.2.3`/`1.2`): ein Server mit eigener MariaDB (Docker Compose, dieser Abschnitt bis „Eigene Domain“) oder
+ein Docker Swarm mit externer MariaDB ([Docker Swarm](#docker-swarm), Aufbau wie bei Todolino).
+
 ## Voraussetzungen
 Ein Linux-Server (amd64 oder arm64) mit Docker und Docker Compose v2, `git`, und ein TLS-Reverse-Proxy
 (z. B. nginx, Caddy, Zoraxy) für Ihre Adresse.
@@ -24,7 +28,7 @@ Zum Ausprobieren auf dem eigenen Rechner: `--public-url http://localhost:8080`.
 |---|---|
 | Läuft alles? | `deploy/compose/healthcheck.sh` |
 | Neuen Stand holen (samt neuen Betriebsskripten) | `deploy/compose/update.sh` |
-| Bestimmter Stand | `deploy/compose/update.sh --tag <kurzer Commit>` |
+| Bestimmter Stand | `deploy/compose/update.sh --tag sha-<kurzer Commit>` |
 | Zurück zum vorherigen Stand | `deploy/compose/update.sh --rollback` |
 | Sichern | `deploy/compose/backup.sh` (nach `backups/`) |
 | Sicherung zurückspielen | `deploy/compose/restore.sh backups/<Datei>` (sichert vorher den jetzigen Stand; `--no-backup` nur bei kaputter Datenbank) |
@@ -81,3 +85,32 @@ Jeder Veranstalter kann seinen Shop unter einer eigenen Domain zeigen:
    dafür per https selbst auf.
 
 Ohne eigene Domain ist der Shop unter der Adresse der Verwaltung erreichbar („Shop öffnen“).
+
+## Docker Swarm
+
+Voraussetzungen: ein Swarm-Manager mit `curl` und `whiptail`, eine MariaDB 11, die alle Knoten erreichen (ohne TLS),
+mit leerer Datenbank und Benutzer, und davor ein TLS-Proxy.
+
+```bash
+git clone --depth 1 --single-branch --branch deploy https://github.com/MagicalWig34653/bestix.git
+cd bestix
+deploy/swarm/setup.sh
+```
+
+`setup.sh` fragt Datenbank, Adresse und erste Person ab, schreibt `.env` (ohne Geheimnisse), legt die Swarm-Secrets
+`bestix_db_password` und `bestix_data_key` an, migriert, rollt aus und zeigt den Link für die erste Person. Einen neu
+erzeugten Datenschlüssel zeigt es **einmal**: sofort getrennt von den Sicherungen aufbewahren.
+
+| Aufgabe | Befehl |
+|---|---|
+| Neue Betriebsskripte holen (vor einem Update) | `git pull` |
+| Neuen Stand ausrollen | `deploy/swarm/update.sh` (bestimmter Stand: `--tag sha-<Commit>`) |
+| Zurück zum vorherigen Stand | `deploy/swarm/update.sh --tag <vorheriger Tag>` |
+| Einstellungen ändern | `deploy/swarm/settings.sh` (danach „Anwenden“) |
+| Datenbank-Passwort wechseln | zuerst in MariaDB, dann `deploy/swarm/settings.sh --secret DB_PASSWORD` und `update.sh --force` |
+| Person anlegen oder neuer Passwort-Link | `deploy/swarm/admin.sh create …` / `link --email …` (auf einem Knoten mit laufender App) |
+| Sicherung / Wiederherstellen | `scripts/backup-db.sh <Ordner>` / `scripts/restore-db.sh <Ordner> <leere Datenbank>` |
+
+Umzug von Compose: auf dem alten Server `deploy/compose/backup.sh`, die Sicherung in die externe MariaDB einspielen
+und `setup.sh` in dem Ordner mit der alten `.env` starten (es übernimmt `BESTIX_DATA_KEY`); oder den Schlüssel als
+`DATA_KEY=…` in eine Antwortdatei schreiben. Ohne den alten Schlüssel startet Bestix nicht.

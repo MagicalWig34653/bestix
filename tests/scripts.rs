@@ -14,8 +14,12 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn settings(env_file: &Path, args: &[&str]) -> Output {
+    settings_of("deploy/compose/settings.sh", env_file, args)
+}
+
+fn settings_of(script: &str, env_file: &Path, args: &[&str]) -> Output {
     Command::new("bash")
-        .arg(format!("{SCRIPTS}/settings.sh"))
+        .arg(format!("{}/{script}", env!("CARGO_MANIFEST_DIR")))
         .args(args)
         .env("BESTIX_ENV_FILE", env_file)
         .output()
@@ -27,7 +31,22 @@ const ENV: &str =
 
 #[test]
 fn settings_accepts_exactly_the_proxy_lists_the_service_accepts() {
-    let env_file = scratch("proxies").join(".env");
+    proxy_lists("deploy/compose/settings.sh", None, "proxies");
+}
+
+/// The Swarm script needs bash 4.4 or newer; macOS ships 3.2.
+#[test]
+fn swarm_settings_accepts_exactly_the_proxy_lists_the_service_accepts() {
+    proxy_lists("deploy/swarm/settings.sh", Some("--env"), "swarm-proxies");
+}
+
+fn proxy_lists(script: &str, env_option: Option<&str>, name: &str) {
+    let env = if script.contains("swarm") {
+        format!("{ENV}DB_HOST=db.example.test\n")
+    } else {
+        ENV.to_string()
+    };
+    let env_file = scratch(name).join(".env");
     let lists = [
         "",
         "192.0.2.1",
@@ -66,25 +85,27 @@ fn settings_accepts_exactly_the_proxy_lists_the_service_accepts() {
         "::192.0.2.300",
         "192.0.2.1;192.0.2.2",
     ];
+    let run = |args: &[&str]| {
+        let path = env_file.to_str().unwrap();
+        let option: Vec<&str> = env_option.iter().flat_map(|o| [*o, path]).collect();
+        settings_of(script, &env_file, &[&option[..], args].concat())
+    };
     let mut wrong = Vec::new();
     for list in lists {
         let service = TrustedProxies::parse(list).is_ok();
-        std::fs::write(&env_file, ENV).unwrap();
-        let set = settings(
-            &env_file,
-            &["--set", &format!("BESTIX_TRUSTED_PROXIES={list}")],
-        );
+        std::fs::write(&env_file, &env).unwrap();
+        let set = run(&["--set", &format!("BESTIX_TRUSTED_PROXIES={list}")]);
         let saved = std::fs::read_to_string(&env_file).unwrap();
-        if set.status.success() != service || (!service && saved != ENV) {
+        if set.status.success() != service || (!service && saved != env) {
             wrong.push(format!("--set {list:?}: service accepts = {service}"));
         }
         // Edited by hand: --check has to judge the file the same way.
         std::fs::write(
             &env_file,
-            ENV.replace("PROXIES=", &format!("PROXIES={list}")),
+            env.replace("PROXIES=", &format!("PROXIES={list}")),
         )
         .unwrap();
-        if settings(&env_file, &["--check"]).status.success() != service {
+        if run(&["--check"]).status.success() != service {
             wrong.push(format!("--check {list:?}: service accepts = {service}"));
         }
     }

@@ -186,6 +186,20 @@ und „Schon abgerissen“ (Einlass), Zahlung zuordnen, Plätze, Stornieren, Lis
 Drucker beim Laden, wandernde Menü-Markierung, Knopf-Perforation, Fenster, Meldung, Schalter, Feldprüfung,
 Auswahlliste, Karte auflegen und das Zeichen für Hell/Dunkel.
 
+## 2026-12-24 · Deploy zusätzlich mit Docker Swarm nach Todolinos Vorlage
+Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Lino gibt für alle Server-Projekte
+Todolinos `deploy`-Ordner vor (Karte F6B7A3E9). `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
+von Turaco) und auf Bestix angepasst: externe MariaDB ohne TLS, Secrets `db_password` und `data_key`. Der
+Compose-Weg für einen Server bleibt, damit bestehende Installationen weiterlaufen. OAuth ist nicht Teil davon.
+
+## 2026-12-24 · Image-Tags `sha-<Commit>`, `latest` und Releases
+Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
+`:1.2`. `deploy/compose/update.sh` nimmt `sha-…` und für ältere Images den Commit allein.
+
+## 2026-12-24 · Begründete Abweichungen von der Prüfung
+Die Begründungen stehen an der Stelle, die sie betreffen (vor allem `deploy/swarm/stack.yaml`).
+Abweichung ADR: die Entscheidungen stehen in dieser Datei; ein Ordner docs/adr/ wäre eine zweite Ablage.
+
 ## 2026-12-24 · Bewegung: zweiter Teil
 Vorlage ist der Elementkatalog `bestix.html`. Gebaut: Drucker beim Laden (ab einer halben Sekunde; er ersetzt die
 grauen Balken, die Platzhalter in Kartenform bleiben), wandernde Menü-Markierung, Perforation und Antwort auf
