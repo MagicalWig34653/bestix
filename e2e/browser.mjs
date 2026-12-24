@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { checkMotion } from './motion.mjs';
 
 const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`);
 const { chromium } = require('playwright');
@@ -634,6 +635,8 @@ for (const width of [320, 390]) {
   assert.deepEqual(misfits, [], `${width}px`);
 }
 await elsewhere.context().close();
+
+await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, shots: SHOTS, problems });
 
 // Past events: below the coming ones, marked as over, no longer shown as on sale.
 const addEvent = async (name, start, publish) => {

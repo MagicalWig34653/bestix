@@ -200,6 +200,15 @@ Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein
 Die Begründungen stehen an der Stelle, die sie betreffen (vor allem `deploy/swarm/stack.yaml`).
 Abweichung ADR: die Entscheidungen stehen in dieser Datei; ein Ordner docs/adr/ wäre eine zweite Ablage.
 
+## 2026-12-24 · Bewegung: zweiter Teil
+Vorlage ist der Elementkatalog `bestix.html`. Gebaut: Drucker beim Laden (ab einer halben Sekunde; er legt sich auf
+die Platzhalter in Inhaltsform, damit nichts springt), wandernde Menü-Markierung, Perforation und Antwort auf
+Knöpfen, die warten lassen, Fenster aus dem Knopf und zurück, Meldung, Schalter, Feldprüfung, Auswahlliste, Karte
+auflegen beim Wechsel der Veranstaltung, Zeichen für Hell und Dunkel. „Gesperrt“ bei einer Person ist als einzige
+Ein/Aus-Einstellung jetzt ein Schalter; Häkchen bleiben, wo mehrere Dinge gewählt oder Zustimmungen gegeben
+werden. Die Auswahlliste rollt nur in Browsern, die eigene Listen gestalten lassen, sonst bleibt die des Geräts.
+Weiter offen, weil die Ansicht fehlt: Abreißen, „Schon abgerissen“, Zahlung zuordnen, Plätze, Stornieren, Liste
+filtern.
 
 ## 2026-12-24 · Vergangene Veranstaltungen: unten und als „Vorbei“
 Die Liste (Oberfläche und `events_list`) zeigt kommende zuerst (nächste oben), darunter vergangene (letzte oben) mit

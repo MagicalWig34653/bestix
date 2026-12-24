@@ -60,7 +60,7 @@
       <Field id="new-password" label="Neues Passwort" type="password" autocomplete="new-password" help="Mindestens 10 Zeichen." bind:value={password} />
       <Field id="repeat-password" label="Noch einmal" type="password" autocomplete="new-password" bind:value={repeat} />
       {#if error}<Notice kind="error">{error}</Notice>{/if}
-      <Button type="submit" class="min-h-11" disabled={busy}>Passwort speichern</Button>
+      <Button type="submit" class="min-h-11" disabled={busy} {busy} failed={!!error}>Passwort speichern</Button>
     </form>
   {:else}
     <Loading rows={2} />

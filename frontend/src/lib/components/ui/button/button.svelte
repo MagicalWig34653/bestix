@@ -54,6 +54,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   let {
     class: className,
     variant = 'default',
@@ -63,8 +64,29 @@
     type = 'button',
     disabled,
     children,
+    busy = false,
+    failed = false,
+    done = '',
     ...restProps
-  }: ButtonProps = $props();
+  }: ButtonProps & { busy?: boolean; failed?: boolean; done?: string } = $props();
+
+  // A button that takes time prints its answer over the label when it is through.
+  let answer = $state('');
+  let working = false;
+  $effect(() => {
+    if (busy) {
+      working = true;
+      answer = '';
+    } else if (working) {
+      working = false;
+      answer = untrack(() => (failed ? 'Fehler' : done));
+    }
+  });
+  $effect(() => {
+    if (!answer) return;
+    const timer = setTimeout(() => (answer = ''), 900);
+    return () => clearTimeout(timer);
+  });
 </script>
 
 {#if href}
@@ -87,6 +109,8 @@
     class={cn(buttonVariants({ variant, size }), className)}
     {type}
     {disabled}
+    aria-busy={busy || undefined}
+    data-answer={answer || undefined}
     {...restProps}
   >
     {@render children?.()}
