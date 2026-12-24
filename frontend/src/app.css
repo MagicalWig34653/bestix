@@ -506,21 +506,9 @@ a.tw:hover {
   outline-offset: 3px;
 }
 
-/* The chosen area in the side bar is notched like a ticket. */
-@media (min-width: 768px) {
-  .nav-notch[aria-current='page'] {
-    -webkit-mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
-    mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
-  }
-  .nav-notch[aria-current='page']:focus-visible {
-    -webkit-mask: none;
-    mask: none;
-  }
-}
-
 /* Motion of the element catalog, second part. Reduced motion shows only the result. */
 
-/* The chosen mark of a menu lies behind its entry, so that it can travel on its own. */
+/* The chosen area in the side bar is notched like a ticket. The mark of a menu lies behind its entry, so that it can travel on its own. */
 .menu [aria-current] {
   position: relative;
   z-index: 0;
