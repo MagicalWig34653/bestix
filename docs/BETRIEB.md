@@ -103,6 +103,7 @@ erzeugten Datenschlüssel zeigt es **einmal**: sofort getrennt von den Sicherung
 
 | Aufgabe | Befehl |
 |---|---|
+| Neue Betriebsskripte holen (vor einem Update) | `git pull` |
 | Neuen Stand ausrollen | `deploy/swarm/update.sh` (bestimmter Stand: `--tag sha-<Commit>`) |
 | Zurück zum vorherigen Stand | `deploy/swarm/update.sh --tag <vorheriger Tag>` |
 | Einstellungen ändern | `deploy/swarm/settings.sh` (danach „Anwenden“) |
