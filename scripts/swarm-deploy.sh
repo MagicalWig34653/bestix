@@ -14,7 +14,7 @@ if [[ -n "${BESTIX_DEPLOY_LOCK_TOKEN:-}" ]]; then
     exit 2
   fi
 elif ! lock_acquire swarm-deploy.sh "${BESTIX_IMAGE_TAG:-edge}"; then
-  if lock_read; then lock_report >&2; else echo "Deploy-Sperre $lock konnte nicht angelegt werden: $LOCK_ERR" >&2; fi
+  if lock_read; then lock_report "" >&2; else echo "Deploy-Sperre $lock konnte nicht angelegt werden: $LOCK_ERR" >&2; fi
   exit 1
 fi
 migration_running=0
@@ -65,9 +65,10 @@ else
   carried=" $(docker service inspect --format '{{range .Spec.TaskTemplate.ContainerSpec.Secrets}}{{.SecretName}} {{end}}' "${STACK}_migrate" 2>/dev/null || true)"
   # After a password rotation the migration must log in with the new secret before the stack is deployed.
   if [[ "$carried" != *" $secret "* ]]; then
-    old=$(docker service inspect --format '{{range .Spec.TaskTemplate.ContainerSpec.Secrets}}{{.SecretName}} {{end}}' "${STACK}_migrate" 2>/dev/null || true)
+    # Only the old database password goes; the data key stays mounted.
+    old=$(docker service inspect --format '{{range .Spec.TaskTemplate.ContainerSpec.Secrets}}{{.File.Name}}={{.SecretName}} {{end}}' "${STACK}_migrate" 2>/dev/null || true)
     args=()
-    for name in $old; do args+=(--secret-rm "$name"); done
+    for entry in $old; do [[ "$entry" != db_password=* ]] || args+=(--secret-rm "${entry#*=}"); done
     docker service update --detach ${args[@]+"${args[@]}"} --secret-add "source=$secret,target=db_password" "${STACK}_migrate" >/dev/null
   fi
 fi

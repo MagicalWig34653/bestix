@@ -183,7 +183,7 @@ if [ "$DRY" = 0 ]; then
     active) [ "$(docker info --format '{{.Swarm.ControlAvailable}}')" = true ] || die "dieser Knoten ist ein Swarm-Worker; auf einem Manager ausführen" ;;
     inactive)
       if [ "$SWARM_INIT" = 0 ]; then
-        [ "$NONINTERACTIVE" = 0 ] && [ -t 0 ] || die "kein aktiver Swarm; mit --swarm-init erlauben"
+        if [ "$NONINTERACTIVE" = 1 ] || [ ! -t 0 ]; then die "kein aktiver Swarm; mit --swarm-init erlauben"; fi
         printf "Docker Swarm ist nicht aktiv. Jetzt 'docker swarm init' ausführen? [j/N] "; read -r a
         case "$a" in j|J|y|Y) ;; *) die "ohne Swarm kein Deploy" ;; esac
       fi
