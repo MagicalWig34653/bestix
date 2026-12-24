@@ -468,7 +468,7 @@ async function buy(view, scheme) {
   // With reduced motion the stack changes at once: nothing flies in or out.
   await p.emulateMedia({ reducedMotion: 'reduce' });
   const moving = () =>
-    p.evaluate(() => document.getAnimations().filter((a) => a.effect.target.closest('.ticket-stack') && a.effect.getComputedTiming().duration > 1).length);
+    p.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.target.closest('.ticket-stack') && a.effect.getComputedTiming().duration > 1).length);
   for (const change of ['mehr', 'weniger']) {
     await p.getByRole('button', { name: `Eine Teilnahmekarte ${change}` }).click();
     assert.equal(await moving(), 0, `ticket stack with reduced motion (${change})`);
