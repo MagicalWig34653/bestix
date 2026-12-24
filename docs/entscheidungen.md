@@ -238,3 +238,8 @@ gleich benannten Felder und springt zum späteren, auch aus dem Dialog „Veröf
 `accounts::clean_name(name, Grenze)` prüft alle Namen (Personen 100, Gruppen und Zugänge 64, Passkeys 100,
 Veranstalter 100, System 60); die Meldung nennt die Grenze, die gilt. Vorher gab es drei Prüfungen, und die
 gemeinsame Meldung nannte „100 Zeichen, Gruppen 64“ auch dort, wo 64 galt.
+
+## 2026-12-24 · Vorbei auch auf der Seite der Veranstaltung
+Die Seite einer vergangenen Veranstaltung (und `event_read`, Feld `past`) sagt „Vorbei“ wie die Liste: statt
+„Veröffentlicht“, ohne Link in den Shop und ohne Hinweise, was dem Shop noch fehlt; auf der Karte steht „Vorbei“ statt
+der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum verschieben kann.

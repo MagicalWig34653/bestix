@@ -119,6 +119,7 @@ export interface EventDetail {
   starts_at: string;
   location: string;
   status: 'draft' | 'published';
+  past: boolean;
   max_per_order: number;
   summary: string;
   description: string;

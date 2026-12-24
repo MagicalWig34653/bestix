@@ -1223,7 +1223,19 @@ async fn coming_events_are_listed_first_and_past_ones_are_marked_in_web_and_assi
         .tool(&token, "events_list", json!({"organizer_id": 1}))
         .await;
     assert!(ok, "{out}");
-    check(&serde_json::from_str(&out).unwrap());
+    let list: Value = serde_json::from_str(&out).unwrap();
+    check(&list);
+
+    // One event says the same as the list, in web and assistant.
+    for row in list.as_array().unwrap() {
+        let id = row["id"].as_u64().unwrap();
+        let one = a.get(&format!("/api/events/{id}")).await.1;
+        assert_eq!(one["past"], row["past"], "{one}");
+        let (ok, out) = s.tool(&token, "event_read", json!({"id": id})).await;
+        assert!(ok, "{out}");
+        let one: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(one["past"], row["past"], "{one}");
+    }
 }
 
 #[tokio::test]
