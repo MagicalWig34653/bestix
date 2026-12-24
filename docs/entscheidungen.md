@@ -200,3 +200,9 @@ Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein
 Die Begründungen stehen an der Stelle, die sie betreffen (vor allem `deploy/swarm/stack.yaml`).
 Abweichung ADR: die Entscheidungen stehen in dieser Datei; ein Ordner docs/adr/ wäre eine zweite Ablage.
 
+
+## 2026-12-24 · Vergangene Veranstaltungen: unten und als „Vorbei“
+Die Liste (Oberfläche und `events_list`) zeigt kommende zuerst (nächste oben), darunter vergangene (letzte oben) mit
+„Vorbei“, ungelocht, weil nicht mehr im Verkauf. Vorbei ist eine Veranstaltung nach ihrem Ende, ohne Ende erst nach
+dem Tag des Beginns: Der Shop verkauft schon ab Beginn nicht mehr, aber am Veranstaltungstag soll sie beim
+Veranstalter nicht als vorbei stehen.
