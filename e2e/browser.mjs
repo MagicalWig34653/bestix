@@ -465,6 +465,17 @@ async function buy(view, scheme) {
   // Every chosen place lies there as a ticket, not holed before it is paid.
   const stack = p.getByRole('group', { name: 'Ihre Karten' });
   assert.equal(await stack.locator('[data-ticket] [data-punch="open"]').count(), 2);
+  // With reduced motion the stack changes at once: nothing flies in or out.
+  // Cards from the clicks above may still be flying.
+  await p.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running' && a.effect.target.closest('.ticket-stack')));
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  const moving = () =>
+    p.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.target.closest('.ticket-stack') && a.effect.getComputedTiming().duration > 1).length);
+  for (const change of ['mehr', 'weniger']) {
+    await p.getByRole('button', { name: `Eine Teilnahmekarte ${change}` }).click();
+    assert.equal(await moving(), 0, `ticket stack with reduced motion (${change})`);
+  }
+  await p.emulateMedia({ reducedMotion: null });
   assert.equal(await p.locator('[aria-current="step"]').innerText(), 'Karten');
   await shopShot(p, `shop-event-${suffix}`);
   await p.getByRole('button', { name: 'Weiter' }).click();
