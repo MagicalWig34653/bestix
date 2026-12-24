@@ -620,10 +620,10 @@ button[data-answer='Fehler'] {
 [data-slot='dialog-content'] {
   transform-origin: 0 0;
 }
-[data-slot='dialog-content'][data-open] {
+[data-slot='dialog-content'][data-state='open'] {
   animation: window-open 0.32s cubic-bezier(0.2, 0.85, 0.25, 1);
 }
-[data-slot='dialog-content'][data-closed] {
+[data-slot='dialog-content'][data-state='closed'] {
   animation: window-close 0.22s cubic-bezier(0.4, 0, 0.5, 1) forwards;
 }
 @keyframes window-open {
@@ -641,6 +641,19 @@ button[data-answer='Fehler'] {
     clip-path: inset(0 var(--clip-x, 0) var(--clip-y, 0) var(--clip-x, 0) round 12px);
     opacity: 0;
   }
+}
+
+[data-slot='dialog-overlay'][data-state='open'] {
+  animation: fade-in 0.2s linear;
+}
+[data-slot='dialog-overlay'][data-state='closed'] {
+  animation: fade-out 0.22s linear forwards;
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes fade-out {
+  to { opacity: 0; }
 }
 
 /* A message slides up. */
@@ -754,8 +767,8 @@ button[data-answer='Fehler'] {
   button[data-answer],
   button[data-answer]::after,
   .printer i,
-  [data-slot='dialog-content'][data-open],
-  [data-slot='dialog-content'][data-closed],
+  [data-slot='dialog-content'][data-state='open'],
+  [data-slot='dialog-content'][data-state='closed'],
   [data-slot='dialog-overlay'],
   [data-notice],
   .lay-down,
