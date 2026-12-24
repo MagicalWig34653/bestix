@@ -33,6 +33,7 @@
   // svelte-ignore state_referenced_locally
   let saved = $state(id);
   let status = $state<'draft' | 'published'>('draft');
+  let past = $state(false);
   let name = $state('');
   let startsAt = $state('');
   let location_ = $state('');
@@ -90,6 +91,7 @@
     }
     const event = await api<EventDetail>(`/events/${id}`);
     status = event.status;
+    past = event.past;
     name = event.name;
     startsAt = event.starts_at;
     location_ = event.location;
@@ -103,7 +105,8 @@
     rows = event.ticket_types.map((t) =>
       row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? '', t.description),
     );
-    if (status === 'published') warnings = await shopWarnings(event.ticket_types.some((t) => t.price_cents > 0));
+    // An event that is over sells nothing, so nothing is missing for its shop.
+    if (status === 'published' && !past) warnings = await shopWarnings(event.ticket_types.some((t) => t.price_cents > 0));
     return true;
   }
 
@@ -150,6 +153,8 @@
     try {
       await save();
       message = 'Als Entwurf gespeichert.';
+      // The date may have moved; if this read fails the page keeps what it knew.
+      past = await api<EventDetail>(`/events/${saved}`).then((e) => e.past, () => past);
     } catch (e) {
       if (reject(e, 'Nicht gespeichert.')) await showRejected();
       else error = (e as Error).message;
@@ -212,7 +217,9 @@
         {[formatStart(startsAt), location_.trim()].filter(Boolean).join(' · ') || 'Datum und Ort'}
       </p>
     {/snippet}
-    {#snippet stub()}<Punch shape={punch} on class="pu-large" />{/snippet}
+    {#snippet stub()}
+      {#if past}<b class="print stub-word">Vorbei</b>{:else}<Punch shape={punch} on class="pu-large" />{/if}
+    {/snippet}
   </Ticket>
   </div>
 {/snippet}
@@ -220,7 +227,15 @@
 <Page {title} intro={id === null ? 'Vier Angaben genügen. Alles andere kann warten.' : ''}>
   <Load {load}>
     {#snippet children()}
-      {#if status === 'published'}
+      {#if past}
+        <Notice kind="warning" title="Vorbei" class="mb-4">
+          {status === 'published'
+            ? 'Diese Veranstaltung wird nicht mehr verkauft.'
+            : editable
+              ? 'Der Termin liegt in der Vergangenheit. Zum Veröffentlichen wählen Sie ein neues Datum.'
+              : 'Der Termin liegt in der Vergangenheit.'}
+        </Notice>
+      {:else if status === 'published'}
         {#each warnings as warning (warning)}
           <Notice kind="warning" class="mb-4">{warning}</Notice>
         {/each}
