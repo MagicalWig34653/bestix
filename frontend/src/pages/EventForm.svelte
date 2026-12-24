@@ -59,7 +59,8 @@
   function nameError(ticket: Row) {
     if (twins.length < 2 || !twins.includes(ticket)) return '';
     const others = twins.filter((r) => r !== ticket).map((r) => rows.indexOf(r) + 1);
-    return `Kartenart ${others.join(' und ')} ${others.length === 1 ? 'heißt' : 'heißen'} ebenfalls „${ticket.name.trim()}“. Bitte geben Sie jeder einen eigenen Namen.`;
+    const subject = others.length === 1 ? `Kartenart ${others[0]} heißt` : `Die Kartenarten ${others.join(' und ')} heißen`;
+    return `${subject} ebenfalls „${ticket.name.trim()}“. Bitte geben Sie jeder einen eigenen Namen.`;
   }
 
   /** Marks the field the service rejected and says so next to the buttons; false for other errors. */
