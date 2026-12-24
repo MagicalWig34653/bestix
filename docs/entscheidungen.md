@@ -209,3 +209,9 @@ Ein/Aus-Einstellung jetzt ein Schalter; Häkchen bleiben, wo mehrere Dinge gewä
 werden. Die Auswahlliste rollt nur in Browsern, die eigene Listen gestalten lassen, sonst bleibt die des Geräts.
 Weiter offen, weil die Ansicht fehlt: Abreißen, „Schon abgerissen“, Zahlung zuordnen, Plätze, Stornieren, Liste
 filtern.
+
+## 2026-12-24 · Vergangene Veranstaltungen: unten und als „Vorbei“
+Die Liste (Oberfläche und `events_list`) zeigt kommende zuerst (nächste oben), darunter vergangene (letzte oben) mit
+„Vorbei“, ungelocht, weil nicht mehr im Verkauf. Vorbei ist eine Veranstaltung nach ihrem Ende, ohne Ende erst nach
+dem Tag des Beginns: Der Shop verkauft schon ab Beginn nicht mehr, aber am Veranstaltungstag soll sie beim
+Veranstalter nicht als vorbei stehen.
