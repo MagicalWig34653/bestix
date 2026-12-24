@@ -258,3 +258,8 @@ Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat p
 Wer den Link einlöst, fängt sauber an: Sitzungen, Passkeys und Zugangsschlüssel sind weg. Das steht auf der Seite
 zum Festlegen des Passworts und unter „Assistent“. Einen neuen Zugangsschlüssel gibt es wie einen Passkey nur mit
 dem eigenen Passwort.
+
+## 2026-12-25 · Bestellungen je Adresse: erst eintragen, dann zählen
+Wie bei der Anmeldebremse, damit die Grenze auch bei gleichzeitigen Bestellungen und mehreren Replicas gilt. Eine
+abgelehnte Bestellung wird wieder ausgetragen und zählt nicht. Treffen mehrere genau an der Grenze zusammen, können
+alle abgelehnt werden, obwohl noch eine Platz hätte; ein neuer Versuch geht dann.
