@@ -4,6 +4,7 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import { cn, type WithoutChildrenOrChild } from '$lib/utils.js';
   import * as Dialog from './index.js';
+  import { growFromOpener } from '$lib/motion';
   import DialogPortal from './dialog-portal.svelte';
   import type { Snippet } from 'svelte';
   import type { ComponentProps } from 'svelte';
@@ -20,6 +21,11 @@
     children: Snippet;
     showCloseButton?: boolean;
   } = $props();
+
+  // Measured before the first paint: the window starts at the button that opened it.
+  $effect(() => {
+    if (ref) growFromOpener(ref);
+  });
 </script>
 
 <DialogPortal {...portalProps}>
@@ -28,7 +34,7 @@
     bind:ref
     data-slot="dialog-content"
     class={cn(
-      'glass text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 ring-foreground/10 grid max-w-[calc(100%_-_2rem)] gap-4 rounded-xl p-4 text-sm ring-1 duration-100 sm:max-w-sm fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none',
+      'glass text-popover-foreground ring-foreground/10 grid max-w-[calc(100%_-_2rem)] gap-4 rounded-xl p-4 text-sm ring-1 sm:max-w-sm fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none',
       className,
     )}
     {...restProps}

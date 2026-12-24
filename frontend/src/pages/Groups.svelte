@@ -100,7 +100,7 @@
         {#if !editing && organizers.length > 1}
           <div class="flex flex-col gap-1.5">
             <Label for="group-scope">Gilt für</Label>
-            <select id="group-scope" class="min-h-11 rounded-lg border border-input bg-card px-3 text-foreground" bind:value={scope}>
+            <select id="group-scope" class="pick-list min-h-11 rounded-lg border border-input bg-card px-3 text-foreground" bind:value={scope}>
               <option value={0}>alle Veranstalter</option>
               {#each organizers as o (o.id)}<option value={o.id}>nur {o.name}</option>{/each}
             </select>
