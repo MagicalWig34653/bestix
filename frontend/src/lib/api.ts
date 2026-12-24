@@ -103,6 +103,7 @@ export interface EventSummary {
   starts_at: string;
   location: string;
   status: 'draft' | 'published';
+  past: boolean;
   sold: number;
   capacity: number | null;
 }

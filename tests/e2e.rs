@@ -1026,6 +1026,65 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
 
 /// Invites a person into the given groups and signs them in.
 #[tokio::test]
+async fn coming_events_are_listed_first_and_past_ones_are_marked_in_web_and_assistant() {
+    let s = start().await;
+    let a = s.admin().await;
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    // Name, start, end. Past events are moved there afterwards: they cannot be published with a past date.
+    for (name, starts_at, ends_at) in [
+        ("Older", "2001-01-01T09:00", ""),
+        ("Later", "2099-09-18T09:00", ""),
+        ("Recent", "2002-01-01T09:00", "2002-01-01T17:00"),
+        ("Running", "2003-01-01T09:00", "2099-01-01T09:00"),
+        ("Sooner", "2098-01-01T09:00", ""),
+    ] {
+        let mut event = fachtag(1);
+        event["name"] = json!(name);
+        event["starts_at"] = json!(starts_at);
+        event["ends_at"] = json!(ends_at);
+        let (code, body) = a.call(Method::POST, "/api/events", event).await;
+        assert_eq!(code, 201, "{body}");
+    }
+    // Started today and without an end: not over before the day is.
+    sqlx::query("UPDATE events SET starts_at = DATE(UTC_TIMESTAMP() + INTERVAL 1 HOUR) WHERE name = 'Sooner'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+
+    let check = |list: &Value| {
+        let rows: Vec<(&str, bool)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["name"].as_str().unwrap(), e["past"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Running", false),
+                ("Sooner", false),
+                ("Later", false),
+                ("Recent", true),
+                ("Older", true),
+            ]
+        );
+    };
+    check(&a.get("/api/events?organizer=1").await.1);
+    let token = a
+        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (ok, out) = s
+        .tool(&token, "events_list", json!({"organizer_id": 1}))
+        .await;
+    assert!(ok, "{out}");
+    check(&serde_json::from_str(&out).unwrap());
+}
+
+#[tokio::test]
 async fn each_event_has_its_own_paper_and_punch_everywhere() {
     let s = start().await;
     let a = s.admin().await;
