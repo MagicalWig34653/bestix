@@ -801,11 +801,11 @@ for (const view of VIEWS) {
   await p.route('**/api/organizers/*/shop', (r) => (r.request().method() === 'GET' ? r.abort() : r.continue()));
   await p.getByRole('button', { name: 'Speichern', exact: true }).click();
   await p.getByText('Gespeichert.', { exact: true }).waitFor();
-  const stale = p.getByText('Die Seite konnte den Stand danach nicht neu laden.');
+  const stale = p.getByText('Ihre Angaben sind gespeichert. Die Seite ließ sich danach nicht neu laden');
   await stale.waitFor();
   assert.equal(await p.getByRole('alert').count(), 0);
   assert.equal(await p.getByRole('button', { name: 'Fehler' }).count(), 0);
-  await stale.scrollIntoViewIfNeeded();
+  await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await shot(p, `settings-saved-not-reloaded-${view.name}-light`);
   await p.context().close();
 }
