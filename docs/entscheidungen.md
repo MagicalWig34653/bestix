@@ -243,3 +243,8 @@ gemeinsame Meldung nannte „100 Zeichen, Gruppen 64“ auch dort, wo 64 galt.
 Die Seite einer vergangenen Veranstaltung (und `event_read`, Feld `past`) sagt „Vorbei“ wie die Liste: statt
 „Veröffentlicht“, ohne Link in den Shop und ohne Hinweise, was dem Shop noch fehlt; auf der Karte steht „Vorbei“ statt
 der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum verschieben kann.
+
+## 2026-12-24 · Seiten und Rechteliste stehen je an einer Stelle
+`frontend/src/lib/app/pages.ts` nennt jede Seite der Verwaltung einmal (Adresse, Titel, Zeichen, Inhalt, wer sie
+öffnen darf); Menü und Seitenwahl lesen dieselbe Liste. Die Rechteliste für Gruppen baut `accounts::right_list`
+für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinanderlaufen.

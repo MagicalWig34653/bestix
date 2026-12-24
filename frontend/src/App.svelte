@@ -2,29 +2,12 @@
   import { Button } from '$lib/components/ui/button';
   import Notice from '$lib/app/Notice.svelte';
   import Shell from '$lib/app/Shell.svelte';
+  import { overview, pages } from '$lib/app/pages';
   import { app } from '$lib/app/state.svelte';
-  import Account from './pages/Account.svelte';
-  import Assistant from './pages/Assistant.svelte';
   import EventForm from './pages/EventForm.svelte';
-  import Events from './pages/Events.svelte';
-  import Groups from './pages/Groups.svelte';
   import Login from './pages/Login.svelte';
-  import Overview from './pages/Overview.svelte';
-  import People from './pages/People.svelte';
-  import SettingsPage from './pages/Settings.svelte';
   import SetPassword from './pages/SetPassword.svelte';
   import Shop from './shop/Shop.svelte';
-
-  const pages = {
-    '/': Overview,
-    '/events': Events,
-    '/people': People,
-    '/groups': Groups,
-    '/assistant': Assistant,
-    '/settings': SettingsPage,
-    '/account': Account,
-  } as const;
-  const needs: Record<string, string> = { '/people': 'users.manage', '/groups': 'users.manage', '/settings': 'settings.manage' };
 
   let ready = $state(false);
   let error = $state('');
@@ -52,10 +35,11 @@
   const linkToken = $derived(app.route.startsWith('/set-password/') ? app.route.slice('/set-password/'.length) : '');
   // "new" or the number of an event.
   const eventId = $derived(app.route.match(/^\/events\/(new|\d+)$/)?.[1] ?? '');
-  const allowed = $derived(
-    eventId === 'new' ? app.may('events.manage') : eventId || app.route === '/events' ? app.organizer !== null : !needs[app.route] || app.can(needs[app.route]),
-  );
-  const Current = $derived(pages[app.route as keyof typeof pages] ?? Overview);
+  // Any other address shows the overview.
+  const page = $derived(pages.find((p) => p.route === app.route) ?? overview);
+  // One event lives under the list of events.
+  const allowed = $derived(eventId === 'new' ? app.may('events.manage') : eventId ? app.organizer !== null : page.open());
+  const Current = $derived(page.component);
 </script>
 
 {#if error}

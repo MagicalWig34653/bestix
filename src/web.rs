@@ -500,11 +500,7 @@ async fn groups(State(app): Shared, s: Signed) -> Answer {
 }
 
 async fn rights(_: Signed) -> Json<Value> {
-    let all: Vec<Value> = accounts::RIGHTS
-        .iter()
-        .map(|(id, label)| json!({"id": id, "label": label, "organizer": accounts::ORGANIZER_RIGHTS.contains(id)}))
-        .collect();
-    Json(json!(all))
+    Json(accounts::right_list())
 }
 
 #[derive(Deserialize)]
