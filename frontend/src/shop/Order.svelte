@@ -68,7 +68,8 @@
             <div class="border-t pt-3">
               <p class="m-0 font-semibold break-words">{order.event.name}</p>
               <p class="m-0 text-sm text-muted-foreground">{formatStart(order.event.starts_at)} · {order.event.location}</p>
-              {#each order.items as item (item.name)}
+              <!-- Keyed by position: older events may have two ticket types of the same name. -->
+              {#each order.items as item, i (i)}
                 <div class="mt-1 flex justify-between gap-3">
                   <span class="min-w-0 break-words">{item.quantity} × {item.name}</span>
                   <span class="whitespace-nowrap tabular-nums">{formatPrice(item.quantity * item.unit_price_cents)}</span>

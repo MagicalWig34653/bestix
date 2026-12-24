@@ -222,3 +222,9 @@ Transaktion. Schlägt eine Regel an, ist nichts gespeichert; die Antwort nennt F
 zeigt den Satz am Feld und setzt den Fokus dorthin. Die Einzelwege `PUT /api/organizers/{id}` und `…/shop` sind
 entfallen. Die MCP-Werkzeuge bleiben je eine Änderung und damit schon ganz oder gar nicht.
 Grund: Vorher wurden die Namen gespeichert, obwohl die IBAN abgelehnt wurde.
+
+## 2026-12-24 · Kartenarten einer Veranstaltung heißen verschieden
+Zwei gleich benannte Arten kann beim Bestellen niemand auseinanderhalten, und die Bestellseite brach daran ab.
+`events::clean` lehnt sie beim Speichern ab (Oberfläche und MCP), Groß-/Kleinschreibung und Leerzeichen am Rand
+zählen nicht als Unterschied. Keine Datenbankregel: Bestehende Veranstaltungen mit doppelten Namen bleiben
+bestellbar, die Bestellseite führt die Positionen deshalb nach ihrer Reihenfolge.

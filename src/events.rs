@@ -247,7 +247,17 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
             )?;
             Ok((name, t.price_cents, t.capacity, description))
         })
-        .collect::<Result<_>>()?;
+        .collect::<Result<Vec<_>>>()?;
+    // Buyers tell ticket types apart by their name, so case alone is no difference.
+    let mut names = std::collections::HashSet::new();
+    if !ticket_types
+        .iter()
+        .all(|t| names.insert(t.0.to_lowercase()))
+    {
+        return Err(Error::Invalid(
+            "Zwei Kartenarten heißen gleich. Bitte geben Sie jeder einen eigenen Namen.",
+        ));
+    }
     Ok(Clean {
         name,
         starts_at,
