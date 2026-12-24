@@ -7,7 +7,7 @@ use crate::accounts::{
 };
 use crate::error::{Error, Result};
 use serde::Serialize;
-use sqlx::{MySqlPool, Row};
+use sqlx::{MySqlConnection, MySqlPool, Row};
 
 /// Standard roles (names are shown to people, hence German). The same as in migration 0002.
 const ROLES: &[(&str, &[&str])] = &[
@@ -95,20 +95,20 @@ pub async fn visible(db: &MySqlPool, actor: &Actor) -> Result<Vec<Organizer>> {
     Ok(out)
 }
 
-pub async fn rename(db: &MySqlPool, actor: &Actor, id: u64, name: &str) -> Result<()> {
+pub async fn rename(db: &mut MySqlConnection, actor: &Actor, id: u64, name: &str) -> Result<()> {
     actor.require(SETTINGS_MANAGE)?;
-    let name = clean_name(name)?;
+    let name = clean_name(name).map_err(|e| e.at("name"))?;
     let exists: Option<u64> = sqlx::query_scalar("SELECT id FROM organizers WHERE id = ?")
         .bind(id)
-        .fetch_optional(db)
+        .fetch_optional(&mut *db)
         .await?;
     exists.ok_or(Error::NotFound)?;
     sqlx::query("UPDATE organizers SET name = ? WHERE id = ?")
         .bind(name)
         .bind(id)
-        .execute(db)
+        .execute(&mut *db)
         .await
-        .map_err(taken)?;
+        .map_err(|e| taken(e).at("name"))?;
     Ok(())
 }
 

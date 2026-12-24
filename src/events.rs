@@ -85,6 +85,8 @@ pub struct Summary {
     pub starts_at: String,
     pub location: String,
     pub status: String,
+    /// Over: after the end, or without one after the day it started.
+    pub past: bool,
     /// Reserved and paid places.
     pub sold: i64,
     /// Places of all quotas; none if one of them is unlimited.
@@ -431,20 +433,23 @@ pub async fn publish(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
     Ok(())
 }
 
-/// The events of an organizer the actor may see, next ones first.
+/// The events of an organizer the actor may see: coming ones first (next one on top), then past ones (latest first).
 pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Vec<Summary>> {
     if actor.rights_within(organizer_id).is_empty() {
         return Err(Error::Forbidden(
             "Für diesen Veranstalter sind Sie nicht freigeschaltet.",
         ));
     }
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT e.id, e.name, DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i'), e.location, e.status, \
          CAST(COALESCE(SUM(q.used), 0) AS SIGNED), \
-         IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch \
+         IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch, \
+         CAST(COALESCE(e.ends_at, DATE(e.starts_at) + INTERVAL 1 DAY) <= ",
+        venue_now!(),
+        " AS SIGNED) AS past \
          FROM events e LEFT JOIN quotas q ON q.event_id = e.id WHERE e.organizer_id = ? \
-         GROUP BY e.id ORDER BY e.starts_at, e.id",
-    )
+         GROUP BY e.id ORDER BY past, IF(past, NULL, e.starts_at), e.starts_at DESC, e.id",
+    ))
     .bind(organizer_id)
     .fetch_all(db)
     .await?;
@@ -464,6 +469,7 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
             capacity: r.try_get(6)?,
             paper: r.try_get(7)?,
             punch: r.try_get(8)?,
+            past: r.try_get::<i64, _>(9)? != 0,
         });
     }
     Ok(out)

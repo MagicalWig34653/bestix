@@ -12,7 +12,7 @@ use crate::payments;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{MySqlPool, Row};
+use sqlx::{MySqlConnection, MySqlExecutor, MySqlPool, Row};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::Duration;
@@ -169,7 +169,7 @@ fn iban(value: &str) -> Result<String> {
     Ok(v)
 }
 
-async fn read_settings(db: &MySqlPool, id: u64) -> Result<Settings> {
+async fn read_settings(db: impl MySqlExecutor<'_>, id: u64) -> Result<Settings> {
     let r = sqlx::query(
         "SELECT COALESCE(shop_domain, ''), imprint_url, privacy_url, address, postal_code, city, tax_number, \
          iban, bic, contact_name, contact_phone, contact_email FROM organizers WHERE id = ?",
@@ -264,18 +264,20 @@ pub async fn settings_view(
 }
 
 pub async fn save_settings(
-    db: &MySqlPool,
+    db: &mut MySqlConnection,
     actor: &Actor,
     id: u64,
     public_url: &str,
     new: &Settings,
 ) -> Result<()> {
     actor.require(SETTINGS_MANAGE)?;
-    read_settings(db, id).await?;
-    let shop_domain = domain(&new.shop_domain, public_url)?;
-    let bic = line(&new.bic, 11)?.to_ascii_uppercase();
+    read_settings(&mut *db, id).await?;
+    let shop_domain = domain(&new.shop_domain, public_url).map_err(|e| e.at("shop_domain"))?;
+    let bic = line(&new.bic, 11)
+        .map_err(|e| e.at("bic"))?
+        .to_ascii_uppercase();
     if !bic.is_empty() && !matches!(bic.len(), 8 | 11) {
-        return Err(Error::Invalid("Die BIC hat 8 oder 11 Zeichen."));
+        return Err(Error::Invalid("Die BIC hat 8 oder 11 Zeichen.").at("bic"));
     }
     sqlx::query(
         "UPDATE organizers SET shop_domain = NULLIF(?, ''), imprint_url = ?, privacy_url = ?, address = ?, \
@@ -283,23 +285,24 @@ pub async fn save_settings(
          contact_email = ? WHERE id = ?",
     )
     .bind(shop_domain)
-    .bind(link(&new.imprint_url)?)
-    .bind(link(&new.privacy_url)?)
-    .bind(line(&new.address, 200)?)
-    .bind(line(&new.postal_code, 12)?)
-    .bind(line(&new.city, 100)?)
-    .bind(line(&new.tax_number, 64)?)
-    .bind(iban(&new.iban)?)
+    .bind(link(&new.imprint_url).map_err(|e| e.at("imprint_url"))?)
+    .bind(link(&new.privacy_url).map_err(|e| e.at("privacy_url"))?)
+    .bind(line(&new.address, 200).map_err(|e| e.at("address"))?)
+    .bind(line(&new.postal_code, 12).map_err(|e| e.at("postal_code"))?)
+    .bind(line(&new.city, 100).map_err(|e| e.at("city"))?)
+    .bind(line(&new.tax_number, 64).map_err(|e| e.at("tax_number"))?)
+    .bind(iban(&new.iban).map_err(|e| e.at("iban"))?)
     .bind(bic)
-    .bind(line(&new.contact_name, 100)?)
-    .bind(line(&new.contact_phone, 40)?)
-    .bind(line(&new.contact_email, 254)?)
+    .bind(line(&new.contact_name, 100).map_err(|e| e.at("contact_name"))?)
+    .bind(line(&new.contact_phone, 40).map_err(|e| e.at("contact_phone"))?)
+    .bind(line(&new.contact_email, 254).map_err(|e| e.at("contact_email"))?)
     .bind(id)
-    .execute(db)
+    .execute(&mut *db)
     .await
     .map_err(|e| match e.as_database_error() {
         Some(d) if d.is_unique_violation() => {
             Error::Invalid("Diese Domain gehört schon zu einem anderen Veranstalter.")
+                .at("shop_domain")
         }
         _ => e.into(),
     })?;

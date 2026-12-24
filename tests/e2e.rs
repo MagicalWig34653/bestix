@@ -263,6 +263,12 @@ impl Session {
     async fn get(&self, path: &str) -> (StatusCode, Value) {
         self.call(Method::GET, path, Value::Null).await
     }
+
+    /// Saves the first organizer's shop the way the settings page does.
+    async fn save_shop(&self, shop: Value) -> (StatusCode, Value) {
+        let body = json!({"organizers": [{"id": 1, "shop": shop}]});
+        self.call(Method::PUT, "/api/settings", body).await
+    }
 }
 
 fn token_in(text: &str) -> String {
@@ -414,6 +420,74 @@ async fn the_app_name_is_set_in_one_place() {
             .await
             .0,
         400
+    );
+}
+
+#[tokio::test]
+async fn settings_are_saved_completely_or_not_at_all() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter"]);
+    assert!(ok, "{out}");
+    let mut wrong = organizer_data();
+    wrong["iban"] = json!("DE02 1203 0000 0000 2020 52");
+    let body = json!({"app_name": "Kasse", "organizers": [
+        {"id": 1, "name": "Erster", "shop": organizer_data()},
+        {"id": 2, "name": "Neu", "shop": wrong},
+    ]});
+    let (code, v) = a.call(Method::PUT, "/api/settings", body.clone()).await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(
+        (&v["field"], &v["organizer"]),
+        (&json!("iban"), &json!(2)),
+        "{v}"
+    );
+    assert_eq!(a.get("/api/settings").await.1["app_name"], "Bestix");
+    assert_eq!(
+        a.get("/api/me").await.1["organizers"][0]["name"],
+        "Mein Veranstalter"
+    );
+    assert_eq!(a.get("/api/organizers/1/shop").await.1["iban"], "");
+
+    // A rule of the database (names are unique) undoes what was written before it as well.
+    let (code, v) = a
+        .call(
+            Method::PUT,
+            "/api/settings",
+            json!({"app_name": "Kasse", "organizers": [{"id": 2, "name": "Mein Veranstalter"}]}),
+        )
+        .await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(
+        (&v["field"], &v["organizer"]),
+        (&json!("name"), &json!(2)),
+        "{v}"
+    );
+    assert_eq!(a.get("/api/settings").await.1["app_name"], "Bestix");
+    let (_, v) = a
+        .call(Method::PUT, "/api/settings", json!({"app_name": " "}))
+        .await;
+    assert_eq!(v["field"], "app_name", "{v}");
+
+    let mut good = body;
+    good["organizers"][1]["shop"] = organizer_data();
+    // Two shops cannot state the same own domain.
+    good["organizers"][0]["shop"]["shop_domain"] = json!("shop.example.test");
+    good["organizers"][1]["shop"]["shop_domain"] = json!("shop.example.test");
+    let (code, v) = a.call(Method::PUT, "/api/settings", good.clone()).await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(
+        (&v["field"], &v["organizer"]),
+        (&json!("shop_domain"), &json!(2)),
+        "{v}"
+    );
+    good["organizers"][1]["shop"]["shop_domain"] = json!("");
+    let (code, v) = a.call(Method::PUT, "/api/settings", good).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(a.get("/api/settings").await.1["app_name"], "Kasse");
+    assert_eq!(
+        a.get("/api/organizers/2/shop").await.1["iban"],
+        "DE02120300000000202051"
     );
 }
 
@@ -1046,6 +1120,65 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
 
 /// Invites a person into the given groups and signs them in.
 #[tokio::test]
+async fn coming_events_are_listed_first_and_past_ones_are_marked_in_web_and_assistant() {
+    let s = start().await;
+    let a = s.admin().await;
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    // Name, start, end. Past events are moved there afterwards: they cannot be published with a past date.
+    for (name, starts_at, ends_at) in [
+        ("Older", "2001-01-01T09:00", ""),
+        ("Later", "2099-09-18T09:00", ""),
+        ("Recent", "2002-01-01T09:00", "2002-01-01T17:00"),
+        ("Running", "2003-01-01T09:00", "2099-01-01T09:00"),
+        ("Sooner", "2098-01-01T09:00", ""),
+    ] {
+        let mut event = fachtag(1);
+        event["name"] = json!(name);
+        event["starts_at"] = json!(starts_at);
+        event["ends_at"] = json!(ends_at);
+        let (code, body) = a.call(Method::POST, "/api/events", event).await;
+        assert_eq!(code, 201, "{body}");
+    }
+    // Started today and without an end: not over before the day is.
+    sqlx::query("UPDATE events SET starts_at = DATE(UTC_TIMESTAMP() + INTERVAL 1 HOUR) WHERE name = 'Sooner'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+
+    let check = |list: &Value| {
+        let rows: Vec<(&str, bool)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["name"].as_str().unwrap(), e["past"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Running", false),
+                ("Sooner", false),
+                ("Later", false),
+                ("Recent", true),
+                ("Older", true),
+            ]
+        );
+    };
+    check(&a.get("/api/events?organizer=1").await.1);
+    let token = a
+        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .await
+        .1["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (ok, out) = s
+        .tool(&token, "events_list", json!({"organizer_id": 1}))
+        .await;
+    assert!(ok, "{out}");
+    check(&serde_json::from_str(&out).unwrap());
+}
+
+#[tokio::test]
 async fn each_event_has_its_own_paper_and_punch_everywhere() {
     let s = start().await;
     let a = s.admin().await;
@@ -1097,8 +1230,7 @@ async fn each_event_has_its_own_paper_and_punch_everywhere() {
     assert!(ok && out.contains("rose") && out.contains("heart"), "{out}");
 
     // Buyers see the same paper on the start page, the event page and their order.
-    a.call(Method::PUT, "/api/organizers/1/shop", organizer_data())
-        .await;
+    a.save_shop(organizer_data()).await;
     assert_eq!(
         a.call(Method::POST, &format!("{path}/publish"), json!({}))
             .await
@@ -1211,7 +1343,11 @@ async fn roles_hold_only_within_their_organizer() {
     assert_eq!(reader.call(Method::POST, &publish, json!({})).await.0, 403);
     assert_eq!(
         reader
-            .call(Method::PUT, "/api/organizers/1", json!({"name": "X"}))
+            .call(
+                Method::PUT,
+                "/api/settings",
+                json!({"organizers": [{"id": 1, "name": "X"}]})
+            )
             .await
             .0,
         403
@@ -1633,9 +1769,7 @@ async fn a_guest_orders_tickets_and_sees_how_to_pay() {
     let (status, v) = order(&s, buyer(event, ticket, 1)).await;
     assert_eq!(status, 400, "{v}");
     assert!(v["error"].as_str().unwrap().contains("Rechnung"), "{v}");
-    let (status, v) = a
-        .call(Method::PUT, "/api/organizers/1/shop", organizer_data())
-        .await;
+    let (status, v) = a.save_shop(organizer_data()).await;
     assert_eq!(status, 200, "{v}");
 
     let (_, v) = shop_get(&s, "/api/shop?organizer=1").await;
@@ -1707,8 +1841,7 @@ async fn a_guest_orders_tickets_and_sees_how_to_pay() {
 async fn the_shop_refuses_bots_and_wrong_orders() {
     let s = start().await;
     let a = s.admin().await;
-    a.call(Method::PUT, "/api/organizers/1/shop", organizer_data())
-        .await;
+    a.save_shop(organizer_data()).await;
     let (event, ticket) = on_sale(&a, "Austauschabend", 3500, 3, 2).await;
 
     // No solution, a wrong one, and one that was already used.
@@ -1792,9 +1925,7 @@ async fn an_organizers_own_domain_shows_its_shop_and_its_state() {
     );
     let mut data = organizer_data();
     data["shop_domain"] = json!("https://Shop.localhost/");
-    let (status, v) = a
-        .call(Method::PUT, "/api/organizers/1/shop", data.clone())
-        .await;
+    let (status, v) = a.save_shop(data.clone()).await;
     assert_eq!(status, 200, "{v}");
     let (_, v) = a.get("/api/organizers/1/shop").await;
     assert_eq!(v["shop_domain"], "shop.localhost");
@@ -1812,31 +1943,21 @@ async fn an_organizers_own_domain_shows_its_shop_and_its_state() {
     assert_eq!(v["dns"]["ok"], true, "{v}");
     assert_eq!(v["reachable"]["ok"], true, "{v}");
     data["shop_domain"] = json!("nothing.invalid");
-    a.call(Method::PUT, "/api/organizers/1/shop", data.clone())
-        .await;
+    a.save_shop(data.clone()).await;
     let (_, v) = a
         .call(Method::POST, "/api/organizers/1/shop/check", json!({}))
         .await;
     assert_eq!(v["dns"]["ok"], false, "{v}");
     assert_eq!(v["reachable"]["ok"], false, "{v}");
     data["shop_domain"] = json!("not a domain");
-    assert_eq!(
-        a.call(Method::PUT, "/api/organizers/1/shop", data.clone())
-            .await
-            .0,
-        400
-    );
+    assert_eq!(a.save_shop(data.clone()).await.0, 400);
 
     // The other organizer keeps its events to itself and cannot take the same domain.
     let (ok, out) = s.cli(&["organizer", "create", "--name", "Andere"]);
     assert!(ok, "{out}");
     data["shop_domain"] = json!("other.example.test");
-    assert_eq!(
-        a.call(Method::PUT, "/api/organizers/2/shop", data.clone())
-            .await
-            .0,
-        200
-    );
+    let second = json!({"organizers": [{"id": 2, "shop": data.clone()}]});
+    assert_eq!(a.call(Method::PUT, "/api/settings", second).await.0, 200);
     let other = Some("other.example.test");
     let (_, v) = public(&s, Method::GET, "/api/shop", other, Value::Null).await;
     assert_eq!(v["events"], json!([]));
@@ -1845,10 +1966,7 @@ async fn an_organizers_own_domain_shows_its_shop_and_its_state() {
         public(&s, Method::GET, &path, other, Value::Null).await.0,
         404
     );
-    assert_eq!(
-        a.call(Method::PUT, "/api/organizers/1/shop", data).await.0,
-        400
-    );
+    assert_eq!(a.save_shop(data).await.0, 400);
 
     // Only with the right to change settings.
     assert_eq!(shop_get(&s, "/api/organizers/1/shop").await.0, 401);
@@ -1966,9 +2084,7 @@ async fn publishing_says_what_the_shop_still_misses() {
         .await;
     assert!(ok && out.contains("Rechnung"), "{out}");
 
-    let (status, v) = a
-        .call(Method::PUT, "/api/organizers/1/shop", organizer_data())
-        .await;
+    let (status, v) = a.save_shop(organizer_data()).await;
     assert_eq!(status, 200, "{v}");
     let (_, v) = a.get("/api/organizers/1/publish-warnings?paid=true").await;
     assert_eq!(v["warnings"], json!([]));

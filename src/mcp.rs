@@ -100,7 +100,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "events_list",
         right: Some(EVENTS_VIEW),
-        description: "Events of an organizer with status, sold places and capacity.",
+        description: "Events of an organizer with status, sold places and capacity: coming ones first, then past ones (past: true).",
         params: r#"{"organizer_id":{"type":"integer"}}"#,
         required: &["organizer_id"],
     },
@@ -301,7 +301,8 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "organizers_list" => json!(organizers::visible(db, actor).await?),
         "organizer_rename" => {
-            organizers::rename(db, actor, number(a, "id")?, text(a, "name")?).await?;
+            let conn = &mut *db.acquire().await?;
+            organizers::rename(conn, actor, number(a, "id")?, text(a, "name")?).await?;
             json!({"ok": true})
         }
         "organizer_shop_read" => shop::settings_view(db, actor, number(a, "id")?, url).await?,
@@ -315,7 +316,7 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             }
             let new = shop::Settings::deserialize(&current)
                 .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
-            shop::save_settings(db, actor, id, url, &new).await?;
+            shop::save_settings(&mut *db.acquire().await?, actor, id, url, &new).await?;
             json!({"ok": true})
         }
         "organizer_domain_check" => shop::check_domain(db, actor, number(a, "id")?, url).await?,
@@ -337,7 +338,8 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "settings_read" => json!({"app_name": settings::app_name(db).await?}),
         "settings_save" => {
-            settings::set_app_name(db, actor, text(a, "app_name")?).await?;
+            let conn = &mut *db.acquire().await?;
+            settings::set_app_name(conn, actor, text(a, "app_name")?).await?;
             json!({"ok": true})
         }
         "users_list" => json!(accounts::users(db, actor).await?),
