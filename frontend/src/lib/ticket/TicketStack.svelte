@@ -32,7 +32,7 @@
 <div class="ticket-stack" role="group" aria-label="Ihre Karten">
   {#each tickets.slice(-SHOWN) as ticket, i (i)}
     <!-- The CSS rule for reduced motion does not reach Svelte's transitions. -->
-    <div class="lay" transition:fly={{ y: -40, duration: 300 }}>
+    <div class="lay" transition:fly={{ y: -40, duration: prefersReducedMotion.current ? 0 : 300 }}>
       <Ticket {paper} small>
         {#snippet main()}
           <span class="ticket-title">{event}</span>

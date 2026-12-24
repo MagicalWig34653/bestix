@@ -466,6 +466,8 @@ async function buy(view, scheme) {
   const stack = p.getByRole('group', { name: 'Ihre Karten' });
   assert.equal(await stack.locator('[data-ticket] [data-punch="open"]').count(), 2);
   // With reduced motion the stack changes at once: nothing flies in or out.
+  // Cards from the clicks above may still be flying.
+  await p.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running' && a.effect.target.closest('.ticket-stack')));
   await p.emulateMedia({ reducedMotion: 'reduce' });
   const moving = () =>
     p.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect.target.closest('.ticket-stack') && a.effect.getComputedTiming().duration > 1).length);
