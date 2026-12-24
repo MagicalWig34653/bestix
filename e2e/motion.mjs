@@ -121,7 +121,8 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await page.getByRole('dialog').waitFor({ state: 'detached' });
 
       // The one on/off setting is a switch.
-      await page.getByRole('button', { name: 'Bearbeiten' }).first().click();
+      // Not the own entry: nobody can block themselves.
+      await page.getByRole('button', { name: 'Bearbeiten' }).last().click();
       const toggle = page.getByRole('switch', { name: /Gesperrt/ });
       await toggle.click();
       assert.equal(await toggle.getAttribute('aria-checked'), 'true', `${label}: switch turns on`);
