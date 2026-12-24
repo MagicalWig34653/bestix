@@ -228,3 +228,8 @@ Zwei gleich benannte Arten kann beim Bestellen niemand auseinanderhalten, und di
 `events::clean` lehnt sie beim Speichern ab (Oberfläche und MCP), Groß-/Kleinschreibung und Leerzeichen am Rand
 zählen nicht als Unterschied. Keine Datenbankregel: Bestehende Veranstaltungen mit doppelten Namen bleiben
 bestellbar, die Bestellseite führt die Positionen deshalb nach ihrer Reihenfolge.
+
+## 2026-12-24 · Doppelter Name: Meldung am Feld
+Die Abnahme fand die Meldung zu weit von den Feldern. Der Fehler nennt jetzt Namen und Nummern beider Kartenarten
+und das Feld (`ticket_types.1.name`, für Oberfläche und MCP derselbe Satz). Die Oberfläche markiert alle
+gleich benannten Felder und springt zum späteren, auch aus dem Dialog „Veröffentlichen“; wie in den Einstellungen.

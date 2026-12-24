@@ -1046,7 +1046,11 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
     for (method, url) in [(Method::POST, "/api/events"), (Method::PUT, path.as_str())] {
         let (code, body) = a.call(method, url, twice.clone()).await;
         assert_eq!(code, 400, "{body}");
-        assert!(body["error"].as_str().unwrap().contains("gleich"), "{body}");
+        // Says which two and what they are called, and at which field.
+        let message = body["error"].as_str().unwrap();
+        assert!(message.contains("Kartenarten 1 und 2"), "{body}");
+        assert!(message.contains("„teilnahmekarte“"), "{body}");
+        assert_eq!(body["field"], "ticket_types.1.name", "{body}");
     }
     assert_eq!(
         a.get(&path).await.1["ticket_types"]
@@ -1086,7 +1090,7 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
         .unwrap()
         .to_string();
     let (ok, out) = s.tool(&token, "event_save", twice).await;
-    assert!(!ok && out.contains("gleich"), "{out}");
+    assert!(!ok && out.contains("Kartenarten 1 und 2"), "{out}");
     let (ok, out) = s.tool(&token, "event_save", fachtag(1)).await;
     assert!(ok, "{out}");
     let id = serde_json::from_str::<Value>(&out).unwrap()["id"]

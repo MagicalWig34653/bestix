@@ -443,10 +443,29 @@ await page.getByRole('button', { name: 'Weitere Kartenart' }).click();
 // A second ticket type with the name of the first is refused.
 await page.getByLabel('Bezeichnung').nth(1).fill('Teilnahmekarte');
 await page.getByLabel('Preis in Euro').nth(1).fill('69');
+// The message stands at the two fields, and the page goes there.
+const atSecondName = async () => {
+  await page.getByText('Kartenart 1 heißt ebenfalls „Teilnahmekarte“').waitFor();
+  await page.getByText('Kartenart 2 heißt ebenfalls „Teilnahmekarte“').waitFor();
+  await page.waitForFunction(() => {
+    const field = document.activeElement;
+    const names = [...document.querySelectorAll('input[id^="ticket-"][id$="-name"]')];
+    const box = field.getBoundingClientRect();
+    return field === names[1] && names.every((n) => n.getAttribute('aria-invalid') === 'true') && box.top >= 0 && box.bottom <= innerHeight;
+  });
+};
 await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
-await page.getByText('Zwei Kartenarten heißen gleich').waitFor();
+await atSecondName();
+await page.getByText('Nicht gespeichert. Die Kartenarten 1 und 2 heißen beide „Teilnahmekarte“').waitFor();
 await shot(page, 'event-duplicate-name-desktop-light');
+// Publishing leads to the same place instead of keeping the dialog open.
+await page.getByRole('button', { name: 'Veröffentlichen' }).click();
+await page.getByRole('button', { name: 'Jetzt veröffentlichen' }).click();
+await page.getByRole('dialog').waitFor({ state: 'hidden' });
+await atSecondName();
+await page.getByText('Nicht veröffentlicht. Die Kartenarten 1 und 2').waitFor();
 await page.getByLabel('Bezeichnung').nth(1).fill('Ermäßigte Karte');
+assert.equal(await page.locator('input[aria-invalid="true"]').count(), 0, 'renamed: nothing is marked');
 await page.getByLabel('Preis in Euro').nth(1).fill('69');
 await page.getByLabel('Plätze').nth(1).fill('1');
 await page.getByLabel('Erklärung zur Kartenart').nth(1).fill('In Ausbildung, mit Nachweis');
