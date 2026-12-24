@@ -200,3 +200,9 @@ Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein
 Die Begründungen stehen an der Stelle, die sie betreffen (vor allem `deploy/swarm/stack.yaml`).
 Abweichung ADR: die Entscheidungen stehen in dieser Datei; ein Ordner docs/adr/ wäre eine zweite Ablage.
 
+## 2026-12-24 · Einstellungen: alles oder nichts
+Ein Speichern ist ein Aufruf (`PUT /api/settings` mit Systemname, Veranstalternamen und Shop-Angaben) in einer
+Transaktion. Schlägt eine Regel an, ist nichts gespeichert; die Antwort nennt Feld und Veranstalter, die Oberfläche
+zeigt den Satz am Feld und setzt den Fokus dorthin. Die Einzelwege `PUT /api/organizers/{id}` und `…/shop` sind
+entfallen. Die MCP-Werkzeuge bleiben je eine Änderung und damit schon ganz oder gar nicht.
+Grund: Vorher wurden die Namen gespeichert, obwohl die IBAN abgelehnt wurde.

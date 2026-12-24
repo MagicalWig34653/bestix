@@ -4,6 +4,12 @@
 pub enum Error {
     /// Input or rule violation (400).
     Invalid(&'static str),
+    /// Invalid input of one field (400); the interface shows the message there.
+    Field {
+        field: &'static str,
+        organizer: Option<u64>,
+        message: &'static str,
+    },
     NotSignedIn,
     Forbidden(&'static str),
     NotFound,
@@ -16,7 +22,7 @@ pub enum Error {
 impl Error {
     pub fn status(&self) -> u16 {
         match self {
-            Error::Invalid(_) => 400,
+            Error::Invalid(_) | Error::Field { .. } => 400,
             Error::NotSignedIn => 401,
             Error::Forbidden(_) => 403,
             Error::NotFound => 404,
@@ -26,9 +32,34 @@ impl Error {
         }
     }
 
+    /// Names the field a rule is about; other errors stay as they are.
+    pub fn at(self, field: &'static str) -> Self {
+        match self {
+            Error::Invalid(message) => Error::Field {
+                field,
+                organizer: None,
+                message,
+            },
+            e => e,
+        }
+    }
+
+    /// Names the organizer whose field it is.
+    pub fn of(self, id: u64) -> Self {
+        match self {
+            Error::Field { field, message, .. } => Error::Field {
+                field,
+                organizer: Some(id),
+                message,
+            },
+            e => e,
+        }
+    }
+
     pub fn message(&self) -> &'static str {
         match self {
             Error::Invalid(m) | Error::Forbidden(m) => m,
+            Error::Field { message, .. } => message,
             Error::NotSignedIn => "Bitte melden Sie sich an.",
             Error::NotFound => "Das gibt es nicht (mehr).",
             Error::TooManyAttempts => "Zu viele Versuche. Bitte warten Sie eine Viertelstunde.",
