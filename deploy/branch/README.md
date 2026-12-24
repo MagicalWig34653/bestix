@@ -8,4 +8,6 @@ cd bestix
 deploy/compose/setup.sh
 ```
 
+Docker Swarm mit externer MariaDB: `deploy/swarm/setup.sh`.
+
 Alles Weitere: [docs/BETRIEB.md](docs/BETRIEB.md)
