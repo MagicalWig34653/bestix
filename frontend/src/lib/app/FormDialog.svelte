@@ -12,6 +12,7 @@
     action,
     destructive = false,
     onsubmit,
+    onCloseAutoFocus,
     children,
   }: {
     open?: boolean;
@@ -20,6 +21,8 @@
     action: string;
     destructive?: boolean;
     onsubmit: () => Promise<void>;
+    /** Where the focus goes when the dialog is gone; by default back to what opened it. */
+    onCloseAutoFocus?: (e: Event) => void;
     children?: Snippet;
   } = $props();
   let error = $state('');
@@ -45,7 +48,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+  <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-md" {onCloseAutoFocus}>
     <Dialog.Header>
       <Dialog.Title>{title}</Dialog.Title>
       {#if description}<Dialog.Description>{description}</Dialog.Description>{/if}

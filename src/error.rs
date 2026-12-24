@@ -1,14 +1,16 @@
 //! One error type for web and MCP. The message is shown to people and therefore German.
 
+use std::borrow::Cow;
+
 #[derive(Debug)]
 pub enum Error {
     /// Input or rule violation (400).
     Invalid(&'static str),
     /// Invalid input of one field (400); the interface shows the message there.
     Field {
-        field: &'static str,
+        field: Cow<'static, str>,
         organizer: Option<u64>,
-        message: &'static str,
+        message: Cow<'static, str>,
     },
     NotSignedIn,
     Forbidden(&'static str),
@@ -36,9 +38,9 @@ impl Error {
     pub fn at(self, field: &'static str) -> Self {
         match self {
             Error::Invalid(message) => Error::Field {
-                field,
+                field: field.into(),
                 organizer: None,
-                message,
+                message: message.into(),
             },
             e => e,
         }
@@ -56,7 +58,7 @@ impl Error {
         }
     }
 
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> &str {
         match self {
             Error::Invalid(m) | Error::Forbidden(m) => m,
             Error::Field { message, .. } => message,

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { ArrowLeft, Plus, Trash2 } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { Label } from '$lib/components/ui/label';
-  import { api, formatPrice, formatStart, parsePrice, type EventDetail, type EventSummary } from '$lib/api';
+  import { api, ApiError, formatPrice, formatStart, parsePrice, type EventDetail, type EventSummary } from '$lib/api';
   import Field from '$lib/app/Field.svelte';
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Load from '$lib/app/Load.svelte';
@@ -49,6 +50,34 @@
   let message = $state('');
   let busy = $state(false);
   let confirmOpen = $state(false);
+  /** The ticket type whose name the last save was rejected for, as it was then. */
+  let rejected = $state<{ key: number; name: string }>();
+  // The ticket types still sharing that name; renaming one takes the marks away.
+  const sameName = (r: Row) => r.name.trim().toLowerCase();
+  const twins = $derived(rejected ? rows.filter((r) => sameName(r) === rejected!.name) : []);
+
+  function nameError(ticket: Row) {
+    if (twins.length < 2 || !twins.includes(ticket)) return '';
+    const others = twins.filter((r) => r !== ticket).map((r) => rows.indexOf(r) + 1);
+    return `Kartenart ${others.join(' und ')} ${others.length === 1 ? 'heißt' : 'heißen'} ebenfalls „${ticket.name.trim()}“. Bitte geben Sie jeder einen eigenen Namen.`;
+  }
+
+  /** Marks the field the service rejected and says so next to the buttons; false for other errors. */
+  function reject(e: unknown, outcome: string) {
+    const index = /^ticket_types\.(\d+)\.name$/.exec((e as ApiError).field ?? '')?.[1];
+    const ticket = index === undefined ? undefined : rows[Number(index)];
+    if (!ticket) return false;
+    rejected = { key: ticket.key, name: sameName(ticket) };
+    error = `${outcome} ${(e as Error).message}`;
+    return true;
+  }
+
+  async function showRejected() {
+    await tick();
+    const input = document.getElementById(`ticket-${rejected!.key}-name`);
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'center' });
+  }
 
   const editable = $derived(status === 'draft' && app.may('events.manage'));
   const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
@@ -116,18 +145,35 @@
     if (busy) return;
     busy = true;
     error = message = '';
+    rejected = undefined;
     try {
       await save();
       message = 'Als Entwurf gespeichert.';
     } catch (e) {
-      error = (e as Error).message;
+      if (reject(e, 'Nicht gespeichert.')) await showRejected();
+      else error = (e as Error).message;
     } finally {
       busy = false;
     }
   }
 
+  // The dialog closes on a rejected field, and the focus goes there instead of back to the button.
+  let toField = false;
+  function afterDialog(e: Event) {
+    if (!toField) return;
+    toField = false;
+    e.preventDefault();
+    showRejected();
+  }
+
   async function publish() {
-    await save();
+    try {
+      await save();
+    } catch (e) {
+      if (!reject(e, 'Nicht veröffentlicht.')) throw e;
+      toField = true;
+      return;
+    }
     await api(`/events/${saved}/publish`, 'POST', {});
     app.flash = [`„${name.trim()}“ ist veröffentlicht.`, ...warnings].join(' ');
     location.hash = '/events';
@@ -140,6 +186,7 @@
 
   async function askPublish() {
     error = message = '';
+    rejected = undefined;
     try {
       const { ticket_types } = body();
       warnings = await shopWarnings(ticket_types.some((t) => t.price_cents > 0));
@@ -239,7 +286,7 @@
                   {/if}
                 </div>
                 <div class="grid gap-4 sm:grid-cols-[2fr_1fr_1fr]">
-                  <Field id="ticket-{ticket.key}-name" label="Bezeichnung" autocomplete="off" disabled={!editable} bind:value={ticket.name} />
+                  <Field id="ticket-{ticket.key}-name" label="Bezeichnung" autocomplete="off" disabled={!editable} error={nameError(ticket)} bind:value={ticket.name} />
                   <Field id="ticket-{ticket.key}-price" label="Preis in Euro" inputmode="decimal" autocomplete="off" disabled={!editable} bind:value={ticket.price} />
                   <Field id="ticket-{ticket.key}-places" label="Plätze" inputmode="numeric" autocomplete="off" placeholder="ohne Grenze" disabled={!editable} bind:value={ticket.places} />
                 </div>
@@ -310,6 +357,7 @@
   description="Danach ist die Veranstaltung öffentlich und lässt sich noch nicht wieder ändern."
   action="Jetzt veröffentlichen"
   onsubmit={publish}
+  onCloseAutoFocus={afterDialog}
 >
   {#each warnings as warning (warning)}
     <Notice kind="warning">{warning}</Notice>

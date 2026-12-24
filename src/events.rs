@@ -249,14 +249,20 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
         })
         .collect::<Result<Vec<_>>>()?;
     // Buyers tell ticket types apart by their name, so case alone is no difference.
-    let mut names = std::collections::HashSet::new();
-    if !ticket_types
-        .iter()
-        .all(|t| names.insert(t.0.to_lowercase()))
-    {
-        return Err(Error::Invalid(
-            "Zwei Kartenarten heißen gleich. Bitte geben Sie jeder einen eigenen Namen.",
-        ));
+    let mut names = std::collections::HashMap::new();
+    for (i, (name, ..)) in ticket_types.iter().enumerate() {
+        if let Some(first) = names.insert(name.to_lowercase(), i) {
+            return Err(Error::Field {
+                field: format!("ticket_types.{i}.name").into(),
+                organizer: None,
+                message: format!(
+                    "Die Kartenarten {} und {} heißen beide „{name}“. Bitte geben Sie jeder einen eigenen Namen.",
+                    first + 1,
+                    i + 1
+                )
+                .into(),
+            });
+        }
     }
     Ok(Clean {
         name,
