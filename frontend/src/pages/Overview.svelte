@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleCheck, CircleAlert } from '@lucide/svelte';
+  import { CircleCheck } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { api } from '$lib/api';
@@ -7,7 +7,7 @@
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
 
-  const load = () => api<{ database: boolean; version: string }>('/status');
+  const load = () => api<{ version: string }>('/status');
 </script>
 
 <Page title="Übersicht" intro="So geht es dem System gerade.">
@@ -15,19 +15,11 @@
     {#snippet children(status, reload)}
       <Card.Root class="mb-4">
         <Card.Content class="flex flex-wrap items-center gap-3">
-          {#if status.database}
-            <CircleCheck class="shrink-0 text-success" size={32} aria-hidden="true" />
-            <div class="min-w-0 flex-1">
-              <h2 class="m-0 text-lg font-semibold">Alles in Ordnung</h2>
-              <p class="m-0 text-sm text-muted-foreground">Der Dienst läuft und die Datenbank antwortet.</p>
-            </div>
-          {:else}
-            <CircleAlert class="shrink-0 text-destructive" size={32} aria-hidden="true" />
-            <div class="min-w-0 flex-1">
-              <h2 class="m-0 text-lg font-semibold">Die Datenbank antwortet nicht</h2>
-              <p class="m-0 text-sm text-muted-foreground">Bitte geben Sie der Person Bescheid, die den Server betreut.</p>
-            </div>
-          {/if}
+          <CircleCheck class="shrink-0 text-success" size={32} aria-hidden="true" />
+          <div class="min-w-0 flex-1">
+            <h2 class="m-0 text-lg font-semibold">Alles in Ordnung</h2>
+            <p class="m-0 text-sm text-muted-foreground">Der Dienst läuft und die Datenbank antwortet.</p>
+          </div>
           <Button variant="outline" class="min-h-11" onclick={reload}>Neu prüfen</Button>
         </Card.Content>
       </Card.Root>

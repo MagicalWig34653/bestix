@@ -238,3 +238,8 @@ gleich benannten Felder und springt zum späteren, auch aus dem Dialog „Veröf
 Die Seite einer vergangenen Veranstaltung (und `event_read`, Feld `past`) sagt „Vorbei“ wie die Liste: statt
 „Veröffentlicht“, ohne Link in den Shop und ohne Hinweise, was dem Shop noch fehlt; auf der Karte steht „Vorbei“ statt
 der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum verschieben kann.
+
+## 2026-12-24 · Eine Gesundheitsprüfung
+`/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
+eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
+Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.

@@ -35,10 +35,16 @@ impl App {
         Arc::new(Self { db, config })
     }
 
-    /// The same health report for the interface and MCP.
-    pub async fn status(&self) -> Value {
-        let database = sqlx::query("SELECT 1").execute(&self.db).await.is_ok();
-        json!({"database": database, "version": crate::version()})
+    /// The one health check, behind `/ready` and the status report.
+    async fn check_database(&self) -> Result<()> {
+        sqlx::query("SELECT 1").execute(&self.db).await?;
+        Ok(())
+    }
+
+    /// The same health report for the interface and MCP; an error instead of a report if the check fails.
+    pub async fn status(&self) -> Result<Value> {
+        self.check_database().await?;
+        Ok(json!({"version": crate::version()}))
     }
 }
 
@@ -115,7 +121,7 @@ async fn health() -> &'static str {
 }
 
 async fn ready(State(app): Shared) -> Response {
-    match sqlx::query("SELECT 1").execute(&app.db).await {
+    match app.check_database().await {
         Ok(_) => "ok".into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response(),
     }
@@ -392,7 +398,7 @@ async fn account_password(State(app): Shared, s: Signed, Json(b): Json<PasswordC
 }
 
 async fn status(State(app): Shared, _: Signed) -> Answer {
-    Ok(Json(app.status().await))
+    Ok(Json(app.status().await?))
 }
 
 async fn settings_read(State(app): Shared, s: Signed) -> Answer {

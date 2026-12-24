@@ -855,7 +855,10 @@ async fn a_lost_database_is_named_instead_of_reporting_health() {
     let admin = s.admin().await;
     assert_eq!(admin.get("/api/status").await.0, StatusCode::OK);
     let ready = format!("{}/ready", s.base);
-    assert_eq!(Client::new().get(&ready).send().await.unwrap().status(), 200);
+    assert_eq!(
+        Client::new().get(&ready).send().await.unwrap().status(),
+        200
+    );
 
     proxy.abort();
     let started = std::time::Instant::now();
