@@ -1187,7 +1187,7 @@ async fn coming_events_are_listed_first_and_past_ones_are_marked_in_web_and_assi
         let id = row["id"].as_u64().unwrap();
         let one = a.get(&format!("/api/events/{id}")).await.1;
         assert_eq!(one["past"], row["past"], "{one}");
-        let (ok, out) = s.tool(&token, "event_get", json!({"id": id})).await;
+        let (ok, out) = s.tool(&token, "event_read", json!({"id": id})).await;
         assert!(ok, "{out}");
         let one: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(one["past"], row["past"], "{one}");

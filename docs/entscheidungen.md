@@ -235,6 +235,6 @@ und das Feld (`ticket_types.1.name`, für Oberfläche und MCP derselbe Satz). Di
 gleich benannten Felder und springt zum späteren, auch aus dem Dialog „Veröffentlichen“; wie in den Einstellungen.
 
 ## 2026-12-24 · Vorbei auch auf der Seite der Veranstaltung
-Die Seite einer vergangenen Veranstaltung (und `event_get`, Feld `past`) sagt „Vorbei“ wie die Liste: statt
+Die Seite einer vergangenen Veranstaltung (und `event_read`, Feld `past`) sagt „Vorbei“ wie die Liste: statt
 „Veröffentlicht“, ohne Link in den Shop und ohne Hinweise, was dem Shop noch fehlt; auf der Karte steht „Vorbei“ statt
 der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum verschieben kann.
