@@ -253,3 +253,8 @@ für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinan
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
+
+## 2026-12-25 · Neuer Passwort-Link beendet auch Zugänge für Assistenten
+Wer den Link einlöst, fängt sauber an: Sitzungen, Passkeys und Zugangsschlüssel sind weg. Das steht auf der Seite
+zum Festlegen des Passworts und unter „Assistent“. Einen neuen Zugangsschlüssel gibt es wie einen Passkey nur mit
+dem eigenen Passwort.

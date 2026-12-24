@@ -619,8 +619,16 @@ async fn tokens(State(app): Shared, s: Signed) -> Answer {
     )))
 }
 
-async fn token_create(State(app): Shared, s: Signed, Json(b): Json<Name>) -> Result<Response> {
-    let (id, token) = accounts::create_token(&app.db, s.actor.user_id, &b.name).await?;
+#[derive(Deserialize)]
+struct NewToken {
+    name: String,
+    #[serde(default)]
+    password: String,
+}
+
+async fn token_create(State(app): Shared, s: Signed, Json(b): Json<NewToken>) -> Result<Response> {
+    let (id, token) =
+        accounts::create_token(&app.db, s.actor.user_id, &b.name, &b.password).await?;
     Ok((StatusCode::CREATED, Json(json!({"id": id, "token": token}))).into_response())
 }
 

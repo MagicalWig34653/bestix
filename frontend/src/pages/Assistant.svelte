@@ -16,12 +16,13 @@
   let revokeOpen = $state(false);
   let target = $state<Token | null>(null);
   let name = $state('');
+  let password = $state('');
   let token = $state('');
   let loader = $state<{ reload: () => Promise<void> }>();
   const refresh = async () => loader?.reload();
 
   async function create() {
-    token = (await api<{ token: string }>('/tokens', 'POST', { name })).token;
+    token = (await api<{ token: string }>('/tokens', 'POST', { name, password })).token;
     await refresh();
   }
 
@@ -36,7 +37,7 @@
     <Button
       class="min-h-11"
       onclick={() => {
-        name = '';
+        name = password = '';
         createOpen = true;
       }}><Plus size={18} aria-hidden="true" />Zugang erstellen</Button
     >
@@ -49,6 +50,7 @@
         <li>Im Assistenten einen MCP-Server hinzufügen, mit dieser Adresse:<br /><code class="break-all">{app.me?.mcp_url}</code></li>
         <li>Als Anmeldung den Schlüssel als „Bearer-Token“ eintragen.</li>
       </ol>
+      <p class="mt-2 mb-0 text-sm text-muted-foreground">Nach einem neuen Passwort-Link müssen Sie Zugänge neu erstellen.</p>
     </Card.Content>
   </Card.Root>
   <Load bind:this={loader} {load} rows={2}>
@@ -88,6 +90,7 @@
 
 <FormDialog bind:open={createOpen} title="Zugang erstellen" action="Erstellen" onsubmit={create}>
   <Field id="token-name" label="Wofür?" placeholder="z. B. Assistent auf dem Laptop" autocomplete="off" bind:value={name} />
+  <Field id="token-password" label="Ihr Passwort" type="password" autocomplete="current-password" bind:value={password} />
 </FormDialog>
 <FormDialog
   bind:open={revokeOpen}
