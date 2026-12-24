@@ -23,6 +23,17 @@ macro_rules! venue_now {
 }
 pub(crate) use venue_now;
 
+/// Over: after the end, or without one after the day it started. List and single event say the same.
+macro_rules! is_past {
+    () => {
+        concat!(
+            "CAST(COALESCE(e.ends_at, DATE(e.starts_at) + INTERVAL 1 DAY) <= ",
+            venue_now!(),
+            " AS SIGNED)"
+        )
+    };
+}
+
 #[derive(Debug, Deserialize)]
 pub struct EventInput {
     pub name: String,
@@ -103,6 +114,8 @@ pub struct Event {
     pub starts_at: String,
     pub location: String,
     pub status: String,
+    /// As in the list: over events are no longer sold.
+    pub past: bool,
     pub max_per_order: u32,
     pub summary: String,
     pub description: String,
@@ -449,10 +462,9 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
     let rows = sqlx::query(concat!(
         "SELECT e.id, e.name, DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i'), e.location, e.status, \
          CAST(COALESCE(SUM(q.used), 0) AS SIGNED), \
-         IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch, \
-         CAST(COALESCE(e.ends_at, DATE(e.starts_at) + INTERVAL 1 DAY) <= ",
-        venue_now!(),
-        " AS SIGNED) AS past \
+         IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch, ",
+        is_past!(),
+        " AS past \
          FROM events e LEFT JOIN quotas q ON q.event_id = e.id WHERE e.organizer_id = ? \
          GROUP BY e.id ORDER BY past, IF(past, NULL, e.starts_at), e.starts_at DESC, e.id",
     ))
@@ -484,10 +496,12 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
 pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
     let mut c = db.acquire().await?;
     let (organizer_id, status) = head(&mut c, actor, id, false).await?;
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, description, \
-         COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch FROM events WHERE id = ?",
-    )
+         COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch, ",
+        is_past!(),
+        " FROM events e WHERE id = ?",
+    ))
     .bind(id)
     .fetch_one(&mut *c)
     .await?;
@@ -512,6 +526,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
         address: row.try_get(7)?,
         paper: row.try_get(8)?,
         punch: row.try_get(9)?,
+        past: row.try_get::<i64, _>(10)? != 0,
         ticket_types: types
             .into_iter()
             .map(|r| {
