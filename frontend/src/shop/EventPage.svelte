@@ -55,7 +55,7 @@
     {@const time = eventTime(event.starts_at, event.ends_at)}
     {@const day = new Date(event.starts_at)}
     {#if event.open && !soldOut(event)}<Steps step={1} punch={event.punch} />{/if}
-    <Ticket paper={event.paper} class="hero mb-4">
+    <Ticket paper={event.paper} class="hero lay-down mb-4">
       {#snippet main()}
         <div class="flex flex-col gap-3">
           <h1 class="m-0 text-3xl leading-none break-words outline-none md:text-5xl" use:pageHeading={`${event.name} – ${event.organizer.name}`}>{event.name}</h1>
