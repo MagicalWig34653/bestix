@@ -766,15 +766,58 @@ async function checkPast(p, view, name) {
   await shot(p, name);
   await p.screenshot({ path: `${SHOTS}/${name}-full.png`, fullPage: true, animations: 'disabled' });
 }
+
+// The page of one event says the same as the list: over without a way into the shop, coming with it.
+async function checkDetail(p, view, suffix) {
+  const openEvent = async (name) => {
+    await go(p, view, 'Veranstaltungen');
+    await p.getByRole('link', { name: new RegExp(name) }).click();
+    await p.getByRole('heading', { level: 1, name }).waitFor();
+  };
+  const main = p.locator('main');
+  const shopLink = main.getByRole('link', { name: 'Im Shop ansehen' });
+  const stubs = main.locator('[data-ticket] .stub-word').filter({ visible: true });
+
+  await openEvent('Fachtag Herbst 2027');
+  await main.getByText('Veröffentlicht', { exact: true }).waitFor();
+  assert.equal(await shopLink.count(), 1);
+  assert.equal(await stubs.count(), 0);
+  await shot(p, `event-coming-${suffix}`);
+
+  await openEvent('Frühlingsabend');
+  await main.locator('[data-notice]').getByText('Vorbei', { exact: true }).waitFor();
+  assert.equal(await shopLink.count(), 0);
+  assert.equal(await main.getByText('Veröffentlicht', { exact: true }).count(), 0);
+  assert.equal(await stubs.innerText(), 'Vorbei');
+  assert.equal(await main.locator('[data-ticket]').filter({ visible: true }).locator('[data-punch="holed"]').count(), 0);
+  await shot(p, `event-past-${suffix}`);
+
+  // A draft whose date has gone by is over too, and can still be moved.
+  await openEvent('Winterrunde');
+  await main.locator('[data-notice]').getByText('Vorbei', { exact: true }).waitFor();
+  assert.equal(await stubs.innerText(), 'Vorbei');
+  assert.ok(await p.getByLabel('Datum und Uhrzeit').isEditable());
+  await shot(p, `event-past-draft-${suffix}`);
+}
 for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await p.goto(BASE_URL);
     await signIn(p);
     await checkPast(p, view, `events-past-${view.name}-${scheme}`);
+    await checkDetail(p, view, `${view.name}-${scheme}`);
     await p.context().close();
   }
 }
+
+// A draft moved to a coming date is no longer over, without reloading.
+await go(page, desktop, 'Veranstaltungen');
+await page.getByRole('link', { name: /Winterrunde/ }).click();
+await page.locator('main [data-notice]').getByText('Vorbei', { exact: true }).waitFor();
+await page.getByLabel('Datum und Uhrzeit').fill('2027-11-20T18:00');
+await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
+await page.getByText('Als Entwurf gespeichert.').waitFor();
+await page.locator('main [data-notice]').getByText('Vorbei', { exact: true }).waitFor({ state: 'detached' });
 
 // Delete again: the full lifecycle is reachable in the interface.
 await go(page, desktop, 'Gruppen');
