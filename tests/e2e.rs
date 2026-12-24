@@ -418,6 +418,74 @@ async fn the_app_name_is_set_in_one_place() {
 }
 
 #[tokio::test]
+async fn settings_are_saved_completely_or_not_at_all() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter"]);
+    assert!(ok, "{out}");
+    let mut wrong = organizer_data();
+    wrong["iban"] = json!("DE02 1203 0000 0000 2020 52");
+    let body = json!({"app_name": "Kasse", "organizers": [
+        {"id": 1, "name": "Erster", "shop": organizer_data()},
+        {"id": 2, "name": "Neu", "shop": wrong},
+    ]});
+    let (code, v) = a.call(Method::PUT, "/api/settings", body.clone()).await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(
+        (&v["field"], &v["organizer"]),
+        (&json!("iban"), &json!(2)),
+        "{v}"
+    );
+    assert_eq!(a.get("/api/settings").await.1["app_name"], "Bestix");
+    assert_eq!(
+        a.get("/api/me").await.1["organizers"][0]["name"],
+        "Mein Veranstalter"
+    );
+    assert_eq!(a.get("/api/organizers/1/shop").await.1["iban"], "");
+
+    // A rule of the database (names are unique) undoes what was written before it as well.
+    let (code, v) = a
+        .call(
+            Method::PUT,
+            "/api/settings",
+            json!({"app_name": "Kasse", "organizers": [{"id": 2, "name": "Mein Veranstalter"}]}),
+        )
+        .await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(
+        (&v["field"], &v["organizer"]),
+        (&json!("name"), &json!(2)),
+        "{v}"
+    );
+    assert_eq!(a.get("/api/settings").await.1["app_name"], "Bestix");
+    let (_, v) = a
+        .call(Method::PUT, "/api/settings", json!({"app_name": " "}))
+        .await;
+    assert_eq!(v["field"], "app_name", "{v}");
+
+    let mut good = body;
+    good["organizers"][1]["shop"] = organizer_data();
+    // Two shops cannot state the same own domain.
+    good["organizers"][0]["shop"]["shop_domain"] = json!("shop.example.test");
+    good["organizers"][1]["shop"]["shop_domain"] = json!("shop.example.test");
+    let (code, v) = a.call(Method::PUT, "/api/settings", good.clone()).await;
+    assert_eq!(code, 400, "{v}");
+    assert_eq!(
+        (&v["field"], &v["organizer"]),
+        (&json!("shop_domain"), &json!(2)),
+        "{v}"
+    );
+    good["organizers"][1]["shop"]["shop_domain"] = json!("");
+    let (code, v) = a.call(Method::PUT, "/api/settings", good).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(a.get("/api/settings").await.1["app_name"], "Kasse");
+    assert_eq!(
+        a.get("/api/organizers/2/shop").await.1["iban"],
+        "DE02120300000000202051"
+    );
+}
+
+#[tokio::test]
 async fn people_and_groups_have_a_full_lifecycle_with_rights() {
     let s = start().await;
     let a = s.admin().await;

@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`);
 const { chromium } = require('playwright');
@@ -373,25 +374,51 @@ await page.getByRole('dialog').getByText('Bezahlte Karten können noch nicht bes
 await shot(page, 'publish-warning-desktop-light');
 await page.getByRole('button', { name: 'Abbrechen' }).click();
 await go(page, desktop, 'Einstellungen');
-for (const [label, value] of [
-  ['Eigene Domain', 'shop.localhost'],
-  ['Link zum Impressum', 'https://www.example.test/impressum'],
-  ['Link zur Datenschutzerklärung', 'https://www.example.test/datenschutz'],
-  ['Straße und Hausnummer', 'Beispielweg 1'],
-  ['Postleitzahl', '54321'],
-  ['Ort', 'Beispielstadt'],
-  ['Steuernummer oder USt-IdNr.', 'DE123456789'],
-  ['IBAN', 'DE02 1203 0000 0000 2020 52'],
-  ['BIC', 'BYLADEM1001'],
-  ['Ansprechperson', 'Alex Beispiel'],
-  ['Telefon', '+49 30 1234567'],
-  ['E-Mail für Rückfragen', 'tickets@example.test'],
-]) await page.getByLabel(label, { exact: true }).fill(value);
-await page.getByRole('button', { name: 'Speichern', exact: true }).click();
-await page.getByText('Die IBAN stimmt nicht').waitFor();
+const save = (p) => p.getByRole('button', { name: 'Speichern', exact: true }).click();
+/** The sentence stands at the field, the field has the focus and is marked. */
+async function atField(p, id, sentence) {
+  await p.locator(`#${id}-error`).getByText(sentence).waitFor();
+  const field = p.locator(`#${id}`);
+  assert.equal(await field.getAttribute('aria-invalid'), 'true', `${id} is marked`);
+  assert.match(await field.getAttribute('aria-describedby'), new RegExp(`${id}-error`), `${id} is described`);
+  assert.equal(await p.evaluate(() => document.activeElement.id), id, `${id} has the focus`);
+}
+const fillShop = async () => {
+  for (const [label, value] of [
+    ['Eigene Domain', 'shop.localhost'],
+    ['Link zum Impressum', 'https://www.example.test/impressum'],
+    ['Link zur Datenschutzerklärung', 'https://www.example.test/datenschutz'],
+    ['Straße und Hausnummer', 'Beispielweg 1'],
+    ['Postleitzahl', '54321'],
+    ['Ort', 'Beispielstadt'],
+    ['Steuernummer oder USt-IdNr.', 'DE123456789'],
+    ['IBAN', 'DE02 1203 0000 0000 2020 52'],
+    ['BIC', 'BYLADEM1001'],
+    ['Ansprechperson', 'Alex Beispiel'],
+    ['Telefon', '+49 30 1234567'],
+    ['E-Mail für Rückfragen', 'tickets@example.test'],
+  ]) await page.getByLabel(label, { exact: true }).fill(value);
+};
+// A wrong IBAN saves nothing at all, also not the names changed with it.
+await page.getByLabel('Name des Systems').fill('Kartenbüro');
+await page.getByLabel('Veranstalter', { exact: true }).fill('Akademie Neu');
+await fillShop();
+await save(page);
+await atField(page, 'shop-1-iban', 'Die IBAN stimmt nicht');
+await page.getByRole('alert').getByText('Nichts gespeichert. Bitte prüfen: IBAN.').waitFor();
+assert.equal(await page.getByText('Gespeichert.', { exact: true }).count(), 0);
+await shot(page, 'settings-iban-error-desktop-light');
+await page.reload();
+await page.getByLabel('IBAN', { exact: true }).waitFor();
+assert.equal(await page.getByLabel('Name des Systems').inputValue(), 'Bestix');
+assert.equal(await page.getByLabel('Veranstalter', { exact: true }).inputValue(), 'Akademie Beispielstadt');
+assert.equal(await page.getByLabel('Ort', { exact: true }).inputValue(), '');
+assert.equal(await page.title(), 'Bestix');
+await fillShop();
 await page.getByLabel('IBAN', { exact: true }).fill('DE02 1203 0000 0000 2020 51');
-await page.getByRole('button', { name: 'Speichern', exact: true }).click();
-await page.getByText('Gespeichert.').waitFor();
+await save(page);
+await page.getByText('Gespeichert.', { exact: true }).waitFor();
+assert.equal(await page.locator('[aria-invalid="true"]').count(), 0);
 await page.getByRole('button', { name: 'Domain prüfen' }).click();
 await page.getByText('Unter dieser Domain erscheint Ihr Shop.').waitFor();
 await shot(page, 'shop-settings-checked-desktop-light');
@@ -642,6 +669,30 @@ await page.getByRole('dialog', { name: 'Sam Beispiel löschen?' }).waitFor();
 await shot(page, 'delete-confirm-desktop-light');
 await page.getByRole('button', { name: 'Endgültig löschen' }).click();
 await page.locator('main').getByRole('heading', { name: 'Sam Beispiel' }).waitFor({ state: 'detached' });
+
+// With several organizers the message names whose shop it means.
+execFileSync('target/debug/bestix', ['organizer', 'create', '--name', 'Verein Beispielhausen'], { stdio: 'ignore' });
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await signIn(p);
+    await go(p, view, 'Einstellungen');
+    await p.locator('#organizer-1').fill('Akademie Neu');
+    await p.locator('#shop-2-iban').fill('DE02 1203 0000 0000 2020 52');
+    await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+    await p.locator('#shop-2-iban-error').getByText('Die IBAN stimmt nicht').waitFor();
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'shop-2-iban');
+    await shot(p, `settings-error-field-${view.name}-${scheme}`);
+    const summary = p.getByRole('alert').getByText('Nichts gespeichert. Bitte prüfen: IBAN im Shop von Verein Beispielhausen.');
+    await summary.waitFor();
+    await summary.scrollIntoViewIfNeeded();
+    await shot(p, `settings-error-summary-${view.name}-${scheme}`);
+    await p.reload();
+    await p.locator('#shop-2-iban').waitFor();
+    assert.equal(await p.locator('#organizer-1').inputValue(), 'Akademie Beispielstadt');
+    await p.context().close();
+  }
+}
 
 await browser.close();
 assert.deepEqual(problems, []);
