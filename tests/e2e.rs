@@ -963,6 +963,24 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
         let (code, body) = a.call(Method::POST, "/api/events", bad).await;
         assert_eq!(code, 400, "{field}: {body}");
     }
+    // Two ticket types of one event never share a name: buyers could not tell them apart.
+    let mut twice = fachtag(1);
+    twice["ticket_types"] = json!([
+        {"name": "Teilnahmekarte", "price_cents": 12900},
+        {"name": " teilnahmekarte ", "price_cents": 6900},
+    ]);
+    for (method, url) in [(Method::POST, "/api/events"), (Method::PUT, path.as_str())] {
+        let (code, body) = a.call(method, url, twice.clone()).await;
+        assert_eq!(code, 400, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("gleich"), "{body}");
+    }
+    assert_eq!(
+        a.get(&path).await.1["ticket_types"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let mut past = fachtag(1);
     past["starts_at"] = json!("2001-01-01T09:00");
     let old = a.call(Method::POST, "/api/events", past).await.1["id"].clone();
@@ -993,6 +1011,8 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
         .as_str()
         .unwrap()
         .to_string();
+    let (ok, out) = s.tool(&token, "event_save", twice).await;
+    assert!(!ok && out.contains("gleich"), "{out}");
     let (ok, out) = s.tool(&token, "event_save", fachtag(1)).await;
     assert!(ok, "{out}");
     let id = serde_json::from_str::<Value>(&out).unwrap()["id"]

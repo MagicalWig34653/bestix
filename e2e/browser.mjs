@@ -411,6 +411,12 @@ await page.getByLabel('Preis in Euro').fill('129');
 await page.getByLabel('Plätze').fill('38');
 await page.getByLabel('Erklärung zur Kartenart').fill('Alle Vorträge und Mittagessen');
 await page.getByRole('button', { name: 'Weitere Kartenart' }).click();
+// A second ticket type with the name of the first is refused.
+await page.getByLabel('Bezeichnung').nth(1).fill('Teilnahmekarte');
+await page.getByLabel('Preis in Euro').nth(1).fill('69');
+await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
+await page.getByText('Zwei Kartenarten heißen gleich').waitFor();
+await shot(page, 'event-duplicate-name-desktop-light');
 await page.getByLabel('Bezeichnung').nth(1).fill('Ermäßigte Karte');
 await page.getByLabel('Preis in Euro').nth(1).fill('69');
 await page.getByLabel('Plätze').nth(1).fill('1');
@@ -551,6 +557,7 @@ const buyer = await open(SIZES[2], 'light');
 await buyer.goto(SHOP);
 await buyer.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
 await buyer.getByRole('button', { name: 'Eine Ermäßigte Karte mehr' }).click();
+await buyer.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
 await buyer.getByRole('button', { name: 'Weiter' }).click();
 await buyer.getByLabel('Name', { exact: true }).fill('Kim Muster');
 await buyer.getByLabel('E-Mail', { exact: true }).fill('kim@example.test');
@@ -562,6 +569,17 @@ await shopShot(buyer, 'shop-order-failed-mobile-light');
 await buyer.unroute('**/api/shop/orders');
 await buyer.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
 await buyer.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor({ timeout: 60000 });
+// Events saved before names had to differ: both lines show, with the payment data.
+await buyer.route('**/api/shop/orders/*', async (r) => {
+  const answer = await r.fetch();
+  const order = await answer.json();
+  await r.fulfill({ response: answer, json: { ...order, items: order.items.map((item) => ({ ...item, name: 'Teilnahmekarte' })) } });
+});
+await buyer.reload();
+await buyer.getByText('DE02 1203 0000 0000 2020 51').waitFor({ timeout: 10000 });
+assert.equal(await buyer.getByText('1 × Teilnahmekarte').count(), 2, 'both ticket types of the same name are listed');
+await shot(buyer, 'shop-done-same-names-mobile-light');
+await buyer.unroute('**/api/shop/orders/*');
 await buyer.goto(SHOP);
 await buyer.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
 await buyer.getByText('ausverkauft').waitFor();

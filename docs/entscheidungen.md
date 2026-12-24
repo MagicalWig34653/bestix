@@ -200,3 +200,9 @@ Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein
 Die Begründungen stehen an der Stelle, die sie betreffen (vor allem `deploy/swarm/stack.yaml`).
 Abweichung ADR: die Entscheidungen stehen in dieser Datei; ein Ordner docs/adr/ wäre eine zweite Ablage.
 
+
+## 2026-12-24 · Kartenarten einer Veranstaltung heißen verschieden
+Zwei gleich benannte Arten kann beim Bestellen niemand auseinanderhalten, und die Bestellseite brach daran ab.
+`events::clean` lehnt sie beim Speichern ab (Oberfläche und MCP), Groß-/Kleinschreibung und Leerzeichen am Rand
+zählen nicht als Unterschied. Keine Datenbankregel: Bestehende Veranstaltungen mit doppelten Namen bleiben
+bestellbar, die Bestellseite führt die Positionen deshalb nach ihrer Reihenfolge.
