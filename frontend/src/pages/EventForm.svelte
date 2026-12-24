@@ -230,7 +230,7 @@
       {#if past}
         <Notice kind="warning" title="Vorbei" class="mb-4">
           {status === 'published'
-            ? 'Diese Veranstaltung wird nicht mehr verkauft.'
+            ? 'Diese Veranstaltung wird nicht mehr verkauft und lässt sich nicht ändern.'
             : editable
               ? 'Der Termin liegt in der Vergangenheit. Zum Veröffentlichen wählen Sie ein neues Datum.'
               : 'Der Termin liegt in der Vergangenheit.'}
