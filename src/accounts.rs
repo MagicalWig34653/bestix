@@ -246,12 +246,13 @@ pub async fn users(db: &MySqlPool, actor: &Actor) -> Result<Vec<User>> {
     list(db).await
 }
 
+/// The one check for names of people, groups, access keys, passkeys, organizers and the system.
 pub(crate) fn clean_name(name: &str, max: usize) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > max || name.chars().any(char::is_control) {
-        return Err(Error::Invalid(
-            "Bitte geben Sie einen Namen an (höchstens 100 Zeichen, Gruppen 64).",
-        ));
+        return Err(Error::InvalidText(format!(
+            "Bitte geben Sie einen Namen an (höchstens {max} Zeichen)."
+        )));
     }
     Ok(name)
 }

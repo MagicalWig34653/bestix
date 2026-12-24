@@ -234,6 +234,11 @@ Die Abnahme fand die Meldung zu weit von den Feldern. Der Fehler nennt jetzt Nam
 und das Feld (`ticket_types.1.name`, für Oberfläche und MCP derselbe Satz). Die Oberfläche markiert alle
 gleich benannten Felder und springt zum späteren, auch aus dem Dialog „Veröffentlichen“; wie in den Einstellungen.
 
+## 2026-12-24 · Eine Namensprüfung
+`accounts::clean_name(name, Grenze)` prüft alle Namen (Personen 100, Gruppen und Zugänge 64, Passkeys 100,
+Veranstalter 100, System 60); die Meldung nennt die Grenze, die gilt. Vorher gab es drei Prüfungen, und die
+gemeinsame Meldung nannte „100 Zeichen, Gruppen 64“ auch dort, wo 64 galt.
+
 ## 2026-12-24 · Vorbei auch auf der Seite der Veranstaltung
 Die Seite einer vergangenen Veranstaltung (und `event_read`, Feld `past`) sagt „Vorbei“ wie die Liste: statt
 „Veröffentlicht“, ohne Link in den Shop und ohne Hinweise, was dem Shop noch fehlt; auf der Karte steht „Vorbei“ statt

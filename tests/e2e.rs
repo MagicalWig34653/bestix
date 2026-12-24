@@ -424,6 +424,50 @@ async fn the_app_name_is_set_in_one_place() {
 }
 
 #[tokio::test]
+async fn a_name_that_is_too_long_is_refused_with_the_limit_that_applies() {
+    let s = start().await;
+    let a = s.admin().await;
+    let long = |n: usize| "x".repeat(n + 1);
+    for (method, path, body, limit) in [
+        (Method::POST, "/api/tokens", json!({"name": long(64)}), 64),
+        (
+            Method::POST,
+            "/api/groups",
+            json!({"name": long(64), "rights": []}),
+            64,
+        ),
+        (
+            Method::POST,
+            "/api/users",
+            json!({"email": "kim@example.test", "name": long(100), "group_ids": []}),
+            100,
+        ),
+        (
+            Method::PUT,
+            "/api/settings",
+            json!({"organizers": [{"id": 1, "name": long(100)}]}),
+            100,
+        ),
+        (
+            Method::PUT,
+            "/api/settings",
+            json!({"app_name": long(60)}),
+            60,
+        ),
+    ] {
+        let (code, v) = a.call(method, path, body).await;
+        assert_eq!(code, 400, "{path}: {v}");
+        assert_eq!(
+            v["error"],
+            format!("Bitte geben Sie einen Namen an (höchstens {limit} Zeichen)."),
+            "{path}"
+        );
+    }
+    let (ok, out) = s.cli(&["organizer", "create", "--name", &long(100)]);
+    assert!(!ok && out.contains("höchstens 100 Zeichen"), "{out}");
+}
+
+#[tokio::test]
 async fn settings_are_saved_completely_or_not_at_all() {
     let s = start().await;
     let a = s.admin().await;
