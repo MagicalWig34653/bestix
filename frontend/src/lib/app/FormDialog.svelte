@@ -57,7 +57,7 @@
       {/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" class="min-h-11" onclick={() => (open = false)}>Abbrechen</Button>
-        <Button type="submit" variant={destructive ? 'destructive' : 'default'} class="min-h-11" disabled={busy}>{action}</Button>
+        <Button type="submit" variant={destructive ? 'destructive' : 'default'} class="min-h-11" disabled={busy} {busy} failed={!!error}>{action}</Button>
       </Dialog.Footer>
     </form>
   </Dialog.Content>

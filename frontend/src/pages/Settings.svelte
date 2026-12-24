@@ -38,10 +38,13 @@
     return several ? `${label} im Shop von ${whose}` : label;
   }
 
+  let busy = $state(false);
   async function save(event: Event) {
     event.preventDefault();
+    if (busy) return;
     message = error = '';
     invalid = undefined;
+    busy = true;
     try {
       // One request: everything is saved, or nothing.
       await api('/settings', 'PUT', {
@@ -65,6 +68,8 @@
       const input = document.getElementById(idOf(field, organizer));
       input?.focus({ preventScroll: true });
       input?.scrollIntoView({ block: 'center' });
+    } finally {
+      busy = false;
     }
   }
 </script>
@@ -93,7 +98,7 @@
         {/each}
         {#if error}<Notice kind="error" class="mt-4">{error}</Notice>{/if}
         <div class="mt-4 flex flex-wrap items-center gap-3">
-          <Button type="submit" class="min-h-11">Speichern</Button>
+          <Button type="submit" class="min-h-11" disabled={busy} {busy} failed={!!error} done="Gespeichert">Speichern</Button>
           {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
         </div>
       </form>

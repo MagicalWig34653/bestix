@@ -155,6 +155,7 @@
 </a>
 
 {#snippet card()}
+  <div class="lay-down">
   <Ticket {paper}>
     {#snippet main()}
       <p class="ticket-title m-0">{name.trim() || 'Ihre Veranstaltung'}</p>
@@ -165,6 +166,7 @@
     {/snippet}
     {#snippet stub()}<Punch shape={punch} on class="pu-large" />{/snippet}
   </Ticket>
+  </div>
 {/snippet}
 
 <Page {title} intro={id === null ? 'Vier Angaben genügen. Alles andere kann warten.' : ''}>
@@ -278,7 +280,7 @@
             {#if error}<Notice kind="error">{error}</Notice>{/if}
             {#if message}<Notice kind="success">{message}</Notice>{/if}
             <div class="flex flex-wrap gap-3">
-              <Button type="submit" variant="outline" class="min-h-11" disabled={busy}>Als Entwurf speichern</Button>
+              <Button type="submit" variant="outline" class="min-h-11" disabled={busy} {busy} failed={!!error} done="Gespeichert">Als Entwurf speichern</Button>
               <Button type="button" class="min-h-11" disabled={busy} onclick={askPublish}>Veröffentlichen</Button>
             </div>
           {/if}

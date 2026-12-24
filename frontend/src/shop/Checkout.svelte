@@ -148,7 +148,7 @@
       </div>
       <div class="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-2">
         {#if failed}<Notice kind="error" title="Noch nicht bestellt">{failed}</Notice>{/if}
-        <Button type="submit" class="min-h-12 w-full rounded-full text-base" disabled={busy}>
+        <Button type="submit" class="min-h-12 w-full rounded-full text-base" disabled={busy} {busy} failed={!!failed}>
           {busy ? 'Wird geprüft …' : total(event) > 0 ? 'Zahlungspflichtig bestellen' : 'Verbindlich anmelden'}
         </Button>
       </div>
