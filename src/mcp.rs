@@ -376,7 +376,7 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "groups_list" => json!({
             "groups": accounts::groups(db, actor).await?,
-            "rights": accounts::RIGHTS.iter().map(|(id, label)| json!({"id": id, "label": label, "organizer": accounts::ORGANIZER_RIGHTS.contains(id)})).collect::<Vec<_>>(),
+            "rights": accounts::right_list(),
         }),
         "group_save" => {
             let rights: Vec<String> = serde_json::from_value(a["rights"].clone())

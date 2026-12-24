@@ -233,3 +233,8 @@ bestellbar, die Bestellseite führt die Positionen deshalb nach ihrer Reihenfolg
 Die Abnahme fand die Meldung zu weit von den Feldern. Der Fehler nennt jetzt Namen und Nummern beider Kartenarten
 und das Feld (`ticket_types.1.name`, für Oberfläche und MCP derselbe Satz). Die Oberfläche markiert alle
 gleich benannten Felder und springt zum späteren, auch aus dem Dialog „Veröffentlichen“; wie in den Einstellungen.
+
+## 2026-12-24 · Seiten und Rechteliste stehen je an einer Stelle
+`frontend/src/lib/app/pages.ts` nennt jede Seite der Verwaltung einmal (Adresse, Titel, Zeichen, Inhalt, wer sie
+öffnen darf); Menü und Seitenwahl lesen dieselbe Liste. Die Rechteliste für Gruppen baut `accounts::right_list`
+für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinanderlaufen.

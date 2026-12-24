@@ -6,6 +6,7 @@
 use crate::auth::{self, digest, secret};
 use crate::error::{Error, Result};
 use serde::Serialize;
+use serde_json::{Value, json};
 use sqlx::{MySqlConnection, MySqlPool, Row};
 use std::collections::BTreeSet;
 
@@ -26,6 +27,14 @@ pub const RIGHTS: &[(&str, &str)] = &[
     (ORDERS_VIEW, "Bestellungen ansehen"),
     (PAYMENTS_MANAGE, "Zahlungen, Rechnungen und Storno"),
 ];
+
+/// All rights as a group is put together from them, for the interface and the assistant.
+pub fn right_list() -> Value {
+    RIGHTS
+        .iter()
+        .map(|(id, label)| json!({"id": id, "label": label, "organizer": ORGANIZER_RIGHTS.contains(id)}))
+        .collect()
+}
 
 /// The rights a role of one organizer may carry; the others concern the whole system.
 pub const ORGANIZER_RIGHTS: &[&str] = &[EVENTS_VIEW, EVENTS_MANAGE, ORDERS_VIEW, PAYMENTS_MANAGE];
