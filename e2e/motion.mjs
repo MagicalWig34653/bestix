@@ -8,7 +8,9 @@ const record = () => {
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {
     window.__motion.push(`script${options?.pseudoElement ?? ''}`);
-    return animate.call(this, frames, options);
+    const animation = animate.call(this, frames, options);
+    if (options?.pseudoElement) window.__mark = animation;
+    return animation;
   };
 };
 
@@ -93,6 +95,20 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await reset();
       await open('Veranstaltungen');
       await moved('script::before', 'menu mark travels');
+      // While it travels it lies behind the labels, also the one it leaves.
+      if (!calm) {
+        const readable = await page.evaluate(() => {
+          const mark = window.__mark;
+          mark.pause();
+          mark.currentTime = 0;
+          const left = [...mark.effect.target.closest('.menu').querySelectorAll('a')].find((a) => a.textContent.trim() === 'Übersicht');
+          const box = left.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          mark.play();
+          return left.contains(hit);
+        });
+        assert.ok(readable, `${label}: the travelling mark covers no label`);
+      }
       await frames('menu');
 
       // The printer appears only when loading takes longer than half a second.
@@ -136,6 +152,8 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       // The sign for light and dark turns in; a message slides up.
       await open('Mein Konto');
       await reset();
+      const rows = await page.getByRole('button', { name: /^(Wie das Gerät|Hell|Dunkel)$/ }).evaluateAll((all) => new Set(all.map((b) => b.offsetTop)).size);
+      assert.equal(rows, 1, `${label}: the three looks sit in one row`);
       await page.getByRole('button', { name: 'Dunkel' }).click();
       await moved('script', 'sign for light and dark turns in');
       await frames('theme');

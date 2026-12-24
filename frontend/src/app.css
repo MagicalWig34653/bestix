@@ -509,10 +509,12 @@ a.tw:hover {
 /* Motion of the element catalog, second part. Reduced motion shows only the result. */
 
 /* The chosen area in the side bar is notched like a ticket. The mark of a menu lies behind its entry, so that it can travel on its own. */
+/* The list is the stacking context, so the travelling mark passes behind every entry. */
+.menu {
+  isolation: isolate;
+}
 .menu [aria-current] {
   position: relative;
-  z-index: 0;
-  isolation: isolate;
 }
 .menu [aria-current]::before {
   content: '';

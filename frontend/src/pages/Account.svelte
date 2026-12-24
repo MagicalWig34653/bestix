@@ -107,11 +107,11 @@
       <fieldset class="m-0 border-0 p-0">
         <legend class="mb-2 text-lg font-semibold">Darstellung</legend>
         <p class="mt-0 text-sm text-muted-foreground">Gilt nur in diesem Browser.</p>
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap gap-1 md:gap-2">
           {#each themes as theme (theme.id)}
             <Button
               variant={app.theme === theme.id ? 'default' : 'outline'}
-              class="min-h-11"
+              class="min-h-11 max-md:px-2.5"
               aria-pressed={app.theme === theme.id}
               onclick={(e: MouseEvent) => {
                 app.setTheme(theme.id);
