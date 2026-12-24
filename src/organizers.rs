@@ -3,7 +3,7 @@
 
 use crate::accounts::{
     self, Actor, EVENTS_MANAGE, EVENTS_VIEW, ORDERS_VIEW, ORGANIZER_RIGHTS, PAYMENTS_MANAGE,
-    SETTINGS_MANAGE,
+    SETTINGS_MANAGE, clean_name,
 };
 use crate::error::{Error, Result};
 use serde::Serialize;
@@ -28,16 +28,6 @@ pub struct Organizer {
     pub rights: Vec<&'static str>,
 }
 
-fn clean_name(name: &str) -> Result<&str> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
-        return Err(Error::Invalid(
-            "Bitte geben Sie einen Namen mit höchstens 100 Zeichen an.",
-        ));
-    }
-    Ok(name)
-}
-
 fn taken(e: sqlx::Error) -> Error {
     match e.as_database_error() {
         Some(d) if d.is_unique_violation() => {
@@ -48,7 +38,7 @@ fn taken(e: sqlx::Error) -> Error {
 }
 
 pub async fn create(db: &MySqlPool, name: &str) -> Result<u64> {
-    let name = clean_name(name)?;
+    let name = clean_name(name, 100)?;
     let mut tx = db.begin().await?;
     let id = sqlx::query("INSERT INTO organizers (name) VALUES (?)")
         .bind(name)
@@ -97,7 +87,7 @@ pub async fn visible(db: &MySqlPool, actor: &Actor) -> Result<Vec<Organizer>> {
 
 pub async fn rename(db: &mut MySqlConnection, actor: &Actor, id: u64, name: &str) -> Result<()> {
     actor.require(SETTINGS_MANAGE)?;
-    let name = clean_name(name).map_err(|e| e.at("name"))?;
+    let name = clean_name(name, 100).map_err(|e| e.at("name"))?;
     let exists: Option<u64> = sqlx::query_scalar("SELECT id FROM organizers WHERE id = ?")
         .bind(id)
         .fetch_optional(&mut *db)
