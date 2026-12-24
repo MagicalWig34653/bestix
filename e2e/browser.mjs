@@ -406,6 +406,7 @@ await page.getByLabel('Veranstalter', { exact: true }).fill('Akademie Neu');
 await fillShop();
 await save(page);
 await atField(page, 'shop-1-iban', 'Die IBAN stimmt nicht');
+await page.locator('#shop-1-iban-error').getByText('Nichts wurde gespeichert.').waitFor();
 await page.getByRole('alert').getByText('Nichts gespeichert. Bitte prüfen: IBAN.').waitFor();
 assert.equal(await page.getByText('Gespeichert.', { exact: true }).count(), 0);
 await shot(page, 'settings-iban-error-desktop-light');
@@ -742,20 +743,45 @@ await shot(page, 'delete-confirm-desktop-light');
 await page.getByRole('button', { name: 'Endgültig löschen' }).click();
 await page.locator('main').getByRole('heading', { name: 'Sam Beispiel' }).waitFor({ state: 'detached' });
 
-// With several organizers the message names whose shop it means.
+// With several organizers the message names whose shop it means, also where the page lands: the first shop is the
+// one furthest from the summary at the save button.
 execFileSync('target/debug/bestix', ['organizer', 'create', '--name', 'Verein Beispielhausen'], { stdio: 'ignore' });
-for (const view of VIEWS) {
+/** Contrast of the field's border against its card (WCAG 1.4.11 asks for 3). */
+const borderContrast = (input) => {
+  const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const paint = (...colors) => {
+    for (const color of ['#000', ...colors]) {
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const card = getComputedStyle(input.closest('[data-slot="card"]')).backgroundColor;
+  const [a, b] = [paint(card, getComputedStyle(input).borderTopColor), paint(card)].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+};
+/** Seen as the page stands: inside the window and under none of the floating bars. */
+const inSight = (element) => {
+  const r = element.getBoundingClientRect();
+  return [r.top + 2, r.bottom - 2].every((y) => element.contains(document.elementFromPoint(r.left + 4, y)));
+};
+for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);
     await go(p, view, 'Einstellungen');
     await p.locator('#organizer-1').fill('Akademie Neu');
-    await p.locator('#shop-2-iban').fill('DE02 1203 0000 0000 2020 52');
+    await p.locator('#shop-1-iban').fill('DE02 1203 0000 0000 2020 52');
     await p.getByRole('button', { name: 'Speichern', exact: true }).click();
-    await p.locator('#shop-2-iban-error').getByText('Die IBAN stimmt nicht').waitFor();
-    assert.equal(await p.evaluate(() => document.activeElement.id), 'shop-2-iban');
+    const sentence = p.locator('#shop-1-iban-error');
+    await sentence.getByText('Shop von Akademie Neu: Die IBAN stimmt nicht. Bitte prüfen Sie die Ziffern. Nichts wurde gespeichert.').waitFor();
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'shop-1-iban');
+    assert.ok(await sentence.evaluate(inSight), `${view.name} ${scheme}: the sentence is in sight`);
+    const contrast = await p.locator('#shop-1-iban').evaluate(borderContrast);
+    assert.ok(contrast >= 3, `${view.name} ${scheme}: border contrast ${contrast.toFixed(2)}`);
     await shot(p, `settings-error-field-${view.name}-${scheme}`);
-    const summary = p.getByRole('alert').getByText('Nichts gespeichert. Bitte prüfen: IBAN im Shop von Verein Beispielhausen.');
+    const summary = p.getByRole('alert').getByText('Nichts gespeichert. Bitte prüfen: IBAN im Shop von Akademie Neu.');
     await summary.waitFor();
     await summary.scrollIntoViewIfNeeded();
     await shot(p, `settings-error-summary-${view.name}-${scheme}`);
@@ -764,6 +790,24 @@ for (const view of VIEWS) {
     assert.equal(await p.locator('#organizer-1').inputValue(), 'Akademie Beispielstadt');
     await p.context().close();
   }
+}
+
+// Saved, but the page cannot read it back: it says both, and no error.
+for (const view of VIEWS) {
+  const p = await open(view, 'light');
+  await signIn(p);
+  await go(p, view, 'Einstellungen');
+  await p.locator('#shop-1-iban').waitFor();
+  await p.route('**/api/organizers/*/shop', (r) => (r.request().method() === 'GET' ? r.abort() : r.continue()));
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await p.getByText('Gespeichert.', { exact: true }).waitFor();
+  const stale = p.getByText('Die Seite konnte den Stand danach nicht neu laden.');
+  await stale.waitFor();
+  assert.equal(await p.getByRole('alert').count(), 0);
+  assert.equal(await p.getByRole('button', { name: 'Fehler' }).count(), 0);
+  await stale.scrollIntoViewIfNeeded();
+  await shot(p, `settings-saved-not-reloaded-${view.name}-light`);
+  await p.context().close();
 }
 
 await browser.close();
