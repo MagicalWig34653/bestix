@@ -236,7 +236,14 @@ await guest.getByRole('button', { name: 'Mehr' }).click();
 assert.deepEqual(await menu(guest), ['Assistent', 'Mein Konto', 'Übersicht']);
 await guest.keyboard.press('Escape');
 const blocked = guest.getByText('Diese Seite ist für Sie nicht freigeschaltet');
+// From the overview every time: the notice leaves with a motion and must not answer for the next address.
+const toOverview = async () => {
+  await guest.goto(`${BASE_URL}/#/`);
+  await guest.getByText('Alles in Ordnung').waitFor();
+  await blocked.waitFor({ state: 'detached' });
+};
 for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people']) {
+  await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();
 }
@@ -245,6 +252,7 @@ await guest.emulateMedia({ colorScheme: 'dark' });
 await shot(guest, 'no-rights-mobile-dark');
 await guest.emulateMedia({ colorScheme: 'light' });
 for (const [route, title] of [['assistant', 'Assistent'], ['account', 'Mein Konto']]) {
+  await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await guest.getByRole('heading', { level: 1, name: title }).waitFor();
   assert.equal(await blocked.count(), 0, `${route} is open to everyone`);
