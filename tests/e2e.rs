@@ -350,7 +350,7 @@ async fn first_admin_signs_in_sees_a_healthy_service_and_signs_out() {
     assert_eq!(a.me["organizers"][0]["name"], "Mein Veranstalter");
     let (code, status) = a.get("/api/status").await;
     assert_eq!(code, 200);
-    assert_eq!(status["database"], true);
+    assert!(status.get("database").is_none(), "{status}");
     assert!(status["version"].as_str().unwrap().starts_with("0.1"));
 
     // A change without the CSRF header is rejected.
@@ -717,7 +717,9 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
     ] {
         assert!(names.contains(&n), "{n} missing in {names:?}");
     }
-    assert!(s.tool(&token, "service_status", json!({})).await.0);
+    let (ok, out) = s.tool(&token, "service_status", json!({})).await;
+    assert!(ok, "{out}");
+    assert!(!out.to_string().contains("database"), "{out}");
     let (ok, out) = s
         .tool(
             &token,
@@ -851,7 +853,9 @@ async fn a_lost_database_is_named_instead_of_reporting_health() {
     });
     let s = start_on(&format!("{prefix}@127.0.0.1:{port}")).await;
     let admin = s.admin().await;
-    assert_eq!(admin.get("/api/status").await.1["database"], true);
+    assert_eq!(admin.get("/api/status").await.0, StatusCode::OK);
+    let ready = format!("{}/ready", s.base);
+    assert_eq!(Client::new().get(&ready).send().await.unwrap().status(), 200);
 
     proxy.abort();
     let started = std::time::Instant::now();
@@ -862,6 +866,10 @@ async fn a_lost_database_is_named_instead_of_reporting_health() {
         "{body}"
     );
     assert!(started.elapsed() < Duration::from_secs(10));
+    // The probe of the operator says the same.
+    let probe = Client::new().get(&ready).send().await.unwrap();
+    assert_eq!(probe.status(), 503);
+    assert_eq!(probe.text().await.unwrap(), "database unavailable");
 }
 
 #[tokio::test]
