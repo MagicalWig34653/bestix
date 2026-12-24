@@ -1,0 +1,86 @@
+version: '3.8'
+# Swarm stack of Bestix: one-shot migration and the app. MariaDB and the TLS proxy are external.
+# Structure follows Todolino's deploy folder. Single server with its own MariaDB: deploy/compose.
+#
+# Abweichung VORLAGE-DATEI[deploy/swarm/healthcheck.sh]: the image has no shell; `bestix healthcheck` checks /ready.
+# Abweichung VORLAGE-STACK[source]: belongs to the configs entry of the template (see next line).
+# Abweichung VORLAGE-STACK[configs]: no check script to mount, the program checks itself (see above).
+# Abweichung VORLAGE-DATEI[deploy/swarm/stack.*.yaml]: no mail, push, AI, GitHub, S3, pinned service or rotatable key in Bestix.
+# Abweichung VORLAGE-DATEI[docs/GITHUB-APP-EINRICHTUNG.md]: Bestix has no GitHub App.
+# Abweichung VORLAGE-SECRET[bootstrap_token]: the first account is created by setup.sh with `bestix user create`
+# (one-time link), so there is no start secret.
+# Abweichung VORLAGE-SECRET[*_key]: only the database password and the data key; none of these features exist.
+# Abweichung VORLAGE-SECRET[*_secret]: see above.
+# Abweichung VORLAGE-SECRET[smtp_password]: Bestix sends no mail.
+# Abweichung VORLAGE-SECRET[settings_key_previous]: the data key is never rotated (stored data would be unreadable).
+x-env: &env
+  DB_HOST: ${DB_HOST:?Einrichtung unvollständig, DB_HOST fehlt. Zuerst deploy/swarm/setup.sh ausführen}
+  DB_PORT: ${DB_PORT:-3306}
+  DB_NAME: ${DB_NAME:-bestix}
+  DB_USER: ${DB_USER:-bestix}
+  DB_PASSWORD_FILE: /run/secrets/db_password
+  BESTIX_PUBLIC_URL: ${BESTIX_PUBLIC_URL:?Einrichtung unvollständig, BESTIX_PUBLIC_URL fehlt}
+  BESTIX_TRUSTED_PROXIES: ${BESTIX_TRUSTED_PROXIES:-}
+  BESTIX_DATA_KEY_FILE: /run/secrets/data_key
+  BESTIX_LISTEN: 0.0.0.0:8080
+x-common: &common
+  image: ghcr.io/magicalwig34653/bestix:${BESTIX_IMAGE_TAG:-latest}
+  networks: [internal]
+  environment: *env
+  secrets: [db_password, data_key]
+x-deploy: &deploy
+  resources:
+    limits:
+      cpus: '${CPU_LIMIT:-0}'
+      memory: ${MEMORY_LIMIT:-0}
+  update_config:
+    parallelism: 1
+    delay: 5s
+    order: start-first
+    monitor: 60s
+    failure_action: rollback
+  rollback_config:
+    parallelism: 1
+    order: stop-first
+  restart_policy:
+    condition: any
+    delay: 5s
+services:
+  # Listed first: deploy/swarm/update.sh reads the image name of the release from the first image line.
+  backend:
+    <<: *common
+    command: [serve]
+    healthcheck:
+      test: [CMD, /usr/local/bin/bestix, healthcheck]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    ports:
+      - target: 8080
+        published: ${BESTIX_PORT:-8080}
+        protocol: tcp
+        mode: ingress
+    deploy:
+      <<: *deploy
+      replicas: ${APP_REPLICAS:-2}
+  migrate:
+    <<: *common
+    command: [migrate]
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: 0
+      restart_policy:
+        condition: none
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+secrets:
+  db_password:
+    external: true
+    name: ${DB_PASSWORD_SECRET:-bestix_db_password}
+  data_key:
+    external: true
+    name: ${DATA_KEY_SECRET:-bestix_data_key}

@@ -51,6 +51,8 @@ elif [ -z "$TAG" ]; then
   docker pull -q "$IMAGE:latest" >/dev/null || fail "Abbild $IMAGE:latest nicht ladbar (Netz? Zugriff auf die Registry?)"
   TAG="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:latest" | cut -c1-7)"
   [ -n "$TAG" ] || fail "das Abbild nennt keinen Stand; bitte --tag angeben"
+  # Images are tagged sha-<short commit>; builds from before that carry the short commit alone.
+  if docker pull -q "$IMAGE:sha-$TAG" >/dev/null 2>&1; then TAG="sha-$TAG"; fi
 fi
 
 if ! docker image inspect "$IMAGE:$TAG" >/dev/null 2>&1; then

@@ -1,4 +1,4 @@
-//! Command line: serve (default), `healthcheck`, `user create`, `user link`, `--version`.
+//! Command line: serve (default), `migrate`, `healthcheck`, `user create`, `user link`, `--version`.
 
 use bestix::config::{self, Config};
 use bestix::{accounts, healthcheck, orders, organizers, web};
@@ -7,7 +7,7 @@ use sqlx::mysql::MySqlPoolOptions;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: bestix [serve | healthcheck | --version | \
+const USAGE: &str = "usage: bestix [serve | migrate | healthcheck | --version | \
 user create --email ADDRESS --name NAME [--admin] | user link --email ADDRESS | \
 organizer create --name NAME]";
 
@@ -22,6 +22,7 @@ async fn main() -> ExitCode {
             Ok(())
         }
         ["healthcheck"] => healthcheck::check(&config::listen()).await,
+        ["migrate"] => migrate().await,
         ["user", action @ ("create" | "link"), rest @ ..] => user(action, rest).await,
         ["organizer", "create", rest @ ..] => organizer(rest).await,
         _ => Err(USAGE.to_string()),
@@ -79,6 +80,12 @@ async fn check_data_key(db: &MySqlPool, config: &Config) -> Result<(), String> {
     } else {
         Err("BESTIX_DATA_KEY is not the key this database was written with".to_string())
     }
+}
+
+/// Applies migrations and ends; the deployment runs this before it rolls out new replicas.
+async fn migrate() -> Result<(), String> {
+    database(&Config::from_env()?).await?.close().await;
+    Ok(())
 }
 
 /// Ends overdue reservations; safe in every replica.

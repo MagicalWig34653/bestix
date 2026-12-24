@@ -1,0 +1,19 @@
+#key	group	type	default	unit	min	max	choices	apply	secret	summary
+BESTIX_IMAGE_TAG	Image und Replikate	text:imagetag	latest			128		envOnly	0	Tag des Images. Besser ein fester Tag (sha-<Commit>) als latest; update.sh setzt ihn.
+BESTIX_STACK	Image und Replikate	text:stackname	bestix			31		envOnly	0	Name des Swarm-Stacks; setup.sh trägt ihn ein, update.sh liest ihn.
+APP_REPLICAS	Image und Replikate	int	2		1	50		envOnly	0	Anzahl der Replikate.
+CPU_LIMIT	Image und Replikate	number	0	CPUs	0	256		envOnly	0	CPU-Limit je Replikat (0 = unbegrenzt).
+MEMORY_LIMIT	Image und Replikate	text:memlimit	0			16		envOnly	0	Speicher-Limit je Replikat, z. B. 512M (0 = unbegrenzt).
+BESTIX_PORT	Netz	int	8080		1	65535		envOnly	0	Veröffentlichter Port (davor gehört ein TLS-Reverse-Proxy).
+BESTIX_TRUSTED_PROXIES	Netz	text:proxies?				500		envOnly	0	Zusätzliche Adressen des Reverse Proxy, einzelne IP-Adressen durch Komma getrennt.
+BESTIX_PUBLIC_URL	Anwendung	text:httpurl	https://tickets.example.test			255		envOnly	0	Öffentliche Adresse (https://host), ohne Schrägstrich am Ende.
+DB_HOST	Datenbank	text:dbhost				253		envOnly	0	Host der externen MariaDB (von allen Swarm-Knoten erreichbar). Pflicht.
+DB_PORT	Datenbank	int	3306		1	65535		envOnly	0	Port der MariaDB.
+DB_NAME	Datenbank	text:dbident	bestix			64		envOnly	0	Name der Datenbank.
+DB_USER	Datenbank	text:dbuser	bestix			64		envOnly	0	Datenbank-Benutzer. Das Passwort liegt im Swarm-Secret.
+DB_PASSWORD_SECRET	Secret-Namen	text:secretname	bestix_db_password			64		envOnly	0	Name des Swarm-Secrets mit dem DB-Passwort.
+DATA_KEY_SECRET	Secret-Namen	text:secretname	bestix_data_key			64		envOnly	0	Name des Swarm-Secrets mit dem Datenschlüssel. Der Schlüssel selbst darf nie wechseln.
+DB_PASSWORD	Datenbank	secret						envOnly	1	Datenbank-Passwort (Swarm-Secret).
+PLACEMENT_CONSTRAINTS	Image und Replikate	text:free?				200		envOnly	0	Swarm-Bedingungen für App und Migration, z. B. node.role==worker (leer: keine).
+PLACEMENT_PREFERENCES	Image und Replikate	text:free?				200		envOnly	0	Verteilung über Knoten-Labels, z. B. node.labels.zone (leer: keine).
+EXCLUDE_LABEL	Image und Replikate	text:free?				200		envOnly	0	Knoten mit diesem Label=true bekommen keine Aufgabe (leer: keine Ausnahme).

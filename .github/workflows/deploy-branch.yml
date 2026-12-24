@@ -10,6 +10,9 @@ on:
       - LICENSE
       - NOTICE
       - "deploy/**"
+      - scripts/swarm-deploy.sh
+      - "scripts/*-db.sh"
+      - scripts/db-common.sh
       - docs/BETRIEB.md
       - .github/workflows/deploy-branch.yml
   workflow_dispatch:
