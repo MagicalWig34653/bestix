@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { checkMotion } from './motion.mjs';
 
 const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`);
 const { chromium } = require('playwright');
@@ -633,6 +634,8 @@ for (const width of [320, 390]) {
   assert.deepEqual(misfits, [], `${width}px`);
 }
 await elsewhere.context().close();
+
+await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, shots: SHOTS, problems });
 
 // Delete again: the full lifecycle is reachable in the interface.
 await go(page, desktop, 'Gruppen');

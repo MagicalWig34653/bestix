@@ -1,0 +1,164 @@
+// The motions of the element catalog: each one starts where it belongs, and none with reduced motion.
+import assert from 'node:assert/strict';
+
+// Every CSS animation that starts and every scripted one is noted in the page.
+const record = () => {
+  window.__motion = [];
+  document.addEventListener('animationstart', (e) => window.__motion.push(e.animationName), true);
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (frames, options) {
+    window.__motion.push(`script${options?.pseudoElement ?? ''}`);
+    return animate.call(this, frames, options);
+  };
+};
+
+export async function checkMotion({ browser, base, shop, password, shots, problems }) {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    const calm = reducedMotion === 'reduce';
+    for (const [device, viewport, scheme] of [
+      ['desktop', { width: 1280, height: 860 }, 'light'],
+      ['mobile', { width: 390, height: 844 }, 'dark'],
+    ]) {
+      const context = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion, locale: 'de-DE' });
+      await context.addInitScript(record);
+      const page = await context.newPage();
+      page.on('pageerror', (e) => problems.push(e.message));
+      const label = `${device}, ${reducedMotion}`;
+      // Screens taken while things move, for the picture series on the card.
+      const frames = async (name) => {
+        if (calm) return;
+        for (let i = 0; i < 4; i++) {
+          await page.screenshot({ path: `${shots}/motion-${name}-${device}-${i}.png` });
+          await page.waitForTimeout(60);
+        }
+      };
+      const moved = async (name, what) => {
+        if (!calm) await page.waitForFunction((n) => window.__motion.includes(n), name, { timeout: 3000 }).catch(() => {});
+        const all = await page.evaluate(() => window.__motion);
+        assert.equal(all.includes(name), !calm, `${label}: ${what} (${name}) in ${JSON.stringify(all)}`);
+      };
+      const reset = () => page.evaluate(() => (window.__motion = []));
+      // Holds the next requests to a path until released.
+      const hold = async (path) => {
+        let release;
+        const held = new Promise((resolve) => (release = resolve));
+        await page.route(path, async (route) => {
+          await held;
+          await route.continue();
+        });
+        return async () => {
+          release();
+          await page.unrouteAll({ behavior: 'wait' });
+        };
+      };
+      const open = async (title) => {
+        if (device === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
+          await page.getByRole('button', { name: 'Mehr' }).click();
+        await page.getByRole('navigation').getByRole('link', { name: title }).click();
+        await page.getByRole('heading', { level: 1, name: title }).waitFor();
+      };
+
+      await page.goto(base);
+      await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+      await page.getByLabel('Passwort', { exact: true }).fill(password);
+      // A button that takes time shows the perforation, and its answer when it failed.
+      await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
+      let release = await hold('**/api/auth/login');
+      await reset();
+      await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+      await page.locator('button[aria-busy="true"]').waitFor();
+      await moved('perforation', 'perforation while the button works');
+      await frames('button');
+      await release();
+      await page.locator('button[data-answer="Fehler"]').waitFor();
+      await page.getByLabel('Passwort', { exact: true }).fill(password);
+      await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
+      await page.getByText('Alles in Ordnung').waitFor();
+
+      // The mark in the menu travels to the new page.
+      await reset();
+      await open('Veranstaltungen');
+      await moved('script::before', 'menu mark travels');
+      await frames('menu');
+
+      // The printer appears only when loading takes longer than half a second.
+      release = await hold('**/api/users*');
+      await reset();
+      await open('Personen').catch(() => {});
+      await page.waitForTimeout(250);
+      assert.equal(await page.locator('[data-printer]').count(), 0, `${label}: no printer before half a second`);
+      await page.locator('[data-printer]').waitFor();
+      await moved('print', 'printer pushes line by line');
+      await frames('printer');
+      await release();
+      await page.getByRole('button', { name: 'Person einladen' }).waitFor();
+
+      // The window grows out of its button and goes back into it.
+      await reset();
+      await page.getByRole('button', { name: 'Person einladen' }).click();
+      await frames('window');
+      await moved('window-open', 'window grows from the button');
+      await reset();
+      await page.getByRole('button', { name: 'Abbrechen' }).click();
+      await moved('window-close', 'window shrinks back');
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+      // The one on/off setting is a switch.
+      await page.getByRole('button', { name: 'Bearbeiten' }).first().click();
+      const toggle = page.getByRole('switch', { name: /Gesperrt/ });
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true', `${label}: switch turns on`);
+      const thumb = await toggle.locator('span').evaluate((e) => getComputedStyle(e).transitionDuration);
+      assert.equal(thumb !== '0s', !calm, `${label}: switch thumb transition ${thumb}`);
+      await frames('switch');
+      await toggle.click();
+      await page.getByRole('button', { name: 'Abbrechen' }).click();
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+      // The sign for light and dark turns in; a message slides up.
+      await open('Mein Konto');
+      await reset();
+      await page.getByRole('button', { name: 'Dunkel' }).click();
+      await moved('script', 'sign for light and dark turns in');
+      await frames('theme');
+      await page.getByRole('button', { name: 'Wie das Gerät' }).click();
+      await reset();
+      await page.getByRole('button', { name: 'Namen speichern' }).click();
+      await page.getByText('Gespeichert.').waitFor();
+      await moved('slip', 'message slides up');
+      await page.locator('button[data-answer="Gespeichert"]').waitFor();
+      await frames('message');
+
+      // The list to choose from rolls out of its field.
+      await open('Gruppen');
+      await page.getByRole('button', { name: 'Neue Gruppe' }).click();
+      const list = page.getByRole('dialog').locator('select');
+      const rolls = await list.evaluate((e) => [getComputedStyle(e).appearance, getComputedStyle(e, '::picker(select)').transitionDuration]);
+      assert.equal(rolls[0], 'base-select', `${label}: styled list`);
+      assert.equal(rolls[1] !== '0s', !calm, `${label}: list rolls out ${rolls[1]}`);
+      await list.click();
+      await frames('list');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Abbrechen' }).click();
+
+      // A card is laid down when the event changes; the address field draws its tick or pushes back.
+      await reset();
+      await page.goto(`${shop}/#/`);
+      await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
+      await page.getByRole('heading', { level: 1, name: 'Fachtag Herbst 2027' }).waitFor();
+      await moved('lay', 'card is laid down');
+      await frames('card');
+      await page.getByRole('button', { name: / mehr$/ }).first().click();
+      await page.getByRole('button', { name: 'Weiter' }).click();
+      const mail = page.getByLabel('E-Mail', { exact: true });
+      await mail.fill('kim@example');
+      await reset();
+      await page.getByRole('button', { name: /bestellen|anmelden/i }).click();
+      await moved('shove', 'field pushes back');
+      await mail.fill('kim@example.test');
+      await page.locator('.field-check[data-good]').waitFor();
+      await frames('field');
+      await context.close();
+    }
+  }
+}

@@ -517,3 +517,267 @@ a.tw:hover {
     mask: none;
   }
 }
+
+/* Motion of the element catalog, second part. Reduced motion shows only the result. */
+
+/* The chosen mark of a menu lies behind its entry, so that it can travel on its own. */
+.menu [aria-current] {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+}
+.menu [aria-current]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--paper-mint);
+}
+@media (min-width: 768px) {
+  .menu .nav-notch[aria-current]::before {
+    -webkit-mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
+    mask: radial-gradient(circle 6px at 100% 50%, #0000 96%, #000);
+  }
+}
+
+/* A button that takes time runs its perforation, then prints the answer over the label. */
+button[data-slot='button'] {
+  position: relative;
+}
+button[aria-busy='true'] {
+  pointer-events: none;
+}
+button[aria-busy='true']:disabled {
+  opacity: 1;
+}
+button[aria-busy='true']::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 4px;
+  height: 4px;
+  background: radial-gradient(circle 1.7px at 5px 50%, currentColor 80%, #0000) 0 0 / 10px 4px;
+  animation: perforation 0.4s linear infinite;
+}
+@keyframes perforation {
+  to { background-position: 10px 0; }
+}
+button[data-answer]::after {
+  content: attr(data-answer);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--success);
+  color: var(--surface);
+  animation: say 0.2s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+button[data-answer='Fehler']::after {
+  background: var(--destructive);
+}
+button[data-answer='Fehler'] {
+  animation: shove 0.24s ease-out;
+}
+@keyframes say {
+  from { clip-path: inset(100% 0 0 0 round 22px); }
+  to { clip-path: inset(0 round 22px); }
+}
+@keyframes shove {
+  35% { transform: translateX(8px); }
+  70% { transform: translateX(-2px); }
+}
+
+/* The printer pushes line by line while something takes long. */
+.printer {
+  position: relative;
+  height: 74px;
+  width: 100%;
+  max-width: 280px;
+  overflow: hidden;
+}
+.printer::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 9px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 82%, var(--page));
+  z-index: 1;
+}
+.printer i {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 4px;
+  height: 70px;
+  background:
+    linear-gradient(var(--text), var(--text)) 16px 14px / 40% 3px no-repeat,
+    linear-gradient(var(--text), var(--text)) 16px 32px / 64% 3px no-repeat,
+    var(--paper-mint);
+  transform: translateY(-23px);
+  animation: print 0.8s infinite;
+}
+@keyframes print {
+  0% { transform: translateY(-70px); animation-timing-function: cubic-bezier(0.2, 0.85, 0.25, 1); }
+  33% { transform: translateY(-46px); animation-timing-function: cubic-bezier(0.2, 0.85, 0.25, 1); }
+  66% { transform: translateY(-23px); animation-timing-function: cubic-bezier(0.2, 0.85, 0.25, 1); }
+  90% { transform: none; }
+  to { transform: translateY(74px); }
+}
+
+/* A window grows out of its button and goes back into it. */
+[data-slot='dialog-content'] {
+  transform-origin: 0 0;
+}
+[data-slot='dialog-content'][data-open] {
+  animation: window-open 0.32s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+[data-slot='dialog-content'][data-closed] {
+  animation: window-close 0.22s cubic-bezier(0.4, 0, 0.5, 1) forwards;
+}
+@keyframes window-open {
+  from {
+    transform: translate(var(--from-x, 0), var(--from-y, 0)) scale(var(--from-scale, 0.95));
+    clip-path: inset(0 var(--clip-x, 0) var(--clip-y, 0) var(--clip-x, 0) round 12px);
+  }
+  to { clip-path: inset(0 0 0 0 round 12px); }
+}
+@keyframes window-close {
+  from { clip-path: inset(0 0 0 0 round 12px); }
+  60% { opacity: 1; }
+  to {
+    transform: translate(var(--from-x, 0), var(--from-y, 0)) scale(var(--from-scale, 0.95));
+    clip-path: inset(0 var(--clip-x, 0) var(--clip-y, 0) var(--clip-x, 0) round 12px);
+    opacity: 0;
+  }
+}
+
+/* A message slides up. */
+[data-notice] {
+  animation: slip 0.24s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+@keyframes slip {
+  from { transform: translateY(26px); opacity: 0; }
+}
+
+/* A card is laid down. */
+.lay-down {
+  animation: lay 0.28s cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+@keyframes lay {
+  from { transform: translateY(-22px) rotate(-1.4deg) scale(1.02); opacity: 0; }
+  30% { opacity: 1; }
+}
+
+/* The tick draws itself; a refused field pushes back. */
+.field-check {
+  position: relative;
+}
+.field-check::after {
+  content: '';
+  position: absolute;
+  right: 13px;
+  top: calc(50% - 10px);
+  width: 20px;
+  height: 20px;
+  background: var(--success);
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12.5l5.5 5.5L20 6.5'/%3E%3C/svg%3E") center / 100% no-repeat;
+  -webkit-mask: var(--tick);
+  mask: var(--tick);
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 0.2s cubic-bezier(0.2, 0.85, 0.25, 1);
+  pointer-events: none;
+}
+.field-check[data-good]::after {
+  clip-path: inset(0);
+}
+.field-check[data-good] input {
+  padding-right: 40px;
+}
+.field-check.shove {
+  animation: shove 0.24s ease-out;
+}
+
+/* The list to choose from rolls out of its field. */
+@supports (appearance: base-select) {
+  select.pick-list {
+    appearance: base-select;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  select.pick-list::picker-icon {
+    content: '';
+    width: 9px;
+    height: 9px;
+    border: solid;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-3px) rotate(45deg);
+    margin-left: 12px;
+    transition: transform 0.2s cubic-bezier(0.2, 1.5, 0.4, 1);
+  }
+  select.pick-list:open::picker-icon {
+    transform: translateY(2px) rotate(225deg);
+  }
+  select.pick-list::picker(select) {
+    appearance: base-select;
+    margin-top: 6px;
+    border: 0;
+    border-radius: 14px;
+    padding: 5px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 0 0 1px var(--line), 0 16px 30px -12px #0006;
+    clip-path: inset(0 -30px 100% -30px);
+    transition:
+      clip-path 0.2s cubic-bezier(0.2, 0.85, 0.25, 1),
+      overlay 0.2s allow-discrete,
+      display 0.2s allow-discrete;
+  }
+  select.pick-list:open::picker(select) {
+    clip-path: inset(-30px -30px -40px -30px);
+  }
+  @starting-style {
+    select.pick-list:open::picker(select) {
+      clip-path: inset(0 -30px 100% -30px);
+    }
+  }
+  select.pick-list option {
+    min-height: 44px;
+    border-radius: 10px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  select.pick-list option:is(:hover, :focus-visible) {
+    background: var(--tint);
+  }
+  select.pick-list option:checked {
+    font-weight: 600;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy='true']::before,
+  button[data-answer],
+  button[data-answer]::after,
+  .printer i,
+  [data-slot='dialog-content'][data-open],
+  [data-slot='dialog-content'][data-closed],
+  [data-slot='dialog-overlay'],
+  [data-notice],
+  .lay-down,
+  .field-check.shove {
+    animation: none !important;
+  }
+  .field-check::after,
+  select.pick-list::picker-icon,
+  select.pick-list::picker(select),
+  [data-slot='switch'] span {
+    transition: none !important;
+  }
+}

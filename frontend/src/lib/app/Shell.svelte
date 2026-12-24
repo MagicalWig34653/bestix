@@ -2,6 +2,7 @@
   import { Bot, CalendarDays, CircleUser, Ellipsis, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import { app } from './state.svelte';
+  import { travelMark } from '$lib/motion';
 
   let { children }: { children: Snippet } = $props();
   let menuOpen = $state(false);
@@ -32,7 +33,7 @@
     <select
       {id}
       aria-label="Veranstalter"
-      class="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+      class="pick-list min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
       value={app.organizer?.id}
       onchange={(e) => {
         // An open event belongs to the organizer before.
@@ -67,7 +68,8 @@
     </div>
     <ul
       id="navigation"
-      class="m-0 list-none p-0 md:flex md:flex-col md:gap-1 {menuOpen
+      use:travelMark={{ rise: 'main > div' }}
+      class="menu m-0 list-none p-0 md:flex md:flex-col md:gap-1 {menuOpen
         ? 'max-md:flex max-md:max-h-[60dvh] max-md:flex-col max-md:gap-1 max-md:overflow-y-auto max-md:border-b max-md:p-2'
         : 'max-md:hidden'}"
     >
@@ -76,7 +78,7 @@
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
-            class="flex min-h-11 items-center gap-3 rounded-xl px-3 font-medium text-foreground no-underline hover:bg-tint aria-[current=page]:bg-(--paper-mint) aria-[current=page]:font-bold nav-notch"
+            class="flex min-h-11 items-center gap-3 rounded-xl px-3 font-medium text-foreground no-underline hover:bg-tint aria-[current=page]:font-bold nav-notch"
             aria-current={current(e.route) ? 'page' : undefined}
           >
             <e.icon size={20} aria-hidden="true" />{e.title}
@@ -84,13 +86,13 @@
         </li>
       {/each}
     </ul>
-    <ul class="m-0 flex list-none justify-around p-1.5 md:hidden">
+    <ul class="menu m-0 flex list-none justify-around p-1.5 md:hidden" use:travelMark={{ rise: 'main > div' }}>
       {#each visible.filter((e) => e.tab) as e (e.route)}
         <li class="flex-1">
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
-            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold text-muted-foreground no-underline aria-[current=page]:bg-(--paper-mint) aria-[current=page]:text-foreground"
+            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold text-muted-foreground no-underline aria-[current=page]:text-foreground"
             aria-current={current(e.route) ? 'page' : undefined}
           >
             <e.icon size={22} aria-hidden="true" />{e.title}
@@ -101,9 +103,10 @@
         <button
           type="button"
           class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold {behindMore || menuOpen
-            ? 'bg-(--paper-mint) text-foreground'
+            ? 'text-foreground'
             : 'text-muted-foreground'}"
           aria-expanded={menuOpen}
+          aria-current={behindMore || menuOpen ? 'true' : undefined}
           aria-controls="navigation"
           onclick={() => (menuOpen = !menuOpen)}
         >

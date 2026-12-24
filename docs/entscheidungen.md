@@ -185,3 +185,13 @@ Anzahl dreht sich, der Rahmen wandert zum gewählten Papier, Knöpfe und Karten 
 und „Schon abgerissen“ (Einlass), Zahlung zuordnen, Plätze, Stornieren, Liste filtern (Ansichten fehlen noch) sowie
 Drucker beim Laden, wandernde Menü-Markierung, Knopf-Perforation, Fenster, Meldung, Schalter, Feldprüfung,
 Auswahlliste, Karte auflegen und das Zeichen für Hell/Dunkel.
+
+## 2026-12-24 · Bewegung: zweiter Teil
+Vorlage ist der Elementkatalog `bestix.html`. Gebaut: Drucker beim Laden (ab einer halben Sekunde; er ersetzt die
+grauen Balken, die Platzhalter in Kartenform bleiben), wandernde Menü-Markierung, Perforation und Antwort auf
+Knöpfen, die warten lassen, Fenster aus dem Knopf und zurück, Meldung, Schalter, Feldprüfung, Auswahlliste, Karte
+auflegen beim Wechsel der Veranstaltung, Zeichen für Hell und Dunkel. „Gesperrt“ bei einer Person ist als einzige
+Ein/Aus-Einstellung jetzt ein Schalter; Häkchen bleiben, wo mehrere Dinge gewählt oder Zustimmungen gegeben
+werden. Die Auswahlliste rollt nur in Browsern, die eigene Listen gestalten lassen, sonst bleibt die des Geräts.
+Weiter offen, weil die Ansicht fehlt: Abreißen, „Schon abgerissen“, Zahlung zuordnen, Plätze, Stornieren, Liste
+filtern.

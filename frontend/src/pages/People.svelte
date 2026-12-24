@@ -2,6 +2,7 @@
   import { Plus } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
+  import Switch from '$lib/components/ui/switch/switch.svelte';
   import { Checkbox } from '$lib/components/ui/checkbox';
   import { Label } from '$lib/components/ui/label';
   import { api, type Group, type User } from '$lib/api';
@@ -132,7 +133,7 @@
         </fieldset>
         {#if editing && editing.id !== app.me?.id}
           <div class="flex min-h-11 items-center gap-3">
-            <Checkbox id="person-disabled" bind:checked={disabled} />
+            <Switch id="person-disabled" bind:checked={disabled} />
             <Label for="person-disabled">Gesperrt (kann sich nicht anmelden)</Label>
           </div>
         {/if}

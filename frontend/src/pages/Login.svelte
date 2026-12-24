@@ -43,7 +43,7 @@
     <Field id="email" label="E-Mail-Adresse" type="email" autocomplete="username" bind:value={email} />
     <Field id="password" label="Passwort" type="password" autocomplete="current-password" bind:value={password} />
     {#if error}<Notice kind="error">{error}</Notice>{/if}
-    <Button type="submit" class="min-h-11" disabled={busy}>Anmelden</Button>
+    <Button type="submit" class="min-h-11" disabled={busy} {busy} failed={!!error}>Anmelden</Button>
     {#if passkeysSupported()}
       <Button type="button" variant="outline" class="min-h-11" disabled={busy} onclick={passkey}>Mit Passkey anmelden</Button>
     {/if}

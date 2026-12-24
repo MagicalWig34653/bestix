@@ -51,7 +51,7 @@
       </ol>
     </Card.Content>
   </Card.Root>
-  <Load bind:this={loader} {load} rows={2}>
+  <Load bind:this={loader} {load}>
     {#snippet children(tokens)}
       {#if tokens.length === 0}
         <p class="text-muted-foreground">Noch ist kein Assistent verbunden.</p>
