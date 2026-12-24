@@ -67,6 +67,16 @@ export const fieldCheck: Action<HTMLElement> = (box) => {
   };
 };
 
+// The open list is part of the page: Escape closes the list and must not reach the window around it.
+window.addEventListener(
+  'keydown',
+  (e) => {
+    const list = e.key === 'Escape' && (e.target as Element).closest?.('select.pick-list');
+    if (list && CSS.supports('selector(:open)') && list.matches(':open')) e.stopPropagation();
+  },
+  true,
+);
+
 // What was pressed last, so that a window can grow out of it.
 let opener: DOMRect | null = null;
 document.addEventListener(

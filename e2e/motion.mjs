@@ -148,6 +148,10 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await frames('message');
 
       // The list to choose from rolls out of its field.
+      // The list only exists with more than one organizer.
+      await page.route('**/api/organizers/all', (r) =>
+        r.fulfill({ json: [{ id: 1, name: 'Akademie Beispielstadt' }, { id: 2, name: 'Zweiter Veranstalter' }] }),
+      );
       await open('Gruppen');
       await page.getByRole('button', { name: 'Neue Gruppe' }).click();
       const list = page.getByRole('dialog').locator('select');
@@ -157,7 +161,11 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       await list.click();
       await frames('list');
       await page.keyboard.press('Escape');
+      await page.waitForTimeout(400);
+      assert.equal(await page.getByRole('dialog').count(), 1, `${label}: Escape closes the list, not the window`);
       await page.getByRole('button', { name: 'Abbrechen' }).click();
+
+      await page.unrouteAll({ behavior: 'wait' });
 
       // A card is laid down when the event changes; the address field draws its tick or pushes back.
       await reset();
