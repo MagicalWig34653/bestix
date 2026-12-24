@@ -297,7 +297,7 @@ await page.route('**/api/users', async (r) => {
   await r.continue();
 });
 await go(page, desktop, 'Personen');
-await page.locator('[data-slot="skeleton"]').first().waitFor();
+await page.locator('[data-printer]').waitFor();
 await shot(page, 'loading-desktop-light');
 release();
 await page.getByText('Sam Beispiel').waitFor();
