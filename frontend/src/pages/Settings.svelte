@@ -13,6 +13,8 @@
   let name = $state('');
   let organizers = $state<{ id: number; name: string }[]>([]);
   let message = $state('');
+  /** Saved, but the page could not read it back. */
+  let stale = $state('');
   let error = $state('');
   let shops = $state<Record<number, ReturnType<typeof ShopSettings>>>({});
   const load = async () => {
@@ -29,6 +31,12 @@
   const idOf = (field: string, organizer?: number) =>
     field === 'app_name' ? 'app-name' : field === 'name' ? `organizer-${organizer}` : `shop-${organizer}-${field}`;
 
+  /** Seen where the page lands: that nothing was saved and, among several shops, whose field it is. */
+  function atField(sentence: string, field: string, organizer?: number) {
+    const shop = organizers.length > 1 && field !== 'name' && organizers.find((o) => o.id === organizer)?.name;
+    return `${shop ? `Shop von ${shop}: ` : ''}${sentence} Nichts wurde gespeichert.`;
+  }
+
   function nameOf(field: string, organizer?: number) {
     if (field === 'app_name') return 'Name des Systems';
     const several = organizers.length > 1;
@@ -42,7 +50,7 @@
   async function save(event: Event) {
     event.preventDefault();
     if (busy) return;
-    message = error = '';
+    message = error = stale = '';
     invalid = undefined;
     busy = true;
     try {
@@ -51,8 +59,13 @@
         app_name: name,
         organizers: organizers.map((o) => ({ id: o.id, name: o.name, shop: shops[o.id]?.changes() })),
       });
-      for (const o of organizers) await shops[o.id]?.reload();
-      await app.refresh();
+      // Saved from here on: a failed re-read is no failed save.
+      try {
+        for (const o of organizers) await shops[o.id]?.reload();
+        await app.refresh();
+      } catch {
+        stale = 'Ihre Angaben sind gespeichert. Die Seite ließ sich danach nicht neu laden, bitte laden Sie sie neu.';
+      }
       name = name.trim();
       app.rename(name);
       message = 'Gespeichert.';
@@ -62,7 +75,7 @@
         error = sentence;
         return;
       }
-      invalid = { field, organizer, message: sentence };
+      invalid = { field, organizer, message: atField(sentence, field, organizer) };
       error = `Nichts gespeichert. Bitte prüfen: ${nameOf(field, organizer)}.`;
       await tick();
       const input = document.getElementById(idOf(field, organizer));
@@ -97,6 +110,7 @@
           <ShopSettings bind:this={shops[organizer.id]} id={organizer.id} title={organizers.length === 1 ? 'Shop' : `Shop von ${organizer.name}`} invalid={invalid?.organizer === organizer.id ? invalid : undefined} />
         {/each}
         {#if error}<Notice kind="error" class="mt-4">{error}</Notice>{/if}
+        {#if stale}<Notice kind="warning" class="mt-4">{stale}</Notice>{/if}
         <div class="mt-4 flex flex-wrap items-center gap-3">
           <Button type="submit" class="min-h-11" disabled={busy} {busy} failed={!!error} done="Gespeichert">Speichern</Button>
           {#if message}<Notice kind="success" class="py-2">{message}</Notice>{/if}
