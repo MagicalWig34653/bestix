@@ -78,6 +78,10 @@ await page.getByText('stimmen nicht').waitFor();
 await shot(page, 'login-error-desktop-light');
 await signIn(page);
 
+// The menu in its order; `behind` are the entries a phone shows only after "Mehr".
+const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
 await go(page, desktop, 'Gruppen');
@@ -226,9 +230,28 @@ await guest.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
 await guest.getByRole('button', { name: 'Anmelden', exact: true }).click();
 await guest.getByText('Alles in Ordnung').waitFor();
 assert.equal(await guest.getByRole('button', { name: 'Personen einladen' }).count(), 0);
-await guest.goto(`${BASE_URL}/#/people`);
-await guest.getByText('nicht freigeschaltet').waitFor();
+// Sam has no right and works for no organizer: the bar, then what "Mehr" opens.
+assert.deepEqual(await menu(guest), ['Übersicht']);
+await guest.getByRole('button', { name: 'Mehr' }).click();
+assert.deepEqual(await menu(guest), ['Assistent', 'Mein Konto', 'Übersicht']);
+await guest.keyboard.press('Escape');
+const blocked = guest.getByText('Diese Seite ist für Sie nicht freigeschaltet');
+for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people']) {
+  await guest.goto(`${BASE_URL}/#/${route}`);
+  await blocked.waitFor();
+}
 await shot(guest, 'no-rights-mobile-light');
+await guest.emulateMedia({ colorScheme: 'dark' });
+await shot(guest, 'no-rights-mobile-dark');
+await guest.emulateMedia({ colorScheme: 'light' });
+for (const [route, title] of [['assistant', 'Assistent'], ['account', 'Mein Konto']]) {
+  await guest.goto(`${BASE_URL}/#/${route}`);
+  await guest.getByRole('heading', { level: 1, name: title }).waitFor();
+  assert.equal(await blocked.count(), 0, `${route} is open to everyone`);
+}
+// An address nobody knows shows the overview.
+await guest.goto(`${BASE_URL}/#/nowhere`);
+await guest.getByText('Alles in Ordnung').waitFor();
 
 // Chosen colour scheme wins over the device and survives a reload.
 await go(page, desktop, 'Mein Konto');

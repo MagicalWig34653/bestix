@@ -718,6 +718,31 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
         assert!(names.contains(&n), "{n} missing in {names:?}");
     }
     assert!(s.tool(&token, "service_status", json!({})).await.0);
+    // Interface and assistant offer the same rights to choose from.
+    let (ok, out) = s.tool(&token, "groups_list", json!({})).await;
+    assert!(ok, "{out}");
+    let listed = serde_json::from_str::<Value>(&out).unwrap()["rights"].clone();
+    assert_eq!(listed, a.get("/api/rights").await.1);
+    let offered: Vec<(&str, bool)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            assert!(!r["label"].as_str().unwrap().is_empty());
+            (r["id"].as_str().unwrap(), r["organizer"].as_bool().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("users.manage", false),
+            ("settings.manage", false),
+            ("events.view", true),
+            ("events.manage", true),
+            ("orders.view", true),
+            ("payments.manage", true),
+        ]
+    );
     let (ok, out) = s
         .tool(
             &token,
