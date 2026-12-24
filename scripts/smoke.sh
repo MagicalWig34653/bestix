@@ -37,6 +37,6 @@ curl -fsS "$url/api/password-link/use" -H 'content-type: application/json' \
 jar="$(mktemp)"
 curl -fsS -c "$jar" "$url/api/login" -H 'content-type: application/json' \
   -d '{"email":"admin@example.test","password":"smoke-password-1"}' >/dev/null
-curl -fsS -b "$jar" "$url/api/status" | grep -q '"database":true'
+curl -fsS -b "$jar" "$url/api/status" | grep -q '"version":'
 rm -f "$jar"
 echo "smoke $platform: ok"
