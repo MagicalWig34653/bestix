@@ -37,6 +37,14 @@ grep -q '#/' <<< "$out" || fail "kein Link für die erste Person"
 curl -fsS http://127.0.0.1:8080/ready >/dev/null || fail "nicht bereit"
 [ "$(sql -N -e 'select count(*) from bestix.users')" = 1 ] || fail "erste Person fehlt"
 
+# Assistants find out how to sign in under the configured public address.
+oauth() {
+  grep -qF '"issuer":"http://localhost:8080"' <<< "$(curl -fsS http://127.0.0.1:8080/.well-known/oauth-authorization-server)" \
+    && grep -qF 'oauth-protected-resource/mcp' <<< "$(curl -sS -D - -o /dev/null -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8080/mcp)" \
+    && grep -qF '"client_id"' <<< "$(curl -fsS -H 'content-type: application/json' -d '{"redirect_uris":["https://client.example.test/cb"]}' http://127.0.0.1:8080/oauth/register)"
+}
+oauth || fail "Anmeldung für Assistenten fehlt nach der Neuinstallation"
+
 # A second setup run keeps the data key and changes nothing that matters.
 deploy/swarm/setup.sh --env-file "$env_file" --non-interactive --tag local --yes >/dev/null || fail "zweiter Lauf gescheitert"
 
@@ -44,6 +52,8 @@ deploy/swarm/settings.sh --env "$env_file" --check || fail "settings.sh --check 
 deploy/swarm/update.sh --env-file "$env_file" --tag local2 --yes || fail "update.sh gescheitert"
 grep -q ':local2$' <<< "$(docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' bestix_backend)" \
   || fail "neues Image läuft nicht"
+for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:8080/ready >/dev/null 2>&1 && break; sleep 2; done
+oauth || fail "Anmeldung für Assistenten fehlt nach dem Update"
 
 # Password rotation: database and secret, then one update.
 sql -e "ALTER USER 'bestix'@'%' IDENTIFIED BY '$new_pw'"

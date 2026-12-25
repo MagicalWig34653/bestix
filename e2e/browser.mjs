@@ -107,11 +107,102 @@ await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
 
 await go(page, desktop, 'Assistent');
-await page.getByRole('button', { name: 'Zugang erstellen' }).click();
+await page.getByRole('button', { name: 'Schlüssel erstellen' }).click();
 await page.getByLabel('Wofür?').fill('Laptop');
 await page.getByRole('button', { name: 'Erstellen', exact: true }).click();
 assert.match(await page.getByRole('textbox', { name: 'Ihr Schlüssel' }).inputValue(), /^bx_/);
 await page.getByRole('button', { name: 'Fertig' }).click();
+await page.getByText('Noch nie benutzt').waitFor();
+
+// An assistant connects by signing in: it registers, sends the browser here and gets its code back.
+const CALLBACK = 'https://client.example.test/callback';
+const VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+const registered = await (
+  await fetch(`${BASE_URL}/oauth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Claude Beispiel', redirect_uris: [CALLBACK] }),
+  })
+).json();
+const authorizeUrl = `${BASE_URL}/oauth/authorize?${new URLSearchParams({
+  response_type: 'code',
+  client_id: registered.client_id,
+  redirect_uri: CALLBACK,
+  code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+  code_challenge_method: 'S256',
+  state: 'browser',
+})}`;
+const atClient = (p) => p.context().route(`${CALLBACK}**`, (r) => r.fulfill({ contentType: 'text/html', body: 'ok' }));
+let code = '';
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await atClient(p);
+    await p.goto(authorizeUrl);
+    await p.getByText('Melden Sie sich an, um den Assistenten zu verbinden.').waitFor();
+    await shot(p, `oauth-login-${view.name}-${scheme}`);
+    await p.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+    await p.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+    await p.getByRole('button', { name: 'Anmelden', exact: true }).click();
+    await p.getByText('möchte in Ihrem Namen arbeiten').waitFor();
+    await p.getByText('client.example.test').waitFor();
+    await shot(p, `oauth-consent-${view.name}-${scheme}`);
+    const home = await p.getByRole('link', { name: 'Zur Übersicht' }).boundingBox();
+    assert.ok(home.height >= 44, `overview link is only ${home.height}px high`);
+    const deny = view.name === 'mobile';
+    await p.getByRole('button', { name: deny ? 'Ablehnen' : 'Erlauben' }).click();
+    await p.waitForURL(`${CALLBACK}**`);
+    const answer = new URL(p.url()).searchParams;
+    assert.equal(answer.get('state'), 'browser');
+    if (deny) assert.equal(answer.get('error'), 'access_denied');
+    else code = answer.get('code');
+    await p.context().close();
+  }
+  // A request nobody registered is explained, and the browser stays here.
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await p.goto(authorizeUrl.replace(registered.client_id, 'unknown'));
+    await p.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+    await p.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+    await p.getByRole('button', { name: 'Anmelden', exact: true }).click();
+    await p.getByText('keinem bekannten Assistenten').waitFor();
+    assert.ok(p.url().startsWith(BASE_URL));
+    assert.equal(await p.getByRole('button', { name: 'Erneut versuchen' }).count(), 0);
+    await shot(p, `oauth-unknown-${view.name}-${scheme}`);
+    await p.context().close();
+  }
+}
+const tokens = await (
+  await fetch(`${BASE_URL}/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'authorization_code', client_id: registered.client_id, code, redirect_uri: CALLBACK, code_verifier: VERIFIER }),
+  })
+).json();
+assert.match(tokens.access_token, /^bxa_/);
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await signIn(p);
+    await go(p, view, 'Assistent');
+    await p.getByText('Mit Anmeldung verbunden').waitFor();
+    await shot(p, `assistant-connected-${view.name}-${scheme}`);
+    await p.getByRole('listitem').filter({ hasText: 'Claude Beispiel' }).getByRole('button', { name: 'Entziehen' }).click();
+    await p.getByText('fügen Sie ihn im Assistenten erneut hinzu').waitFor();
+    await shot(p, `assistant-revoke-${view.name}-${scheme}`);
+    if (view.name === 'mobile' && scheme === 'dark') {
+      await p.getByRole('button', { name: 'Zugang entziehen' }).click();
+      await p.getByRole('heading', { name: 'Claude Beispiel', exact: true }).waitFor({ state: 'detached' });
+    }
+    await p.context().close();
+  }
+}
+const refused = await fetch(`${BASE_URL}/mcp`, {
+  method: 'POST',
+  headers: { authorization: `Bearer ${tokens.access_token}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+});
+assert.equal(refused.status, 401);
+await page.reload();
 await page.getByText('Noch nie benutzt').waitFor();
 
 await go(page, desktop, 'Einstellungen');

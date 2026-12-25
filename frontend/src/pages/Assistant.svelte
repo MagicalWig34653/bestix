@@ -38,17 +38,19 @@
       onclick={() => {
         name = '';
         createOpen = true;
-      }}><Plus size={18} aria-hidden="true" />Zugang erstellen</Button
+      }}><Plus size={18} aria-hidden="true" />Schlüssel erstellen</Button
     >
   {/snippet}
   <Card.Root class="mb-4">
     <Card.Content>
       <h2 class="m-0 mb-2 text-lg font-semibold">So verbinden Sie ihn</h2>
-      <ol class="m-0 list-decimal pl-5">
-        <li>Oben „Zugang erstellen“ wählen und den Schlüssel kopieren.</li>
-        <li>Im Assistenten einen MCP-Server hinzufügen, mit dieser Adresse:<br /><code class="break-all">{app.me?.mcp_url}</code></li>
-        <li>Als Anmeldung den Schlüssel als „Bearer-Token“ eintragen.</li>
-      </ol>
+      <p class="m-0">Im Assistenten einen MCP-Server (auch „Konnektor“) mit dieser Adresse hinzufügen:</p>
+      <p class="my-2"><code class="break-all">{app.me?.mcp_url}</code></p>
+      <p class="m-0">Er öffnet dann diese Anmeldung, und Sie wählen „Erlauben“.</p>
+      <p class="m-0 mt-2 text-sm text-muted-foreground">
+        Kann Ihr Assistent keine Anmeldung öffnen, wählen Sie „Schlüssel erstellen“ und tragen den Schlüssel dort als
+        „Bearer-Token“ ein.
+      </p>
     </Card.Content>
   </Card.Root>
   <Load bind:this={loader} {load} rows={2}>
@@ -63,7 +65,9 @@
                 <Card.Content class="flex flex-wrap items-center gap-3">
                   <div class="min-w-0 flex-1 basis-56">
                     <h2 class="m-0 text-base font-semibold break-words">{entry.name}</h2>
-                    <p class="m-0 text-sm text-muted-foreground">Erstellt {formatTime(entry.created_at)}</p>
+                    <p class="m-0 text-sm text-muted-foreground">
+                      {entry.connection ? 'Mit Anmeldung verbunden' : 'Schlüssel erstellt'} {formatTime(entry.created_at)}
+                    </p>
                     <p class="m-0 text-sm text-muted-foreground">
                       {entry.last_used_at ? `Zuletzt benutzt ${formatTime(entry.last_used_at)}` : 'Noch nie benutzt'}
                     </p>
@@ -86,13 +90,15 @@
   </Load>
 </Page>
 
-<FormDialog bind:open={createOpen} title="Zugang erstellen" action="Erstellen" onsubmit={create}>
+<FormDialog bind:open={createOpen} title="Schlüssel erstellen" action="Erstellen" onsubmit={create}>
   <Field id="token-name" label="Wofür?" placeholder="z. B. Assistent auf dem Laptop" autocomplete="off" bind:value={name} />
 </FormDialog>
 <FormDialog
   bind:open={revokeOpen}
   title="Zugang „{target?.name}“ entziehen?"
-  description="Der Assistent kann sofort nichts mehr tun. Für eine neue Verbindung erstellen Sie einen neuen Zugang."
+  description={target?.connection
+    ? 'Der Assistent kann sofort nichts mehr tun. Für eine neue Verbindung fügen Sie ihn im Assistenten erneut hinzu.'
+    : 'Der Assistent kann sofort nichts mehr tun. Für eine neue Verbindung erstellen Sie einen neuen Schlüssel.'}
   action="Zugang entziehen"
   destructive
   onsubmit={revoke}

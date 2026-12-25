@@ -254,6 +254,18 @@ für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinan
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
 
+## 2026-12-25 · OAuth für Assistenten, dazu weiter Schlüssel
+Löst „noch ohne OAuth“ vom 2026-12-21 ab: Linos Server-Regelwerk verlangt es, und Konnektoren ohne festen
+Schlüssel kommen sonst nicht an den MCP-Zugang. OAuth 2.1 im Dienst selbst (`src/oauth.rs`, kein zweiter Server):
+Clients melden sich selbst an (RFC 7591), nur öffentliche Clients mit PKCE (S256), Rückadresse https oder der
+eigene Rechner, Zugriffstoken eine Stunde, Erneuerungstoken wechselt bei jeder Nutzung (90 Tage ohne Nutzung
+beendet die Verbindung, ein zweimal gezeigtes beendet sie sofort). Eine Verbindung hat die Rechte ihrer Person,
+steht unter „Assistent“ neben den Schlüsseln und wird dort oder per `token_revoke` entzogen. Zustimmen geht nur
+in der Oberfläche (wie ein neuer Schlüssel): Ein Assistent soll sich nicht selbst weitere Zugänge geben. In der
+Datenbank ist die Verbindung zusätzlich eine Zeile in `api_tokens` mit einem Hash, zu dem es keinen Schlüssel
+gibt, damit nach einem Rückweg auf das ältere Programm kein abgelaufenes Token gilt. Die Anmeldung eines Clients
+zählt gegen die Anmeldebremse der Adresse.
+
 ## 2026-12-25 · Regeln aus der HIG-Prüfung der Oberfläche
 Gesperrte Felder bleiben voll lesbar (eigene Fläche statt Ausbleichen), das Kreuz eines Fensters ist auf Touch
 44×44 groß, Löschen und Entziehen in Listen stehen in der Warnfarbe. Fehlt einem Feld etwas (Preis, Plätze,

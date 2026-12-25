@@ -156,6 +156,8 @@ pub struct Token {
     pub name: String,
     pub created_at: String,
     pub last_used_at: Option<String>,
+    /// Connected with OAuth, not an access key that was copied by hand.
+    pub connection: bool,
 }
 
 pub async fn rights_of(db: &MySqlPool, user_id: u64) -> Result<BTreeSet<String>> {
@@ -807,8 +809,10 @@ pub async fn delete_group(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> 
 
 /// Own access tokens; the secret is only returned by `create_token`.
 pub async fn tokens(db: &MySqlPool, user_id: u64) -> Result<Vec<Token>> {
+    crate::oauth::purge(db).await?;
     let rows = sqlx::query(
-        "SELECT id, name, DATE_FORMAT(created_at, '%Y-%m-%dT%TZ'), DATE_FORMAT(last_used_at, '%Y-%m-%dT%TZ') \
+        "SELECT id, name, DATE_FORMAT(created_at, '%Y-%m-%dT%TZ'), DATE_FORMAT(last_used_at, '%Y-%m-%dT%TZ'), \
+         EXISTS (SELECT 1 FROM oauth_grants g WHERE g.token_id = api_tokens.id) \
          FROM api_tokens WHERE user_id = ? ORDER BY id",
     )
     .bind(user_id)
@@ -821,6 +825,7 @@ pub async fn tokens(db: &MySqlPool, user_id: u64) -> Result<Vec<Token>> {
                 name: r.try_get(1)?,
                 created_at: r.try_get(2)?,
                 last_used_at: r.try_get(3)?,
+                connection: r.try_get::<i64, _>(4)? != 0,
             })
         })
         .collect()
