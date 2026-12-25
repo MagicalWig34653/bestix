@@ -2338,8 +2338,18 @@ async fn invoice_ticket_and_certificate_are_designed_in_web_and_assistant() {
 
     // An invoice knows no place to fill in.
     let invoice = format!("{DOCUMENTS}/invoice");
-    let (code, v) = a.call(Method::PUT, &invoice, design(json!({"text": "Bis bald in {ort}"}))).await;
-    assert_eq!((code, v["field"].as_str()), (StatusCode::BAD_REQUEST, Some("text")), "{v}");
+    let (code, v) = a
+        .call(
+            Method::PUT,
+            &invoice,
+            design(json!({"text": "Bis bald in {ort}"})),
+        )
+        .await;
+    assert_eq!(
+        (code, v["field"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("text")),
+        "{v}"
+    );
 
     // The preview fills in the placeholders; the PDF has the chosen size.
     let (words, v) = a
