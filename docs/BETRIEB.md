@@ -72,7 +72,14 @@ Name, steht in der Oberfläche unter „Einstellungen“.
 
 ## Reverse-Proxy
 Beispiel für nginx: [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) (TLS, Weiterleitung auf
-`127.0.0.1:8080`, Bremse für Anmeldungen).
+`127.0.0.1:8080`, Bremse für Anmeldungen). Es gilt auch für den Swarm: Läuft der Proxy auf einem anderen Rechner,
+im `upstream` die Adresse eines Knotens statt `127.0.0.1` eintragen.
+
+## Assistenten (MCP)
+Ein KI-Assistent verbindet sich mit `<öffentliche Adresse>/mcp`, entweder mit Anmeldung (OAuth: er öffnet die
+Verwaltung, die Person wählt „Erlauben“) oder mit einem Schlüssel von der Seite „Assistent“. Für die Anmeldung muss
+`BESTIX_PUBLIC_URL` genau die Adresse sein, unter der der Assistent den Dienst erreicht, mit https. Der Proxy
+reicht dafür auch `/.well-known/` und `/oauth/` an Bestix weiter (im Beispiel schon so).
 
 ## Eigene Domain für den Shop
 Jeder Veranstalter kann seinen Shop unter einer eigenen Domain zeigen:
