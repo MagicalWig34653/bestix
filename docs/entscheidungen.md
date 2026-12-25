@@ -278,3 +278,12 @@ Gesperrte Felder bleiben voll lesbar (eigene Fläche statt Ausbleichen), das Kre
 Höchstmenge), wird es markiert und bekommt den Fokus. Die Beschriftungen der unteren Leiste wachsen mit großer
 Schrift nur so weit, dass sie sich nicht überlappen (wie in den Leisten der Betriebssysteme); alle anderen Texte
 wachsen weiter mit.
+
+## 2026-12-25 · Swarm: neuester Stand ist `latest`, fester Stand in `.env`, Rückweg mit `--rollback`
+`update.sh` und `setup.sh` folgen `latest` (die Vorlage nutzt `edge`, das Bestix nicht veröffentlicht) und schreiben
+den passenden `sha-`Stand. Ohne ermittelbaren Stand bricht die Einrichtung mit Grund ab, statt `latest` einzutragen,
+damit der Stand davor immer bekannt ist (`BESTIX_PREVIOUS_TAG`, `update.sh --rollback`).
+
+## 2026-12-25 · Seite „Assistent“: Adresse kopieren ist der Hauptweg
+Der Hauptknopf kopiert die Adresse; „Schlüssel erstellen“ steht nachgeordnet beim Hinweis für Assistenten ohne
+Anmeldung (ein Knopf je Weg).

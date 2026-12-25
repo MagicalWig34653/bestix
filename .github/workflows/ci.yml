@@ -80,7 +80,6 @@ jobs:
           load: true
           tags: |
             ghcr.io/magicalwig34653/bestix:local
-            ghcr.io/magicalwig34653/bestix:local2
           build-args: REVISION=${{ github.sha }}
           provenance: false
           cache-from: type=gha,scope=amd64
