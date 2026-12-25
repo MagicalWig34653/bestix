@@ -1034,7 +1034,7 @@ for (const view of VIEWS) {
   assert.deepEqual(sent.rights.toSorted(), ['example.later', 'orders.view', 'payments.manage']);
   await p.context().close();
 }
-for (const view of VIEWS) {
+for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);
