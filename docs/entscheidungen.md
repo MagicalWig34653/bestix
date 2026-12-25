@@ -187,13 +187,13 @@ Drucker beim Laden, wandernde Menü-Markierung, Knopf-Perforation, Fenster, Meld
 Auswahlliste, Karte auflegen und das Zeichen für Hell/Dunkel.
 
 ## 2026-12-24 · Deploy zusätzlich mit Docker Swarm nach Todolinos Vorlage
-Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Lino gibt für alle Server-Projekte
-Todolinos `deploy`-Ordner vor (Karte F6B7A3E9). `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
+Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Der Auftraggeber gibt für alle
+Server-Projekte Todolinos `deploy`-Ordner vor. `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
 von Turaco) und auf Bestix angepasst: externe MariaDB ohne TLS, Secrets `db_password` und `data_key`. Der
 Compose-Weg für einen Server bleibt, damit bestehende Installationen weiterlaufen. OAuth ist nicht Teil davon.
 
 ## 2026-12-24 · Image-Tags `sha-<Commit>`, `latest` und Releases
-Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
+Vorgegebenes Tag-Schema: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
 `:1.2`. `deploy/compose/update.sh` nimmt `sha-…` und für ältere Images den Commit allein.
 
 ## 2026-12-24 · Begründete Abweichungen von der Prüfung
@@ -253,6 +253,12 @@ für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinan
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
+
+## 2026-12-22 · Pflegeberichte gehören an die Karte, nicht ins Repo
+Das Repo ist öffentlich; Befunde, offene Punkte und Grenzen einer Pflegerunde sind Arbeitsstand. Was bleiben
+soll (eine Entscheidung, eine Anleitung), kommt in die passende Datei unter `docs/`.
+`tests/repository.rs` hält den Ordner `docs/pflege` draußen. Die Git-Historie bleibt, wie sie ist: Der alte Bericht
+enthält keine Zugänge, Kundendaten oder Pfade (geprüft am 2026-12-25).
 
 ## 2026-12-25 · OAuth für Assistenten, dazu weiter Schlüssel
 Löst „noch ohne OAuth“ vom 2026-12-21 ab: Linos Server-Regelwerk verlangt es, und Konnektoren ohne festen
