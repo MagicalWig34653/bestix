@@ -2199,3 +2199,295 @@ async fn an_address_that_cannot_receive_mail_is_refused() {
         assert!(v["error"].as_str().unwrap().contains("E-Mail"), "{v}");
     }
 }
+
+const CALLBACK: &str = "https://client.example.test/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+/// S256 of `VERIFIER` (the example of RFC 7636).
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+fn unfollowing() -> Client {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+/// One query or form parameter of a redirect target.
+fn param(url: &str, name: &str) -> Option<String> {
+    url::Url::parse(url)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+}
+
+impl Service {
+    async fn register_client(&self, redirect: &str) -> (StatusCode, Value) {
+        let r = Client::new()
+            .post(format!("{}/oauth/register", self.base))
+            .json(&json!({"client_name": "Example Assistant", "redirect_uris": [redirect]}))
+            .send()
+            .await
+            .unwrap();
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn token(&self, form: &[(&str, &str)]) -> (StatusCode, Value) {
+        let r = Client::new()
+            .post(format!("{}/oauth/token", self.base))
+            .form(form)
+            .send()
+            .await
+            .unwrap();
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn redeem(&self, client: &str, code: &str, verifier: &str) -> (StatusCode, Value) {
+        self.token(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("code", code),
+            ("redirect_uri", CALLBACK),
+            ("code_verifier", verifier),
+        ])
+        .await
+    }
+
+    async fn refresh(&self, client: &str, refresh: &str) -> (StatusCode, Value) {
+        self.token(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client),
+            ("refresh_token", refresh),
+        ])
+        .await
+    }
+
+    async fn status_with(&self, token: &str) -> StatusCode {
+        self.mcp(token, "ping", json!({})).await.0
+    }
+}
+
+fn request_of(client: &str, redirect: &str) -> Value {
+    json!({
+        "response_type": "code", "client_id": client, "redirect_uri": redirect,
+        "code_challenge": CHALLENGE, "code_challenge_method": "S256", "state": "xyz 1&2",
+    })
+}
+
+impl Session {
+    async fn consent(&self, request: Value, allow: bool) -> (StatusCode, Value) {
+        let body = json!({"request": request, "allow": allow});
+        self.call(Method::POST, "/api/oauth/consent", body).await
+    }
+
+    /// Consents and returns the code the client gets back.
+    async fn code_for(&self, client: &str) -> String {
+        let (status, v) = self.consent(request_of(client, CALLBACK), true).await;
+        assert_eq!(status, 200, "{v}");
+        param(v["redirect"].as_str().unwrap(), "code").expect("code")
+    }
+}
+
+#[tokio::test]
+async fn an_assistant_connects_with_oauth_after_the_person_agreed() {
+    let s = start().await;
+    let a = s.admin().await;
+
+    // Without a token the endpoint says where to learn how to get one.
+    let r = Client::new()
+        .post(format!("{}/mcp", s.base))
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let hint = r.headers()["www-authenticate"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let resource_metadata = format!("{}/.well-known/oauth-protected-resource/mcp", s.base);
+    assert!(hint.contains(&resource_metadata), "{hint}");
+    let resource: Value = reqwest::get(&resource_metadata)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resource["resource"], format!("{}/mcp", s.base));
+    assert_eq!(resource["authorization_servers"][0], s.base);
+    let server: Value = reqwest::get(format!("{}/.well-known/oauth-authorization-server", s.base))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(server["issuer"], s.base);
+    assert_eq!(
+        server["authorization_endpoint"],
+        format!("{}/oauth/authorize", s.base)
+    );
+    assert_eq!(server["token_endpoint"], format!("{}/oauth/token", s.base));
+    assert_eq!(
+        server["registration_endpoint"],
+        format!("{}/oauth/register", s.base)
+    );
+    assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
+
+    // Clients register themselves; a code never travels over a plain connection.
+    let (status, v) = s
+        .register_client("http://client.example.test/callback")
+        .await;
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"], "invalid_redirect_uri");
+    let (status, v) = s.register_client(CALLBACK).await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(v["token_endpoint_auth_method"], "none");
+    let client = v["client_id"].as_str().unwrap().to_string();
+
+    // The browser arrives: to the consent page, or back to the client with what is wrong.
+    let ask = |extra: &'static str| {
+        let url = format!(
+            "{}/oauth/authorize?response_type=code&client_id={client}&redirect_uri={CALLBACK}&state=s1{extra}",
+            s.base
+        );
+        async move {
+            let r = unfollowing().get(url).send().await.unwrap();
+            assert_eq!(r.status(), 303);
+            r.headers()["location"].to_str().unwrap().to_string()
+        }
+    };
+    let good = ask(
+        "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+    )
+    .await;
+    assert!(
+        good.starts_with(&format!("{}/#/authorize?", s.base)),
+        "{good}"
+    );
+    let bad = ask("").await;
+    assert!(bad.starts_with(CALLBACK), "{bad}");
+    assert_eq!(param(&bad, "error").unwrap(), "invalid_request");
+    assert_eq!(param(&bad, "state").unwrap(), "s1");
+
+    // What the consent page shows, only to a signed-in person.
+    let query = format!(
+        "/api/oauth/request?response_type=code&client_id={client}&redirect_uri={CALLBACK}&code_challenge={CHALLENGE}&code_challenge_method=S256"
+    );
+    let r = reqwest::get(format!("{}{query}", s.base)).await.unwrap();
+    assert_eq!(r.status(), 401);
+    let (status, v) = a.get(&query).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["client_name"], "Example Assistant");
+    assert_eq!(v["host"], "client.example.test");
+    // Nobody to ask about: "not there", so the page offers no second try.
+    let (status, v) = a.get(&query.replace(&client, "unknown")).await;
+    assert_eq!(status, 404, "{v}");
+    // An address the client did not register gets nothing, not even an error.
+    let elsewhere = request_of(&client, "https://other.example.test/callback");
+    let (status, v) = a.consent(elsewhere, true).await;
+    assert_eq!(status, 400, "{v}");
+    assert!(v["redirect"].is_null());
+    let r = Client::new()
+        .post(format!("{}/api/oauth/consent", s.base))
+        .header("cookie", &a.cookie)
+        .json(&json!({"request": request_of(&client, CALLBACK), "allow": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403, "consent needs the CSRF token");
+
+    let (_, v) = a.consent(request_of(&client, CALLBACK), false).await;
+    let denied = v["redirect"].as_str().unwrap();
+    assert_eq!(param(denied, "error").unwrap(), "access_denied");
+    assert!(param(denied, "code").is_none());
+    let (_, v) = a.consent(request_of(&client, CALLBACK), true).await;
+    let agreed = v["redirect"].as_str().unwrap();
+    assert_eq!(param(agreed, "state").unwrap(), "xyz 1&2");
+    assert_eq!(param(agreed, "iss").unwrap(), s.base);
+
+    // A code works once, and only with the verifier of whoever started.
+    let code = param(agreed, "code").unwrap();
+    let (status, v) = s.redeem(&client, &code, &"a".repeat(43)).await;
+    assert_eq!(
+        (status.as_u16(), &v["error"]),
+        (400, &json!("invalid_grant"))
+    );
+    let code = a.code_for(&client).await;
+    let (status, first) = s.redeem(&client, &code, VERIFIER).await;
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["token_type"], "Bearer");
+    assert_eq!(first["expires_in"], 3600);
+    let access = first["access_token"].as_str().unwrap();
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let (status, v) = s.redeem(&client, &code, VERIFIER).await;
+    assert_eq!(
+        (status.as_u16(), &v["error"]),
+        (400, &json!("invalid_grant"))
+    );
+
+    // It acts for the person, and the person sees the connection in both ways.
+    let (ok, who) = s.tool(access, "account_read", json!({})).await;
+    assert!(ok && who.contains("admin@example.test"), "{who}");
+    let (_, list) = a.get("/api/tokens").await;
+    assert_eq!(list[0]["name"], "Example Assistant", "{list}");
+    assert_eq!(list[0]["connection"], true);
+    let (ok, listed) = s.tool(access, "tokens_list", json!({})).await;
+    assert!(ok && listed.contains("Example Assistant"), "{listed}");
+
+    // Renewing replaces both; a second use of the old renewal token ends the connection.
+    let (status, second) = s.refresh(&client, refresh).await;
+    assert_eq!(status, 200, "{second}");
+    let access2 = second["access_token"].as_str().unwrap();
+    assert_eq!(s.status_with(access).await, 401);
+    assert_eq!(s.status_with(access2).await, 200);
+    let (status, v) = s.refresh(&client, refresh).await;
+    assert_eq!(
+        (status.as_u16(), &v["error"]),
+        (400, &json!("invalid_grant"))
+    );
+    assert_eq!(s.status_with(access2).await, 401);
+    assert_eq!(a.get("/api/tokens").await.1, json!([]));
+
+    // An access token runs out; renewing brings a new one.
+    let code = a.code_for(&client).await;
+    let (_, v) = s.redeem(&client, &code, VERIFIER).await;
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query("UPDATE oauth_grants SET access_expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.status_with(v["access_token"].as_str().unwrap()).await,
+        401
+    );
+    let (status, v) = s
+        .refresh(&client, v["refresh_token"].as_str().unwrap())
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let access = v["access_token"].as_str().unwrap().to_string();
+    assert_eq!(s.status_with(&access).await, 200);
+
+    // Withdrawn by the person: nothing works any more.
+    let (_, list) = a.get("/api/tokens").await;
+    let (ok, out) = s
+        .tool(
+            &access,
+            "token_revoke",
+            json!({"id": list[0]["id"], "confirm": true}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    assert_eq!(s.status_with(&access).await, 401);
+    let (status, _) = s
+        .refresh(&client, v["refresh_token"].as_str().unwrap())
+        .await;
+    assert_eq!(status, 400);
+
+    // A program on the person's own computer may listen on any port.
+    let (_, v) = s.register_client("http://127.0.0.1/callback").await;
+    let local = v["client_id"].as_str().unwrap();
+    let (status, v) = a
+        .consent(request_of(local, "http://127.0.0.1:51234/callback"), true)
+        .await;
+    assert_eq!(status, 200, "{v}");
+}

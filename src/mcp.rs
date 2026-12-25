@@ -51,7 +51,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tokens_list",
         right: None,
-        description: "Own assistant access tokens (without secrets).",
+        description: "Own assistant access: keys and connected assistants (connection: true), without secrets.",
         params: "{}",
         required: &[],
     },
