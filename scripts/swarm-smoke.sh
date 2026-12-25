@@ -39,7 +39,7 @@ update() { # prints the output and leaves it in $out; "$@" are extra options of 
 env_value() { sed -n "s/^$1=//p" "$env_file"; }
 running() { local i; i="$(docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' bestix_backend)"; i="${i%%@*}"; echo "${i##*:}"; }
 expect() { # running-tag previous-tag
-  [ "$(running)" = "$1" ] && [ "$(env_value BESTIX_IMAGE_TAG)" = "$1" ] || fail "erwartet $1, es läuft $(running)"
+  [ "$(running) $(env_value BESTIX_IMAGE_TAG)" = "$1 $1" ] || fail "erwartet $1, es läuft $(running)"
   [ "$(env_value BESTIX_PREVIOUS_TAG)" = "$2" ] || fail "vorheriger Stand: '$(env_value BESTIX_PREVIOUS_TAG)' statt '$2'"
   [ "$(sql -N -e 'select count(*) from bestix.users')" = 1 ] || fail "die Person ist nach dem Wechsel auf $1 weg"
 }

@@ -268,6 +268,11 @@ sec_retire_run "$ENV_FILE" "$STACK"
 docker service ps "$BACKEND" --filter desired-state=running --format 'table {{.Name}}\t{{.Node}}\t{{.Image}}\t{{.CurrentState}}'
 
 BASE_URL="${BESTIX_PUBLIC_URL%/}"
-if curl -fsS -m 10 -o /dev/null "${BASE_URL}/ready" 2>/dev/null; then say "GET ${BASE_URL}/ready -> bereit"
-else say "Achtung: ${BASE_URL}/ready antwortet noch nicht (von diesem Rechner aus; Domain/DNS oder Proxy prüfen, die Replikate selbst sind oben als bereit gemeldet)."; fi
+ready_ok=0
+# `localhost` can resolve to ::1, where the Swarm ingress network accepts and never answers: IPv4 is tried as well.
+for family in "" -4; do
+  if ready_err="$(curl -fsS -m 10 ${family:+"$family"} -o /dev/null "${BASE_URL}/ready" 2>&1)"; then ready_ok=1; break; fi
+done
+if [ "$ready_ok" = 1 ]; then say "GET ${BASE_URL}/ready -> bereit"
+else say "Achtung: ${BASE_URL}/ready antwortet noch nicht (${ready_err}). Von diesem Rechner aus Domain/DNS oder Proxy prüfen; die Replikate selbst sind oben als bereit gemeldet."; fi
 say "Fertig nach $(elapsed)."
