@@ -1011,6 +1011,10 @@ for (const view of VIEWS) {
   await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
   const box = await cross.boundingBox();
   assert.ok(box.width >= 44 && box.height >= 44, `close button ${box.width}x${box.height}`);
+  // A tablet under a finger zooms into fields with letters below 16px.
+  await p.setViewportSize({ width: 820, height: 1180 });
+  const letters = await p.getByRole('dialog').getByLabel('Name').evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  assert.ok(letters >= 16, `field letters ${letters}px`);
   await touch.close();
 }
 
