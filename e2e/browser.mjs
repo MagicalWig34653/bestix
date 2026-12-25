@@ -147,6 +147,8 @@ for (const view of VIEWS) {
     await p.getByText('möchte in Ihrem Namen arbeiten').waitFor();
     await p.getByText('client.example.test').waitFor();
     await shot(p, `oauth-consent-${view.name}-${scheme}`);
+    const home = await p.getByRole('link', { name: 'Zur Übersicht' }).boundingBox();
+    assert.ok(home.height >= 44, `overview link is only ${home.height}px high`);
     const deny = view.name === 'mobile';
     await p.getByRole('button', { name: deny ? 'Ablehnen' : 'Erlauben' }).click();
     await p.waitForURL(`${CALLBACK}**`);
