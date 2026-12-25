@@ -27,6 +27,8 @@
 </script>
 
 {#key organizerId}
+  <!-- A load error stands alone on the page; it keeps the distance the header and main give everything else. -->
+  <div class="has-[>[data-notice]]:mx-auto has-[>[data-notice]]:max-w-xl has-[>[data-notice]]:p-4">
   <Load {load}>
     {#snippet shape()}
       <div class="event-tickets mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pt-16">
@@ -72,4 +74,5 @@
       </div>
     {/snippet}
   </Load>
+  </div>
 {/key}

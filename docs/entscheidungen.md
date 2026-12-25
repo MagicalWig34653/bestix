@@ -253,3 +253,10 @@ für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinan
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
+
+## 2026-12-25 · Regeln aus der HIG-Prüfung der Oberfläche
+Gesperrte Felder bleiben voll lesbar (eigene Fläche statt Ausbleichen), das Kreuz eines Fensters ist auf Touch
+44×44 groß, Löschen und Entziehen in Listen stehen in der Warnfarbe. Fehlt einem Feld etwas (Preis, Plätze,
+Höchstmenge), wird es markiert und bekommt den Fokus. Die Beschriftungen der unteren Leiste wachsen mit großer
+Schrift nur so weit, dass sie sich nicht überlappen (wie in den Leisten der Betriebssysteme); alle anderen Texte
+wachsen weiter mit.

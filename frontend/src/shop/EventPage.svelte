@@ -130,8 +130,8 @@
       {/if}
     </div>
     {#if event.open && !soldOut(event)}
-      <div class="glass fixed inset-x-3 bottom-3 z-30 mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-3xl py-3 pr-3 pl-5 mb-[env(safe-area-inset-bottom)]">
-        <div class="min-w-0">
+      <div class="glass fixed inset-x-3 bottom-3 z-30 mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-3xl py-3 pr-3 pl-5 mb-[env(safe-area-inset-bottom)]">
+        <div class="min-w-0 flex-1 basis-40">
           <p class="print m-0 text-xl">{count() ? formatPrice(total(event)) : 'Noch nichts gewählt'}</p>
           <p class="m-0 text-sm text-muted-foreground break-words">
             {count() ? selected(event).map((t) => `${t.quantity} × ${t.name}`).join(', ') : 'Wählen Sie Ihre Karten.'}

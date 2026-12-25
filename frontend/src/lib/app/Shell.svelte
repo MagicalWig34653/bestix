@@ -79,21 +79,21 @@
     </ul>
     <ul class="menu m-0 flex list-none justify-around p-1.5 md:hidden" use:travelMark={{ rise: 'main > div' }}>
       {#each visible.filter((e) => e.tab) as e (e.route)}
-        <li class="flex-1">
+        <li class="min-w-0 flex-1">
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
-            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold text-muted-foreground no-underline aria-[current=page]:text-foreground"
+            class="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-[length:min(0.75rem,max(12px,3.2vw))] font-semibold text-muted-foreground no-underline aria-[current=page]:text-foreground"
             aria-current={current(e.route) ? 'page' : undefined}
           >
             <e.icon size={22} aria-hidden="true" />{e.title}
           </a>
         </li>
       {/each}
-      <li class="flex-1">
+      <li class="min-w-0 flex-1">
         <button
           type="button"
-          class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-full text-xs font-semibold {behindMore || menuOpen
+          class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-full text-[length:min(0.75rem,max(12px,3.2vw))] font-semibold {behindMore || menuOpen
             ? 'text-foreground'
             : 'text-muted-foreground'}"
           aria-expanded={menuOpen}
