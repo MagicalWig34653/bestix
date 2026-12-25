@@ -118,7 +118,8 @@ for (const view of SIGN_IN_VIEWS) {
     await go(p, view, 'Assistent');
     await p.getByText('Noch ist kein Assistent verbunden.').waitFor();
     const copy = p.getByRole('button', { name: 'Adresse kopieren' });
-    assert.ok((await copy.boundingBox()).height >= 44, 'copy button too small');
+    // Layout height: the box on screen is still scaled while the page fades in.
+    assert.ok((await copy.evaluate((e) => e.offsetHeight)) >= 44, 'copy button too small');
     const fill = (l) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
     assert.notEqual(await fill(copy), await fill(p.getByRole('button', { name: 'Schlüssel erstellen' })), 'both ways look alike');
     await shot(p, `assistant-empty-${view.name}-${scheme}`);
