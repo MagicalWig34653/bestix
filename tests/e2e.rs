@@ -409,7 +409,11 @@ async fn the_app_name_is_set_in_one_place() {
         .unwrap();
     assert_eq!(meta["app_name"], "Box Office");
     let (_, t) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "assistant"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "assistant", "password": PASSWORD}),
+        )
         .await;
     let (_, init) = s
         .mcp(t["token"].as_str().unwrap(), "initialize", json!({}))
@@ -429,7 +433,12 @@ async fn a_name_that_is_too_long_is_refused_with_the_limit_that_applies() {
     let a = s.admin().await;
     let long = |n: usize| "x".repeat(n + 1);
     for (method, path, body, limit) in [
-        (Method::POST, "/api/tokens", json!({"name": long(64)}), 64),
+        (
+            Method::POST,
+            "/api/tokens",
+            json!({"name": long(64), "password": PASSWORD}),
+            64,
+        ),
         (
             Method::POST,
             "/api/groups",
@@ -721,7 +730,11 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
     let s = start().await;
     let a = s.admin().await;
     let (code, t) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "laptop"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "laptop", "password": PASSWORD}),
+        )
         .await;
     assert_eq!(code, 201, "{t}");
     let token = t["token"].as_str().unwrap().to_string();
@@ -816,7 +829,11 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
     // Sam has no rights: the management tools are neither listed nor callable.
     let sam_session = s.login("sam@example.test", PASSWORD).await.unwrap();
     let (_, st) = sam_session
-        .call(Method::POST, "/api/tokens", json!({"name": "phone"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "phone", "password": PASSWORD}),
+        )
         .await;
     let sam_token = st["token"].as_str().unwrap().to_string();
     let (_, list) = s.mcp(&sam_token, "tools/list", json!({})).await;
@@ -855,11 +872,63 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
 }
 
 #[tokio::test]
+async fn a_new_password_link_ends_assistant_access_and_a_new_one_needs_the_password() {
+    let s = start().await;
+    let a = s.admin().await;
+    let path = "/api/tokens";
+    for refused in [
+        json!({"name": "laptop"}),
+        json!({"name": "laptop", "password": "not my password"}),
+    ] {
+        let (code, v) = a.call(Method::POST, path, refused).await;
+        assert!(code.is_client_error(), "{code} {v}");
+    }
+    assert_eq!(a.get(path).await.1, json!([]));
+    let (code, t) = a
+        .call(
+            Method::POST,
+            path,
+            json!({"name": "laptop", "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(code, 201, "{t}");
+    let token = t["token"].as_str().unwrap();
+    assert_eq!(s.mcp(token, "tools/list", json!({})).await.0, 200);
+
+    // Another person's access is not touched.
+    let sam = invited(&s, &a, "sam@example.test", &[]).await;
+    let (_, t) = sam
+        .call(
+            Method::POST,
+            path,
+            json!({"name": "phone", "password": PASSWORD}),
+        )
+        .await;
+    let sam_token = t["token"].as_str().unwrap();
+
+    let id = a.me["id"].as_u64().unwrap();
+    let link = format!("/api/users/{id}/password-link");
+    let (_, link) = a.call(Method::POST, &link, json!({})).await;
+    // The link alone changes nothing, only its use does.
+    assert_eq!(s.mcp(token, "tools/list", json!({})).await.0, 200);
+    s.set_password(&token_in(link["link"].as_str().unwrap()), PASSWORD)
+        .await;
+    assert_eq!(s.mcp(token, "tools/list", json!({})).await.0, 401);
+    assert_eq!(s.mcp(sam_token, "tools/list", json!({})).await.0, 200);
+    let a = s.login("admin@example.test", PASSWORD).await.unwrap();
+    assert_eq!(a.get(path).await.1, json!([]));
+}
+
+#[tokio::test]
 async fn an_assistant_never_gets_success_for_a_value_of_the_wrong_kind() {
     let s = start().await;
     let a = s.admin().await;
     let (_, t) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "laptop"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "laptop", "password": PASSWORD}),
+        )
         .await;
     let token = t["token"].as_str().unwrap().to_string();
     let (_, sam) = a
@@ -1163,7 +1232,11 @@ async fn an_event_is_created_published_and_listed_in_web_and_assistant() {
 
     // The assistant does the same, and publishes only with the person's agreement.
     let token = a
-        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "a", "password": PASSWORD}),
+        )
         .await
         .1["token"]
         .as_str()
@@ -1249,7 +1322,11 @@ async fn coming_events_are_listed_first_and_past_ones_are_marked_in_web_and_assi
     };
     check(&a.get("/api/events?organizer=1").await.1);
     let token = a
-        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "a", "password": PASSWORD}),
+        )
         .await
         .1["token"]
         .as_str()
@@ -1308,7 +1385,11 @@ async fn each_event_has_its_own_paper_and_punch_everywhere() {
 
     // The assistant chooses them too.
     let token = a
-        .call(Method::POST, "/api/tokens", json!({"name": "a"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "a", "password": PASSWORD}),
+        )
         .await
         .1["token"]
         .as_str()
@@ -2005,6 +2086,59 @@ async fn one_address_cannot_reserve_without_end() {
     assert_eq!(order(&s, buyer(event, ticket, 1)).await.0, 429);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_cannot_pass_the_limit_with_orders_at_the_same_time() {
+    let s = std::sync::Arc::new(start().await);
+    let a = s.admin().await;
+    let (event, ticket) = on_sale(&a, "Kostenfrei", 0, 100, 10).await;
+    let mut solving = tokio::task::JoinSet::new();
+    for _ in 0..30 {
+        let s = s.clone();
+        solving.spawn(async move { solved(&s).await });
+    }
+    let mut sending = tokio::task::JoinSet::new();
+    for (challenge, nonce) in solving.join_all().await {
+        let s = s.clone();
+        let mut body = buyer(event, ticket, 1);
+        body["challenge"] = json!(challenge);
+        body["nonce"] = json!(nonce);
+        sending
+            .spawn(async move { public(&s, Method::POST, "/api/shop/orders", None, body).await });
+    }
+    let answers = sending.join_all().await;
+    let taken = answers.iter().filter(|(code, _)| *code == 201).count();
+    assert!(taken <= 10, "{taken} orders at once");
+    assert!(
+        answers.iter().all(|(c, _)| *c == 201 || *c == 429),
+        "{answers:?}"
+    );
+    // A refused order does not count: the rest of the ten is still there, and not one more.
+    for _ in taken..10 {
+        assert_eq!(order(&s, buyer(event, ticket, 1)).await.0, 201);
+    }
+    assert_eq!(order(&s, buyer(event, ticket, 1)).await.0, 429);
+}
+
+#[tokio::test]
+async fn an_invoice_opens_whatever_characters_the_names_have() {
+    let s = start().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let (event, ticket) = on_sale(&a, "Sommerfest 🎉", 12900, 5, 4).await;
+    for name in ["Robin Beispiel", "王小明", "Robin\nBeispiel"] {
+        let mut body = buyer(event, ticket, 1);
+        body["name"] = json!(name);
+        let (status, v) = order(&s, body).await;
+        assert_eq!(status, 201, "{v}");
+        let token = v["token"].as_str().unwrap();
+        let r = reqwest::get(format!("{}/api/shop/orders/{token}/invoice", s.base))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{name:?}");
+        assert!(r.bytes().await.unwrap().starts_with(b"%PDF-"));
+    }
+}
+
 #[tokio::test]
 async fn an_organizers_own_domain_shows_its_shop_and_its_state() {
     let s = start().await;
@@ -2073,7 +2207,11 @@ async fn an_assistant_sets_up_the_shop() {
     let s = start().await;
     let a = s.admin().await;
     let (status, v) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "test"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "test", "password": PASSWORD}),
+        )
         .await;
     assert_eq!(status, 201, "{v}");
     let token = v["token"].as_str().unwrap().to_string();
@@ -2171,7 +2309,11 @@ async fn publishing_says_what_the_shop_still_misses() {
     let (_, v) = a.call(Method::POST, "/api/events", draft(12900)).await;
     let id = v["id"].as_u64().unwrap();
     let (status, v) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "test"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "test", "password": PASSWORD}),
+        )
         .await;
     assert_eq!(status, 201, "{v}");
     let token = v["token"].as_str().unwrap().to_string();
@@ -2490,4 +2632,30 @@ async fn an_assistant_connects_with_oauth_after_the_person_agreed() {
         .consent(request_of(local, "http://127.0.0.1:51234/callback"), true)
         .await;
     assert_eq!(status, 200, "{v}");
+}
+
+#[tokio::test]
+async fn a_new_password_link_ends_oauth_connections_and_pending_consents() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (_, v) = s.register_client(CALLBACK).await;
+    let client = v["client_id"].as_str().unwrap().to_string();
+    let code = a.code_for(&client).await;
+    let (_, connected) = s.redeem(&client, &code, VERIFIER).await;
+    let access = connected["access_token"].as_str().unwrap();
+    assert_eq!(s.status_with(access).await, 200);
+    // Agreed, but the assistant has not fetched its tokens yet.
+    let pending = a.code_for(&client).await;
+
+    let id = a.me["id"].as_u64().unwrap();
+    let link = format!("/api/users/{id}/password-link");
+    let (_, link) = a.call(Method::POST, &link, json!({})).await;
+    s.set_password(&token_in(link["link"].as_str().unwrap()), PASSWORD)
+        .await;
+
+    assert_eq!(s.status_with(access).await, 401);
+    let refresh = connected["refresh_token"].as_str().unwrap();
+    assert_eq!(s.refresh(&client, refresh).await.0, 400);
+    let (status, v) = s.redeem(&client, &pending, VERIFIER).await;
+    assert_eq!(status, 400, "{v}");
 }

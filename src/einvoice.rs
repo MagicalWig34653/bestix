@@ -12,6 +12,7 @@ use krilla::geom::Point;
 use krilla::metadata::{DateTime, Metadata};
 use krilla::page::PageSettings;
 use krilla::text::{Font, TextDirection};
+use skrifa::{FontRef, MetadataProvider};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -430,6 +431,21 @@ fn rows(invoice: &Invoice) -> Vec<Row> {
     out
 }
 
+/// The text with only what the font can draw, because PDF/A allows no missing glyphs. Anything else becomes a box;
+/// the XML inside the PDF keeps the original.
+fn printable(text: &str, font: &FontRef) -> String {
+    let glyphs = font.charmap();
+    text.chars()
+        // Only choose the look of the character before them.
+        .filter(|c| !matches!(c, '\u{fe00}'..='\u{fe0f}'))
+        .map(|c| match c {
+            c if c.is_whitespace() => ' ',
+            c if glyphs.map(c).is_some_and(|g| g.to_u32() != 0) => c,
+            _ => '□',
+        })
+        .collect()
+}
+
 /// Breaks a long line between words.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
@@ -486,20 +502,14 @@ fn add_factur_x(pdf: &[u8]) -> Option<Vec<u8>> {
 /// ZUGFeRD: a readable PDF/A-3 with the same invoice as XML inside.
 pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
     let xml = xml(invoice, Profile::Zugferd)?;
-    let regular = Font::new(
-        include_bytes!("fonts/LiberationSans-Regular.ttf")
-            .as_slice()
-            .into(),
-        0,
-    )
-    .ok_or(FAILED)?;
-    let bold = Font::new(
-        include_bytes!("fonts/LiberationSans-Bold.ttf")
-            .as_slice()
-            .into(),
-        0,
-    )
-    .ok_or(FAILED)?;
+    let load = |data: &'static [u8]| -> Result<(Font, FontRef<'static>)> {
+        Ok((
+            Font::new(data.into(), 0).ok_or(FAILED)?,
+            FontRef::new(data).map_err(|_| FAILED)?,
+        ))
+    };
+    let regular = load(include_bytes!("fonts/LiberationSans-Regular.ttf"))?;
+    let bold = load(include_bytes!("fonts/LiberationSans-Bold.ttf"))?;
     let configuration = ConfigurationBuilder::new()
         .with_archival_validator(Archival::A3_B)
         .finish()
@@ -551,8 +561,11 @@ pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
         let mut y = 70.0;
         while y < 790.0 {
             let Some(row) = rows.next() else { break };
-            let font = if row.bold { &bold } else { &regular };
-            for line in wrap(&row.left, if row.right.is_empty() { 90 } else { 70 }) {
+            let (font, glyphs) = if row.bold { &bold } else { &regular };
+            for line in wrap(
+                &printable(&row.left, glyphs),
+                if row.right.is_empty() { 90 } else { 70 },
+            ) {
                 surface.draw_text(
                     Point::from_xy(60.0, y),
                     font.clone(),
@@ -568,7 +581,7 @@ pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
                     Point::from_xy(455.0, y - 15.0),
                     font.clone(),
                     10.5,
-                    &row.right,
+                    &printable(&row.right, glyphs),
                     false,
                     TextDirection::Auto,
                 );
@@ -587,11 +600,74 @@ pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invoices::{Details, Seller};
 
     #[test]
     fn amounts_read_as_money() {
         assert_eq!(money(38700), "387.00");
         assert_eq!(money(-5), "-0.05");
         assert_eq!(divide(-12900 * 10_000, 11_900), -10840);
+    }
+
+    fn invoice(name: &str) -> Invoice {
+        Invoice {
+            number: "RE-2027-0001".into(),
+            kind: "invoice".into(),
+            total_cents: 12900,
+            cancels: None,
+            issued_at: "2027-03-05T09:00:00Z".into(),
+            details: Details {
+                // Printed bold; the other names are regular.
+                seller: Seller {
+                    name: name.into(),
+                    ..Default::default()
+                },
+                buyer_name: name.into(),
+                buyer_email: "robin@example.test".into(),
+                buyer_address: String::new(),
+                buyer_postal_code: String::new(),
+                buyer_city: String::new(),
+                buyer_reference: String::new(),
+                due_date: "2027-03-19".into(),
+                event_name: name.into(),
+                event_starts_at: "2027-09-18T09:00".into(),
+                lines: vec![Line {
+                    name: name.into(),
+                    quantity: 1,
+                    unit_price_cents: 12900,
+                    tax_rate_bp: 1900,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn missing_characters_become_a_box_and_the_rest_stays() {
+        let font =
+            FontRef::new(include_bytes!("fonts/LiberationSans-Regular.ttf").as_slice()).unwrap();
+        for (text, printed) in [
+            ("Sommerfest 🎉", "Sommerfest □"),
+            ("Karte ❤️", "Karte □"),
+            ("王小明", "□□□"),
+            ("Robin\nBeispiel", "Robin Beispiel"),
+            (
+                "Łukasz Ñandú, Ελλάδα, Київ – 5 €",
+                "Łukasz Ñandú, Ελλάδα, Київ – 5 €",
+            ),
+        ] {
+            assert_eq!(printable(text, &font), printed);
+        }
+    }
+
+    #[test]
+    fn a_pdf_is_made_from_every_character() {
+        let all: Vec<char> = ('\u{1}'..='\u{1ffff}').collect();
+        for part in all.chunks(8192) {
+            let name: String = part
+                .chunks(60)
+                .map(|c| c.iter().collect::<String>() + " ")
+                .collect();
+            assert!(pdf(&invoice(&name)).is_ok(), "from {:?}", part[0]);
+        }
     }
 }
