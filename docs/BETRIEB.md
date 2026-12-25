@@ -112,7 +112,7 @@ erzeugten Datenschlüssel zeigt es **einmal**: sofort getrennt von den Sicherung
 |---|---|
 | Neue Betriebsskripte holen (vor einem Update) | `git pull` |
 | Neuen Stand ausrollen | `deploy/swarm/update.sh` (bestimmter Stand: `--tag sha-<Commit>`) |
-| Zurück zum vorherigen Stand | `deploy/swarm/update.sh --tag <vorheriger Tag>` |
+| Zurück zum vorherigen Stand | `deploy/swarm/update.sh --rollback` (die Datenbank bleibt; der Stand davor steht als `BESTIX_PREVIOUS_TAG` in `.env`) |
 | Einstellungen ändern | `deploy/swarm/settings.sh` (danach „Anwenden“) |
 | Datenbank-Passwort wechseln | zuerst in MariaDB, dann `deploy/swarm/settings.sh --secret DB_PASSWORD` und `update.sh --force` |
 | Person anlegen oder neuer Passwort-Link | `deploy/swarm/admin.sh create …` / `link --email …` (auf einem Knoten mit laufender App) |
