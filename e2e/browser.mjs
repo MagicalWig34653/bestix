@@ -106,6 +106,27 @@ await shot(page, 'invite-link-desktop-light');
 await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
 
+// The sign-in of assistants is shown on a tablet as well.
+const SIGN_IN_VIEWS = [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }];
+// The standard way to connect one is adding the address: the page's main button copies it, a key is the fallback.
+for (const view of SIGN_IN_VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await signIn(p);
+    await go(p, view, 'Assistent');
+    await p.getByText('Noch ist kein Assistent verbunden.').waitFor();
+    const copy = p.getByRole('button', { name: 'Adresse kopieren' });
+    assert.ok((await copy.boundingBox()).height >= 44, 'copy button too small');
+    const fill = (l) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+    assert.notEqual(await fill(copy), await fill(p.getByRole('button', { name: 'Schlüssel erstellen' })), 'both ways look alike');
+    await shot(p, `assistant-empty-${view.name}-${scheme}`);
+    await copy.click();
+    await p.getByRole('button', { name: 'Adresse kopiert' }).waitFor();
+    assert.match(await p.evaluate(() => navigator.clipboard.readText()), /\/mcp$/);
+    await p.context().close();
+  }
+}
 await go(page, desktop, 'Assistent');
 await page.getByRole('button', { name: 'Schlüssel erstellen' }).click();
 await page.getByLabel('Wofür?').fill('Laptop');
@@ -134,7 +155,7 @@ const authorizeUrl = `${BASE_URL}/oauth/authorize?${new URLSearchParams({
 })}`;
 const atClient = (p) => p.context().route(`${CALLBACK}**`, (r) => r.fulfill({ contentType: 'text/html', body: 'ok' }));
 let code = '';
-for (const view of VIEWS) {
+for (const view of SIGN_IN_VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await atClient(p);
@@ -179,7 +200,7 @@ const tokens = await (
   })
 ).json();
 assert.match(tokens.access_token, /^bxa_/);
-for (const view of VIEWS) {
+for (const view of SIGN_IN_VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);
@@ -189,7 +210,7 @@ for (const view of VIEWS) {
     await p.getByRole('listitem').filter({ hasText: 'Claude Beispiel' }).getByRole('button', { name: 'Entziehen' }).click();
     await p.getByText('fügen Sie ihn im Assistenten erneut hinzu').waitFor();
     await shot(p, `assistant-revoke-${view.name}-${scheme}`);
-    if (view.name === 'mobile' && scheme === 'dark') {
+    if (view.name === 'tablet' && scheme === 'dark') {
       await p.getByRole('button', { name: 'Zugang entziehen' }).click();
       await p.getByRole('heading', { name: 'Claude Beispiel', exact: true }).waitFor({ state: 'detached' });
     }
