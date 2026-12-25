@@ -994,6 +994,61 @@ for (const view of VIEWS) {
   await p.context().close();
 }
 
+// A group of one organizer keeps exactly the ticked rights; which rights are an organizer's, the service says.
+{
+  const p = await open(VIEWS[0], 'light');
+  await signIn(p);
+  await go(p, VIEWS[0], 'Gruppen');
+  const stored = async () => (await (await p.request.get(`${BASE_URL}/api/groups`)).json()).find((g) => g.name === 'Kasse Beispielhausen');
+  const card = p.getByRole('listitem').filter({ has: p.getByRole('heading', { name: 'Kasse Beispielhausen' }) });
+  const tick = (label) => p.getByRole('dialog').getByLabel(label, { exact: true }).click();
+  await p.getByRole('button', { name: 'Neue Gruppe' }).click();
+  await p.getByLabel('Name').fill('Kasse Beispielhausen');
+  // Ticked while the group still applies everywhere: the system right has to drop out with the choice below.
+  for (const label of ['Personen und Gruppen verwalten', 'Veranstaltungen ansehen', 'Zahlungen, Rechnungen und Storno']) await tick(label);
+  await p.getByLabel('Gilt für').selectOption({ label: 'nur Verein Beispielhausen' });
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await card.waitFor();
+  assert.deepEqual((await stored()).rights.toSorted(), ['events.view', 'payments.manage']);
+  await card.getByRole('button', { name: 'Bearbeiten' }).click();
+  await tick('Veranstaltungen ansehen');
+  await tick('Bestellungen ansehen');
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await card.getByText('Bestellungen ansehen, Zahlungen, Rechnungen und Storno', { exact: true }).waitFor();
+  assert.deepEqual((await stored()).rights.toSorted(), ['orders.view', 'payments.manage']);
+  // A right the service adds later is saved like the others, without the page knowing its name.
+  await p.route('**/api/rights', async (r) => {
+    const response = await r.fetch();
+    await r.fulfill({ response, json: [...(await response.json()), { id: 'example.later', label: 'Späteres Recht', organizer: true }] });
+  });
+  let sent;
+  await p.route('**/api/groups/*', (r) => {
+    sent = r.request().postDataJSON();
+    return r.fulfill({ json: {} });
+  });
+  await p.reload();
+  await card.getByRole('button', { name: 'Bearbeiten' }).click();
+  await tick('Späteres Recht');
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.deepEqual(sent.rights.toSorted(), ['example.later', 'orders.view', 'payments.manage']);
+  await p.context().close();
+}
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await signIn(p);
+    await go(p, view, 'Gruppen');
+    const card = p.getByRole('listitem').filter({ has: p.getByRole('heading', { name: 'Kasse Beispielhausen' }) });
+    await card.scrollIntoViewIfNeeded();
+    await shot(p, `group-organizer-saved-${view.name}-${scheme}`);
+    await card.getByRole('button', { name: 'Bearbeiten' }).click();
+    await p.getByRole('dialog').getByLabel('Bestellungen ansehen', { exact: true }).waitFor();
+    await shot(p, `group-organizer-edit-${view.name}-${scheme}`);
+    await p.context().close();
+  }
+}
+
 await browser.close();
 assert.deepEqual(problems, []);
 console.log('browser e2e: ok');
