@@ -1,0 +1,406 @@
+<script lang="ts">
+  import { Euro, Upload } from '@lucide/svelte';
+  import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import { api, formatDay, formatMoney, type Booking, type Imported, type OrderRow, type Payments } from '$lib/api';
+  import Field from '$lib/app/Field.svelte';
+  import FormDialog from '$lib/app/FormDialog.svelte';
+  import Load from '$lib/app/Load.svelte';
+  import Notice from '$lib/app/Notice.svelte';
+  import Page from '$lib/app/Page.svelte';
+  import { app } from '$lib/app/state.svelte';
+
+  // Whether this person may read statements for the whole organizer; known once the list is there.
+  let canImport = $state(false);
+  const load = async () => {
+    const data = await api<Payments>(`/payments?organizer=${app.organizer!.id}`);
+    canImport = data.can_import;
+    return data;
+  };
+  let loader = $state<{ reload: () => Promise<void> }>();
+  const refresh = async () => loader?.reload();
+
+  // ---- Bank statement ----
+  let input = $state<HTMLInputElement>();
+  let reading = $state(false);
+  let imported = $state<Imported | null>(null);
+  let unreadable = $state('');
+
+  const base64 = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(new Error('Die Datei ließ sich nicht öffnen.'));
+      reader.readAsDataURL(file);
+    });
+
+  async function upload() {
+    const file = input?.files?.[0];
+    if (!file) return;
+    reading = true;
+    imported = null;
+    unreadable = '';
+    done = null;
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB. Bitte wählen Sie einen kürzeren Zeitraum.');
+      imported = await api<Imported>('/statements', 'POST', { organizer_id: app.organizer!.id, content_base64: await base64(file) });
+      await refresh();
+    } catch (e) {
+      unreadable = (e as Error).message;
+    } finally {
+      reading = false;
+      // The same file can be chosen again.
+      input!.value = '';
+    }
+  }
+
+  const bookings = (n: number) => (n === 1 ? '1 Zahlung' : `${n} Zahlungen`);
+  const summary = (r: Imported) =>
+    [
+      `${bookings(r.matched)} zugeordnet, ${r.review} bitte prüfen.`,
+      r.duplicates ? `${bookings(r.duplicates)} schon früher gelesen.` : '',
+      r.ignored ? `${r.ignored === 1 ? '1 Zeile' : `${r.ignored} Zeilen`} ohne Zahlungseingang übersprungen.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+  // ---- Actions on an order ----
+  type Action = 'paid' | 'unpaid' | 'cancel' | 'refunded';
+  let action = $state<Action>('paid');
+  let order = $state<OrderRow | null>(null);
+  let confirmOpen = $state(false);
+  /** What just happened, with the way back where there is one. */
+  let done = $state<{ text: string; undo?: number } | null>(null);
+  let failed = $state('');
+
+  function ask(what: Action, row: OrderRow) {
+    action = what;
+    order = row;
+    confirmOpen = true;
+  }
+
+  const dialog = $derived.by(() => {
+    const o = order;
+    if (!o) return { title: '', description: '', button: '' };
+    const sum = formatMoney(o.total_cents);
+    if (action === 'paid')
+      return {
+        title: `${sum} als bezahlt markieren?`,
+        description: `${o.number} von ${o.name}. Die Karten gelten dann als bezahlt: Die Bestellseite zeigt das sofort und locht sie. Bestix verschickt noch keine E-Mail, geben Sie selbst Bescheid. War es ein Irrtum, holen Sie es unter „Bezahlt“ mit „Zahlung zurücknehmen“ zurück.`,
+        button: 'Als bezahlt markieren',
+      };
+    if (action === 'unpaid')
+      return {
+        title: `Zahlung zu ${o.number} zurücknehmen?`,
+        description:
+          o.status === 'paid'
+            ? `Die Bestellung von ${o.name} ist dann wieder offen, die Karten gelten nicht mehr als bezahlt. Die Plätze bleiben mindestens drei Tage reserviert. Eine Buchung aus dem Kontoauszug steht wieder unter „Bitte prüfen“.`
+            : `Nur wenn die Zahlung nicht zu dieser Bestellung gehört: Die Erstattung entfällt, eine Buchung aus dem Kontoauszug steht wieder unter „Bitte prüfen“.`,
+        button: 'Zahlung zurücknehmen',
+      };
+    if (action === 'cancel')
+      return {
+        title: `${o.number} stornieren?`,
+        description: `Die Plätze von ${o.name} werden frei und es entsteht eine Stornorechnung. ${
+          o.received_cents > 0 ? `${formatMoney(o.received_cents)} überweisen Sie selbst zurück; bis dahin steht es unter „Erstattung offen“. ` : ''
+        }Ein Storno lässt sich nicht zurücknehmen.`,
+        button: 'Stornieren',
+      };
+    return {
+      title: `${formatMoney(o.due_cents)} als erstattet vermerken?`,
+      description: `Nur wenn Sie das Geld schon an ${o.name} überwiesen haben. Bestix überweist nichts.`,
+      button: 'Ist erstattet',
+    };
+  });
+
+  async function run() {
+    const o = order!;
+    failed = '';
+    imported = null;
+    await api(`/orders/${o.order_id}/${action}`, 'POST');
+    done = {
+      paid: { text: `${o.name}: ${formatMoney(o.total_cents)} als bezahlt vermerkt.`, undo: o.order_id },
+      unpaid: { text: `Die Zahlung zu ${o.number} ist zurückgenommen.` },
+      cancel: { text: `${o.number} ist storniert.` },
+      refunded: { text: `Erstattung an ${o.name} vermerkt.` },
+    }[action];
+    await refresh();
+  }
+
+  async function quick(call: () => Promise<unknown>, text: string) {
+    failed = '';
+    done = null;
+    imported = null;
+    try {
+      await call();
+      done = { text };
+    } catch (e) {
+      failed = (e as Error).message;
+    }
+    await refresh();
+  }
+
+  // ---- Reminder ----
+  let remindOpen = $state(false);
+  let reminder = $state<{ to: string; subject: string; body: string } | null>(null);
+  let copied = $state(false);
+
+  async function remind(row: OrderRow) {
+    failed = '';
+    done = null;
+    copied = false;
+    try {
+      reminder = await api(`/orders/${row.order_id}/reminder`);
+      order = row;
+      remindOpen = true;
+    } catch (e) {
+      failed = (e as Error).message;
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(`An: ${reminder!.to}\nBetreff: ${reminder!.subject}\n\n${reminder!.body}`);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  async function noteReminder() {
+    await api(`/orders/${order!.order_id}/reminded`, 'POST');
+    done = { text: `Erinnerung an ${order!.name} vermerkt.` };
+    await refresh();
+  }
+
+  const mailto = $derived(
+    reminder ? `mailto:${encodeURIComponent(reminder.to).replace('%40', '@')}?subject=${encodeURIComponent(reminder.subject)}&body=${encodeURIComponent(reminder.body)}` : '',
+  );
+
+  // ---- Assigning a booking ----
+  let assignOpen = $state(false);
+  let booking = $state<Booking | null>(null);
+  let chosen = $state(0);
+  let typed = $state('');
+
+  function assign(b: Booking) {
+    booking = b;
+    chosen = b.suggestions[0]?.order_id ?? 0;
+    typed = '';
+    assignOpen = true;
+  }
+
+  async function assignNow() {
+    const b = booking!;
+    if (!chosen && !typed.trim()) throw new Error('Bitte geben Sie die Rechnungsnummer an.');
+    await api(`/transactions/${b.id}/assign`, 'POST', chosen ? { order_id: chosen } : { number: typed });
+    done = { text: `${formatMoney(b.amount_cents)} von ${b.payer || 'unbekannt'} zugeordnet.` };
+    await refresh();
+  }
+
+  const statusName = { reserved: 'offen', paid: 'schon bezahlt', cancelled: 'storniert', expired: 'abgelaufen' };
+</script>
+
+{#snippet bookingRow(b: Booking)}
+  <li class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+    <div class="min-w-0 flex-1 basis-60">
+      <p class="m-0 font-semibold break-words"><span class="tabular-nums">{formatMoney(b.amount_cents)}</span> von {b.payer || 'unbekannt'}</p>
+      <p class="m-0 text-sm break-words">{b.reason}</p>
+      <p class="m-0 text-sm text-muted-foreground break-words">{formatDay(b.booked_on)} · „{b.purpose || 'ohne Verwendungszweck'}“</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <Button class="min-h-11" onclick={() => assign(b)}>Zuordnen</Button>
+      <Button
+        variant="outline"
+        class="min-h-11"
+        onclick={() => quick(() => api(`/transactions/${b.id}/dismiss`, 'POST'), 'Ausgeblendet. Unten unter „Ausgeblendet“ holen Sie es zurück.')}
+      >
+        Gehört nicht hierher
+      </Button>
+    </div>
+  </li>
+{/snippet}
+
+{#snippet orderRow(o: OrderRow, list: 'open' | 'paid' | 'refunds')}
+  <li class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+    <div class="min-w-0 flex-1 basis-56">
+      <p class="m-0 font-semibold break-words">{o.name}</p>
+      <p class="m-0 text-sm text-muted-foreground break-words">{o.number} · {o.event}</p>
+      <p class="m-0 text-sm text-muted-foreground">
+        {#if list === 'open'}
+          Reserviert bis {formatDay(o.reserved_until)}{#if o.reminded_at}, erinnert am {formatDay(o.reminded_at)}{/if}
+        {:else if list === 'paid'}
+          Bezahlt am {formatDay(o.paid_at!)}{#if o.received_cents < o.total_cents}, es fehlen {formatMoney(o.total_cents - o.received_cents)}{/if}
+        {:else}
+          {o.status === 'paid' ? 'Zu viel bezahlt' : `Bestellung ${statusName[o.status]}`}
+        {/if}
+      </p>
+    </div>
+    <b class="whitespace-nowrap tabular-nums">{formatMoney(list === 'refunds' ? o.due_cents : o.total_cents)}</b>
+    {#if o.manage}
+      <div class="flex w-full flex-wrap gap-2 sm:w-auto">
+        {#if list === 'open'}
+          <Button class="min-h-11" onclick={() => ask('paid', o)}>Als bezahlt markieren</Button>
+          <Button variant="outline" class="min-h-11" onclick={() => remind(o)}>Erinnern</Button>
+          <Button variant="ghost" class="min-h-11" onclick={() => ask('cancel', o)}>Stornieren</Button>
+        {:else if list === 'paid'}
+          <Button variant="outline" class="min-h-11" onclick={() => ask('unpaid', o)}>Zahlung zurücknehmen</Button>
+          <Button variant="ghost" class="min-h-11" onclick={() => ask('cancel', o)}>Stornieren</Button>
+        {:else}
+          <Button class="min-h-11" onclick={() => ask('refunded', o)}>Als erstattet vermerken</Button>
+          {#if o.status !== 'paid'}
+            <Button variant="ghost" class="min-h-11" onclick={() => ask('unpaid', o)}>Zahlung zurücknehmen</Button>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+  </li>
+{/snippet}
+
+{#snippet section(title: string, rows: OrderRow[], list: 'open' | 'paid' | 'refunds')}
+  <Card.Root>
+    <Card.Content>
+      <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="m-0 text-lg font-semibold">{title}</h2>
+        {#if rows.length}
+          <span class="text-sm text-muted-foreground">
+            {rows.length === 1 ? '1 Bestellung' : `${rows.length} Bestellungen`} · {formatMoney(rows.reduce((sum, o) => sum + (list === 'refunds' ? o.due_cents : o.total_cents), 0))}
+          </span>
+        {/if}
+      </div>
+      {#if rows.length}
+        <ul class="m-0 list-none divide-y p-0" aria-label={title}>
+          {#each rows as o (o.order_id)}{@render orderRow(o, list)}{/each}
+        </ul>
+      {:else}
+        <p class="m-0 text-muted-foreground">{list === 'open' ? 'Alle Bestellungen sind bezahlt.' : 'Noch keine.'}</p>
+      {/if}
+    </Card.Content>
+  </Card.Root>
+{/snippet}
+
+<Page title="Zahlungen" intro={canImport ? 'Kontoauszug hochladen, passende Eingänge werden abgehakt.' : 'Wer bezahlt hat und wer noch nicht.'}>
+  {#snippet actions()}
+    {#if canImport}
+      <input bind:this={input} type="file" accept=".xml,.csv,.txt,text/csv,text/xml,application/xml" class="sr-only" tabindex="-1" aria-label="Datei mit dem Kontoauszug" onchange={upload} />
+      <Button class="min-h-11" disabled={reading} busy={reading} onclick={() => input?.click()}>
+        <Upload size={18} aria-hidden="true" />Kontoauszug hochladen
+      </Button>
+    {/if}
+  {/snippet}
+  {#if reading}<p class="mt-0 mb-4 font-medium" role="status">Der Kontoauszug wird gelesen …</p>{/if}
+  {#if unreadable}<Notice kind="error" title="Kontoauszug nicht gelesen" class="mb-4">{unreadable}</Notice>{/if}
+  {#if imported}<Notice kind="success" title="Kontoauszug gelesen" class="mb-4">{summary(imported)}</Notice>{/if}
+  {#if failed}<Notice kind="error" class="mb-4">{failed}</Notice>{/if}
+  {#if done}
+    <Notice kind="success" class="mb-4">
+      <p class="m-0">{done.text}</p>
+      {#if done.undo}
+        {@const id = done.undo}
+        <Button variant="outline" class="mt-2 min-h-11" onclick={() => quick(() => api(`/orders/${id}/unpaid`, 'POST'), 'Zurückgenommen, die Bestellung ist wieder offen.')}>
+          Rückgängig
+        </Button>
+      {/if}
+    </Notice>
+  {/if}
+  <Load bind:this={loader} {load}>
+    {#snippet children(data)}
+      {@const checks = data.review.filter((b) => b.kind === 'check')}
+      {@const unmatched = data.review.filter((b) => b.kind === 'unmatched')}
+      {#if !data.open.length && !data.paid.length && !data.refunds.length && !data.review.length && !data.dismissed.length}
+        <Card.Root>
+          <Card.Content class="flex flex-col items-center gap-2 py-8 text-center">
+            <Euro class="text-ink" size={40} aria-hidden="true" />
+            <h2 class="m-0 text-lg font-semibold">Noch keine Zahlungen</h2>
+            <p class="m-0 text-muted-foreground">Sobald jemand Karten bestellt, die etwas kosten, steht die Bestellung hier.</p>
+          </Card.Content>
+        </Card.Root>
+      {:else}
+        <div class="flex flex-col gap-4">
+          {#each [{ title: 'Bitte prüfen', list: checks }, { title: 'Zahlungen ohne passende Bestellung', list: unmatched }] as group (group.title)}
+            {#if group.list.length}
+              <Card.Root>
+                <Card.Content>
+                  <h2 class="m-0 mb-2 text-lg font-semibold">{group.title}</h2>
+                  <ul class="m-0 list-none divide-y p-0" aria-label={group.title}>
+                    {#each group.list as b (b.id)}{@render bookingRow(b)}{/each}
+                  </ul>
+                </Card.Content>
+              </Card.Root>
+            {/if}
+          {/each}
+          {#if data.refunds.length}{@render section('Erstattung offen', data.refunds, 'refunds')}{/if}
+          {@render section('Noch nicht bezahlt', data.open, 'open')}
+          {@render section('Bezahlt', data.paid, 'paid')}
+          {#if data.dismissed.length}
+            <details class="rounded-xl border bg-card px-4">
+              <summary class="min-h-11 cursor-pointer py-2 font-medium">Ausgeblendet ({data.dismissed.length})</summary>
+              <ul class="m-0 list-none divide-y p-0 pb-3">
+                {#each data.dismissed as b (b.id)}
+                  <li class="flex flex-wrap items-center justify-between gap-2 py-2">
+                    <span class="min-w-0 break-words">{formatMoney(b.amount_cents)} von {b.payer || 'unbekannt'}, {formatDay(b.booked_on)}</span>
+                    <Button variant="outline" class="min-h-11" onclick={() => quick(() => api(`/transactions/${b.id}/restore`, 'POST'), 'Zurückgeholt.')}>Zurückholen</Button>
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
+        </div>
+      {/if}
+    {/snippet}
+  </Load>
+</Page>
+
+<FormDialog bind:open={confirmOpen} title={dialog.title} description={dialog.description} action={dialog.button} destructive={action === 'cancel'} onsubmit={run} />
+
+<FormDialog
+  bind:open={assignOpen}
+  title={booking ? `${formatMoney(booking.amount_cents)} zuordnen` : ''}
+  description="Eine offene Bestellung gilt danach als bezahlt. Ist sie schon bezahlt oder storniert, steht das Geld unter „Erstattung offen“."
+  action="Zuordnen"
+  onsubmit={assignNow}
+>
+  {#if booking}
+    <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+      <legend class="mb-1 text-sm font-medium">Zu welcher Bestellung?</legend>
+      {#each booking.suggestions as s (s.order_id)}
+        <label class="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-1">
+          <input type="radio" name="order" value={s.order_id} bind:group={chosen} />
+          <span class="min-w-0 break-words">
+            {s.number} · {s.name}<br />
+            <span class="text-sm text-muted-foreground">{formatMoney(s.total_cents)}, {statusName[s.status]}</span>
+          </span>
+        </label>
+      {/each}
+      {#if booking.suggestions.length}
+        <label class="flex min-h-11 items-center gap-3 rounded-lg border px-3">
+          <input type="radio" name="order" value={0} bind:group={chosen} />Eine andere
+        </label>
+      {/if}
+    </fieldset>
+    {#if !chosen}
+      <Field id="assign-number" label="Rechnungsnummer" autocomplete="off" bind:value={typed} />
+    {/if}
+  {/if}
+</FormDialog>
+
+<FormDialog
+  bind:open={remindOpen}
+  title="Erinnerung an {order?.name ?? ''}"
+  description="Bestix verschickt keine E-Mail. Senden Sie den Text aus Ihrem Mailprogramm und vermerken Sie ihn hier."
+  action="Als erinnert vermerken"
+  onsubmit={noteReminder}
+>
+  {#if reminder}
+    <div class="rounded-lg border bg-background p-3 text-sm">
+      <p class="m-0 break-words"><b>An:</b> {reminder.to}</p>
+      <p class="m-0 mb-2 break-words"><b>Betreff:</b> {reminder.subject}</p>
+      <p class="m-0 whitespace-pre-line break-words">{reminder.body}</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <Button variant="outline" class="min-h-11" href={mailto}>Im Mailprogramm öffnen</Button>
+      <Button type="button" variant="outline" class="min-h-11" onclick={copy}>Text kopieren</Button>
+      <span class="text-sm font-medium" role="status">{copied ? 'Kopiert' : ''}</span>
+    </div>
+  {/if}
+</FormDialog>

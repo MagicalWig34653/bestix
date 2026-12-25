@@ -483,23 +483,85 @@ fn add_factur_x(pdf: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// (net, tax, rounding) in cents, as printed on the invoice.
+pub(crate) fn sums(invoice: &Invoice) -> (i64, i64, i64) {
+    let a = amounts(invoice);
+    (a.net, a.tax, a.rounding)
+}
+
+fn font(bytes: &'static [u8]) -> Result<Font> {
+    Font::new(bytes.into(), 0).ok_or(FAILED)
+}
+
+fn regular_and_bold() -> Result<(Font, Font)> {
+    Ok((
+        font(include_bytes!("fonts/LiberationSans-Regular.ttf"))?,
+        font(include_bytes!("fonts/LiberationSans-Bold.ttf"))?,
+    ))
+}
+
+/// A list on A4 pages with four columns and a sum, the head repeated on every page.
+pub(crate) fn table_pdf(
+    title: &str,
+    head: [&str; 4],
+    rows: &[[String; 4]],
+    total: &str,
+) -> Result<Vec<u8>> {
+    const LEFT: [f32; 4] = [50.0, 160.0, 235.0, 470.0];
+    let (regular, bold) = regular_and_bold()?;
+    let mut document = Document::new();
+    let short = |text: &str| -> String {
+        if text.chars().count() > 42 {
+            format!("{}…", text.chars().take(41).collect::<String>())
+        } else {
+            text.to_string()
+        }
+    };
+    let mut rest = rows.iter().peekable();
+    let mut first = true;
+    while first || rest.peek().is_some() {
+        first = false;
+        let mut page = document.start_page_with(PageSettings::from_wh(595.0, 842.0).ok_or(FAILED)?);
+        let mut surface = page.surface();
+        let mut text = |x: f32, y: f32, font: &Font, size: f32, value: &str| {
+            surface.draw_text(
+                Point::from_xy(x, y),
+                font.clone(),
+                size,
+                value,
+                false,
+                TextDirection::Auto,
+            );
+        };
+        text(50.0, 60.0, &bold, 14.0, title);
+        for (x, value) in LEFT.iter().zip(head) {
+            text(*x, 90.0, &bold, 10.0, value);
+        }
+        let mut y = 108.0;
+        while y < 780.0 {
+            let Some(row) = rest.next() else { break };
+            for (x, value) in LEFT.iter().zip(row) {
+                text(*x, y, &regular, 10.0, &short(value));
+            }
+            y += 15.0;
+        }
+        if rest.peek().is_none() {
+            text(LEFT[2], y + 10.0, &bold, 10.0, "Summe");
+            text(LEFT[3], y + 10.0, &bold, 10.0, total);
+        }
+        surface.finish();
+        page.finish();
+    }
+    document.finish().map_err(|error| {
+        tracing::error!(?error, "list PDF");
+        FAILED
+    })
+}
+
 /// ZUGFeRD: a readable PDF/A-3 with the same invoice as XML inside.
 pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
     let xml = xml(invoice, Profile::Zugferd)?;
-    let regular = Font::new(
-        include_bytes!("fonts/LiberationSans-Regular.ttf")
-            .as_slice()
-            .into(),
-        0,
-    )
-    .ok_or(FAILED)?;
-    let bold = Font::new(
-        include_bytes!("fonts/LiberationSans-Bold.ttf")
-            .as_slice()
-            .into(),
-        0,
-    )
-    .ok_or(FAILED)?;
+    let (regular, bold) = regular_and_bold()?;
     let configuration = ConfigurationBuilder::new()
         .with_archival_validator(Archival::A3_B)
         .finish()

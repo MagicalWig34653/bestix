@@ -253,3 +253,36 @@ für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinan
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
+
+## 2026-12-25 · „Bezahlt“ sagt, was wirklich passiert: noch kein Versand
+Die Karte erwartet, dass „Als bezahlt markieren“ die Karten verschickt. Der Mailversand ist nicht gebaut (2026-12-23),
+und er ist nicht Teil dieses Auftrags. Die Rückfrage nennt deshalb die tatsächliche Folge: Die Bestellseite zeigt die
+Zahlung als angekommen und locht die Karten, eine E-Mail geht nicht raus. Mit dem Versand gehört der Satz geändert,
+und dann ist auch zu klären, was das Zurücknehmen nach verschickten Karten bedeutet.
+
+## 2026-12-25 · Rückweg: Zahlung zurücknehmen, nichts wird gelöscht
+Zurücknehmen (von Hand oder aus dem Auszug) macht die Bestellung wieder offen, mindestens drei Tage reserviert, und
+legt die Buchungen zurück unter „Bitte prüfen“. In `payments` steht dafür eine Gegenzeile. Nach einer Erstattung geht
+es nicht mehr. Storno bleibt endgültig (Plätze frei, Stornorechnung).
+
+## 2026-12-25 · Kontoauszug: nur sicher Passendes wird abgehakt
+CAMT (052, 053, 054) und CSV, höchstens 2 MB und 5000 Zeilen. Abgehakt wird nur bei genau einer genannten
+Rechnungsnummer, gleichem Betrag und offener Bestellung; reine kurze Zahlen als Nummer reichen nicht. Alles andere
+steht unter „Bitte prüfen“, mit Grund und Vorschlägen; „Zahlungen ohne passende Bestellung“ heißt nur, wozu weder
+Nummer noch Betrag noch Name passen. Ausgänge werden übersprungen. Zahler und Verwendungszweck sind verschlüsselt
+gespeichert; ein Fingerabdruck verhindert, dass dieselbe Buchung zweimal zählt. Der CAMT-Leser (`roxmltree`) lehnt
+DTDs ab.
+
+## 2026-12-25 · Erstattung ist, was mehr eingegangen ist als geschuldet
+Keine eigene Liste zum Pflegen: Storno einer bezahlten Bestellung, doppelte Zahlung oder Geld zu einer abgelaufenen
+Bestellung erscheinen unter „Erstattung offen“, bis die Person „erstattet“ vermerkt. Überwiesen wird außerhalb.
+
+## 2026-12-25 · Erinnerung aus dem eigenen Mailprogramm
+Bestix verschickt keine Mails (wie beim Einladen per Link, 2026-12-21). Es schreibt den Text, die Person sendet ihn
+und vermerkt das.
+
+## 2026-12-25 · Listen mit Käufernamen und Export
+„Zahlungen“ und „Rechnungen“ zeigen Namen (wie im angenommenen Entwurf), ohne E-Mail-Adresse; wer
+„Bestellungen ansehen“ hat, sieht sie. Geld ändern, Auszug lesen und die Liste als CSV oder PDF mitnehmen braucht
+„Zahlungen, Rechnungen und Storno“. Ein Protokoll gibt es weiter nur für die Suche nach einer Adresse.
+PDF-Dateien gibt es nur in der Oberfläche, die CSV auch per MCP.

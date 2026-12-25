@@ -12,8 +12,10 @@ const { BASE_URL, ADMIN_LINK, SHOTS } = process.env;
 const PASSWORD = 'browser-password-1';
 const VIEWS = [
   { name: 'desktop', viewport: { width: 1280, height: 860 } },
+  { name: 'tablet', viewport: { width: 820, height: 1180 } },
   { name: 'mobile', viewport: { width: 390, height: 844 } },
 ];
+const PHONE = VIEWS[2];
 mkdirSync(SHOTS, { recursive: true });
 
 // German date fields, as people see them.
@@ -46,7 +48,7 @@ const shot = async (page, name) => {
 };
 
 async function go(page, view, title) {
-  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
+  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen', 'Zahlungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
   await page.getByRole('navigation').getByRole('link', { name: title }).click();
   await page.getByRole('heading', { level: 1, name: title }).waitFor();
@@ -80,7 +82,7 @@ await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Zahlungen', 'Rechnungen', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
@@ -89,7 +91,7 @@ await page.getByRole('button', { name: 'Neue Gruppe' }).click();
 await page.getByLabel('Name').fill('Einlass');
 await page.getByRole('button', { name: 'Speichern' }).click();
 await page.getByRole('heading', { name: 'Einlass' }).waitFor();
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByRole('button', { name: 'Person einladen' }).click();
 await page.getByRole('button', { name: 'Einladen', exact: true }).click();
 await page.getByRole('dialog').getByText('E-Mail-Adresse sieht nicht richtig aus').waitFor();
@@ -219,7 +221,7 @@ await page.keyboard.press('Tab');
 assert.equal(await page.locator('.nav-notch[aria-current="page"]').evaluate((e) => getComputedStyle(e).maskImage), 'none');
 
 // Someone without rights sees no management and gets an explanation on a direct link.
-const guest = await open(VIEWS[1], 'light');
+const guest = await open(PHONE, 'light');
 await guest.goto(link);
 await guest.getByLabel('Neues Passwort').fill(PASSWORD);
 await guest.getByLabel('Noch einmal').fill(PASSWORD);
@@ -242,7 +244,7 @@ const toOverview = async () => {
   await guest.getByText('Alles in Ordnung').waitFor();
   await blocked.waitFor({ state: 'detached' });
 };
-for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people']) {
+for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people', 'payments', 'invoices']) {
   await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();
@@ -313,7 +315,7 @@ await page.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
 // Loading errors are explained and can be retried.
 await signIn(page);
 await page.route('**/api/users', (r) => r.abort());
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByText('Keine Verbindung zum Server').waitFor();
 await shot(page, 'load-error-desktop-light');
 await page.unroute('**/api/users');
@@ -328,7 +330,7 @@ await page.route('**/api/users', async (r) => {
   await held;
   await r.continue();
 });
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.locator('[data-slot="skeleton"]').first().waitFor();
 await shot(page, 'loading-desktop-light');
 release();
@@ -363,7 +365,9 @@ for (const view of VIEWS) {
     assert.ok(clear, `${view.name}: publish button hidden behind a floating bar`);
     await shot(p, `event-form-end-${view.name}-${scheme}`);
     for (const [title, file, ready] of [
-      ['Personen', 'people', 'Sam Beispiel'],
+      ['Zahlungen', 'payments-empty', 'Noch keine Zahlungen'],
+      ['Rechnungen', 'invoices-empty', 'Noch keine Rechnung'],
+      ['Team', 'people', 'Sam Beispiel'],
       ['Gruppen', 'groups', 'Einlass'],
       ['Assistent', 'assistant', 'Noch nie benutzt'],
       ['Einstellungen', 'settings', 'Name des Systems'],
@@ -733,6 +737,141 @@ await elsewhere.context().close();
 
 await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, shots: SHOTS, problems });
 
+await checkPayments();
+
+// Payments and invoices: a bank statement, ticking off by hand with its way back, reminder, storno and refund.
+async function checkPayments() {
+  const overview = () => page.evaluate(() => fetch('/api/payments?organizer=1').then((r) => r.json()));
+  const choose = (p, content) =>
+    p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
+  const region = (p, name) => p.getByRole('list', { name, exact: true }).getByRole('listitem');
+  await go(page, desktop, 'Zahlungen');
+  await region(page, 'Noch nicht bezahlt').first().waitFor();
+  const open = (await overview()).open;
+  const full = open.filter((o) => o.total_cents === 25800);
+  const [first, second] = full;
+  const other = open.find((o) => o.name === 'Kim Muster');
+  const euro = (cents) => (cents / 100).toFixed(2).replace('.', ',');
+  await shot(page, 'payments-open-desktop-light');
+
+  await choose(page, '%PDF-1.7 not a statement');
+  await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor();
+  await shot(page, 'payments-unreadable-desktop-light');
+
+  const line = (amount, payer, purpose) => `"22.12.2026";"${payer}";"${purpose}";"${amount}";"EUR"\n`;
+  await choose(
+    page,
+    '"Buchungstag";"Name Zahlungsbeteiligter";"Verwendungszweck";"Betrag";"Waehrung"\n' +
+      line(euro(first.total_cents), 'Robin Beispiel', `Karten ${first.number}`) +
+      line('200,00', 'Praxis Beispiel', `Rechnung ${second.number}`) +
+      line(euro(other.total_cents), 'Kim Muster', 'Fachtag') +
+      line('17,50', 'Toni Anders', 'Mitgliedsbeitrag') +
+      line('-40,00', 'Stadtwerke', 'Abschlag'),
+  );
+  await page.getByText('1 Zahlung zugeordnet, 3 bitte prüfen.').waitFor();
+  assert.equal(await region(page, 'Bitte prüfen').count(), 2);
+  assert.equal(await region(page, 'Zahlungen ohne passende Bestellung').count(), 1);
+  assert.equal(await page.getByText('Der Kontoauszug ist nicht lesbar').count(), 0);
+  await shot(page, 'payments-statement-desktop-light');
+  await page.screenshot({ path: `${SHOTS}/payments-statement-full-desktop-light.png`, fullPage: true, animations: 'disabled' });
+
+  // Assigning with the suggested order.
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
+  await page.getByRole('dialog').getByText(other.number).waitFor();
+  await shot(page, 'payments-assign-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
+
+  // By hand: the question names the consequence, then there is a way back.
+  const row = region(page, 'Noch nicht bezahlt').filter({ hasText: second.number });
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('dialog').getByText('Die Bestellseite zeigt das sofort').waitFor();
+  await shot(page, 'payments-confirm-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('button', { name: 'Rückgängig' }).waitFor();
+  await region(page, 'Bezahlt').filter({ hasText: second.number }).waitFor();
+  await shot(page, 'payments-marked-desktop-light');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await row.waitFor();
+
+  await row.getByRole('button', { name: 'Erinnern' }).click();
+  await page.getByRole('dialog').getByText(second.number).first().waitFor();
+  assert.match(await page.getByRole('link', { name: 'Im Mailprogramm öffnen' }).getAttribute('href'), /^mailto:.*example\.test\?subject=/);
+  await shot(page, 'payments-reminder-desktop-light');
+  await page.getByRole('button', { name: 'Als erinnert vermerken' }).click();
+  await row.getByText('erinnert am').waitFor();
+
+  // Put aside and fetch back.
+  await region(page, 'Zahlungen ohne passende Bestellung').getByRole('button', { name: 'Gehört nicht hierher' }).click();
+  await page.getByText('Ausgeblendet (1)').click();
+  await page.getByRole('button', { name: 'Zurückholen' }).click();
+  await region(page, 'Zahlungen ohne passende Bestellung').first().waitFor();
+
+  // Storno of a paid order: the refund stays listed until it is done.
+  await region(page, 'Bezahlt').filter({ hasText: first.number }).getByRole('button', { name: 'Stornieren' }).click();
+  await page.getByRole('dialog').getByText('lässt sich nicht zurücknehmen').waitFor();
+  await shot(page, 'payments-storno-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stornieren' }).click();
+  await region(page, 'Erstattung offen').filter({ hasText: first.number }).waitFor();
+
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const p = await open(view, scheme);
+      await signIn(p);
+      await go(p, view, 'Zahlungen');
+      await region(p, 'Erstattung offen').first().waitFor();
+      await shot(p, `payments-${view.name}-${scheme}`);
+      await p.screenshot({ path: `${SHOTS}/payments-full-${view.name}-${scheme}.png`, fullPage: true, animations: 'disabled' });
+      await region(p, 'Noch nicht bezahlt').first().getByRole('button', { name: 'Als bezahlt markieren' }).click();
+      await p.getByRole('dialog').waitFor();
+      await shot(p, `payments-question-${view.name}-${scheme}`);
+      await p.getByRole('button', { name: 'Abbrechen' }).click();
+      await p.getByRole('dialog').waitFor({ state: 'detached' });
+      await go(p, view, 'Rechnungen');
+      await p.getByRole('list', { name: 'Rechnungen' }).getByRole('listitem').first().waitFor();
+      await shot(p, `invoices-${view.name}-${scheme}`);
+      await go(p, view, 'Team');
+      await p.getByText('Sam Beispiel').waitFor();
+      await shot(p, `team-${view.name}-${scheme}`);
+      await p.context().close();
+    }
+  }
+
+  await region(page, 'Erstattung offen').filter({ hasText: first.number }).getByRole('button', { name: 'Als erstattet vermerken' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ist erstattet' }).click();
+  await page.getByRole('list', { name: 'Erstattung offen' }).waitFor({ state: 'detached' });
+
+  await go(page, desktop, 'Rechnungen');
+  await page.getByText(`Storno zu ${first.number}`).waitFor();
+  for (const [name, pattern] of [['Liste als CSV', /^Rechnungen\.csv$/], ['Liste als PDF', /^Rechnungen\.pdf$/], [`${first.number} als PDF`, /^Rechnung-.*\.pdf$/]]) {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name }).click()]);
+    assert.match(download.suggestedFilename(), pattern);
+  }
+
+  // Loading and no connection.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route('**/api/payments?*', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await go(page, desktop, 'Zahlungen');
+  await page.locator('main [data-slot="skeleton"]').first().waitFor();
+  await shot(page, 'payments-loading-desktop-light');
+  release();
+  await region(page, 'Bezahlt').first().waitFor();
+  await page.unroute('**/api/payments?*');
+  await page.route('**/api/payments?*', (r) => r.abort());
+  await go(page, desktop, 'Übersicht');
+  await go(page, desktop, 'Zahlungen');
+  await page.getByText('Keine Verbindung zum Server').waitFor();
+  await shot(page, 'payments-load-error-desktop-light');
+  await page.unroute('**/api/payments?*');
+  await page.getByRole('button', { name: 'Erneut versuchen' }).click();
+  await region(page, 'Bezahlt').first().waitFor();
+}
+
 // Past events: below the coming ones, marked as over, no longer shown as on sale.
 const addEvent = async (name, start, publish) => {
   await go(page, desktop, 'Veranstaltungen');
@@ -829,7 +968,7 @@ await page.locator('main [data-notice]').getByText('Vorbei', { exact: true }).wa
 
 // Delete again: the full lifecycle is reachable in the interface.
 await go(page, desktop, 'Gruppen');
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByRole('button', { name: 'Löschen' }).click();
 await page.getByRole('dialog', { name: 'Sam Beispiel löschen?' }).waitFor();
 await shot(page, 'delete-confirm-desktop-light');
@@ -859,7 +998,7 @@ const inSight = (element) => {
   const r = element.getBoundingClientRect();
   return [r.top + 2, r.bottom - 2].every((y) => element.contains(document.elementFromPoint(r.left + 4, y)));
 };
-for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
+for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);

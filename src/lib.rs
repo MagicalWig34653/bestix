@@ -18,6 +18,7 @@ pub mod payments;
 pub mod proxy;
 pub mod settings;
 pub mod shop;
+pub mod statement;
 pub mod web;
 
 /// Brings the database to the current schema. Safe to call from every replica at once.

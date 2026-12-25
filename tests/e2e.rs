@@ -2199,3 +2199,537 @@ async fn an_address_that_cannot_receive_mail_is_refused() {
         assert!(v["error"].as_str().unwrap().contains("E-Mail"), "{v}");
     }
 }
+
+// ---- Payments and invoices ----------------------------------------------------------------------------------
+
+/// A published event, the seller's data and one open order per (name, address, quantity) at 129 € a ticket.
+/// Returns (order id, order page token, invoice number).
+async fn open_orders(
+    s: &Service,
+    a: &Session,
+    buyers: &[(&str, &str, u32)],
+) -> Vec<(u64, String, String)> {
+    let (status, v) = a.save_shop(organizer_data()).await;
+    assert_eq!(status, 200, "{v}");
+    let (event, ticket) = on_sale(a, "Fachtag Herbst 2027", 12900, 50, 4).await;
+    let mut out = Vec::new();
+    for (name, email, quantity) in buyers {
+        let mut body = buyer(event, ticket, *quantity);
+        body["name"] = json!(name);
+        body["email"] = json!(email);
+        body["street"] = json!("Musterstraße 4");
+        body["postal_code"] = json!("12345");
+        body["city"] = json!("Beispielstadt");
+        let (status, v) = order(s, body).await;
+        assert_eq!(status, 201, "{v}");
+        let token = v["token"].as_str().unwrap().to_string();
+        let (_, page) = shop_get(s, &format!("/api/shop/orders/{token}")).await;
+        let number = page["payment"]["reference"].as_str().unwrap().to_string();
+        let (_, overview) = a.get("/api/payments?organizer=1").await;
+        let id = overview["open"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{overview}"))
+            .iter()
+            .find(|o| o["number"] == number.as_str())
+            .unwrap()["order_id"]
+            .as_u64()
+            .unwrap();
+        out.push((id, token, number));
+    }
+    out
+}
+
+async fn overview(a: &Session) -> Value {
+    let (status, v) = a.get("/api/payments?organizer=1").await;
+    assert_eq!(status, 200, "{v}");
+    v
+}
+
+fn numbers_of(list: &Value) -> Vec<&str> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["number"].as_str().unwrap())
+        .collect()
+}
+
+async fn act(a: &Session, order: u64, action: &str) -> (StatusCode, Value) {
+    a.call(
+        Method::POST,
+        &format!("/api/orders/{order}/{action}"),
+        json!({}),
+    )
+    .await
+}
+
+async fn upload(a: &Session, text: &[u8]) -> (StatusCode, Value) {
+    a.call(
+        Method::POST,
+        "/api/statements",
+        json!({"organizer_id": 1, "content_base64": b64_standard(text)}),
+    )
+    .await
+}
+
+fn b64_standard(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// A bank's CSV export: (amount, payer, purpose) per line.
+fn csv(lines: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut out = String::from(
+        "\"Buchungstag\";\"Name Zahlungsbeteiligter\";\"Verwendungszweck\";\"Betrag\";\"Waehrung\"\n",
+    );
+    for (amount, payer, purpose) in lines {
+        out.push_str(&format!(
+            "\"22.12.2026\";\"{payer}\";\"{purpose}\";\"{amount}\";\"EUR\"\n"
+        ));
+    }
+    out.into_bytes()
+}
+
+fn camt(amount: &str, payer: &str, purpose: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+<Ntry><Amt Ccy="EUR">{amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+<BookgDt><Dt>2026-12-23</Dt></BookgDt><AcctSvcrRef>REF-1</AcctSvcrRef>
+<NtryDtls><TxDtls><RltdPties><Dbtr><Pty><Nm>{payer}</Nm></Pty></Dbtr></RltdPties>
+<RmtInf><Ustrd>{purpose}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
+<Ntry><Amt Ccy="EUR">40.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+<BookgDt><Dt>2026-12-23</Dt></BookgDt></Ntry>
+</Stmt></BkToCstmrStmt></Document>"#
+    )
+}
+
+#[tokio::test]
+async fn a_payment_recorded_by_hand_can_be_taken_back() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, token, number) = &orders[0];
+    let v = overview(&a).await;
+    assert_eq!(v["open"][0]["name"], "Robin Beispiel");
+    assert_eq!(v["open"][0]["total_cents"], 25800);
+    assert_eq!(v["open"][0]["event"], "Fachtag Herbst 2027");
+    assert_eq!(v["can_manage"], true);
+
+    let (status, v) = act(&a, *id, "paid").await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert_eq!(v["open"], json!([]));
+    assert_eq!(numbers_of(&v["paid"]), [number.as_str()]);
+    let page = format!("/api/shop/orders/{token}");
+    assert_eq!(shop_get(&s, &page).await.1["status"], "paid");
+    assert_eq!(act(&a, *id, "paid").await.0, 400);
+
+    // A reservation that ran out while the order counted as paid gets a few days again.
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query("UPDATE orders SET reserved_until = UTC_TIMESTAMP() - INTERVAL 1 DAY")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let (status, v) = act(&a, *id, "unpaid").await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert_eq!(v["paid"], json!([]));
+    assert_eq!(numbers_of(&v["open"]), [number.as_str()]);
+    assert_eq!(shop_get(&s, &page).await.1["status"], "reserved");
+    let fresh: bool =
+        sqlx::query_scalar("SELECT reserved_until > UTC_TIMESTAMP() + INTERVAL 2 DAY FROM orders")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(fresh);
+    let net: i64 = sqlx::query_scalar("SELECT CAST(SUM(amount_cents) AS SIGNED) FROM payments")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(net, 0, "the history keeps both, the sum is nothing");
+    assert_eq!(act(&a, *id, "unpaid").await.0, 400);
+}
+
+#[tokio::test]
+async fn a_bank_statement_ticks_off_what_fits_and_lists_the_rest() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+            ("Sam Probe", "sam@example.test", 3),
+        ],
+    )
+    .await;
+    let [robin, kim, sam] = [&orders[0], &orders[1], &orders[2]];
+    let written = robin.2.replace('-', " ").to_lowercase();
+    let purpose = format!("Karten {written} danke");
+    let short = format!("Rechnung {}", sam.2);
+    let file = csv(&[
+        ("258,00", "Robin Beispiel", &purpose),
+        ("129,00", "Kim Muster", "Fachtag"),
+        ("200,00", "Praxis Beispiel", &short),
+        ("17,50", "Toni Anders", "Mitgliedsbeitrag"),
+        ("-40,00", "Stadtwerke", "Abschlag"),
+    ]);
+    let (status, v) = upload(&a, &file).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"matched": 1, "review": 3, "duplicates": 0, "ignored": 1})
+    );
+    let v = overview(&a).await;
+    assert_eq!(numbers_of(&v["paid"]), [robin.2.as_str()]);
+    let review = v["review"].as_array().unwrap();
+    let of = |payer: &str| {
+        review
+            .iter()
+            .find(|t| t["payer"] == payer)
+            .unwrap_or_else(|| panic!("{payer}: {v}"))
+            .clone()
+    };
+    let t = of("Kim Muster");
+    assert_eq!(t["kind"], "check");
+    assert_eq!(t["suggestions"][0]["number"], kim.2.as_str());
+    assert!(
+        t["reason"]
+            .as_str()
+            .unwrap()
+            .contains("ohne Rechnungsnummer"),
+        "{t}"
+    );
+    let t = of("Praxis Beispiel");
+    assert_eq!(t["kind"], "check");
+    assert_eq!(t["suggestions"][0]["number"], sam.2.as_str());
+    assert!(
+        t["reason"].as_str().unwrap().contains("Es fehlen 187,00 €"),
+        "{t}"
+    );
+    let t = of("Toni Anders");
+    assert_eq!(t["kind"], "unmatched", "nothing fits");
+    assert_eq!(t["suggestions"], json!([]));
+
+    // The same statement again changes nothing.
+    let (status, v) = upload(&a, &file).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"matched": 0, "review": 0, "duplicates": 4, "ignored": 1})
+    );
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 3);
+
+    // Assigning by suggestion ticks the order off; taking it back returns the money to the list.
+    let id = of("Kim Muster")["id"].as_u64().unwrap();
+    let assign = format!("/api/transactions/{id}/assign");
+    let (status, v) = a
+        .call(Method::POST, &assign, json!({"order_id": kim.0}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        a.call(Method::POST, &assign, json!({"order_id": kim.0}))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 2);
+    let (status, v) = act(&a, kim.0, "unpaid").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 3);
+    // Also by the invoice number typed in.
+    let (status, v) = a
+        .call(
+            Method::POST,
+            &assign,
+            json!({"number": kim.2.to_lowercase()}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, v) = a
+        .call(Method::POST, &assign, json!({"number": "RE-0"}))
+        .await;
+    assert_eq!(status, 400, "{v}");
+
+    // What does not belong here is put aside, and can be fetched back.
+    let id = of("Toni Anders")["id"].as_u64().unwrap();
+    let aside = format!("/api/transactions/{id}/dismiss");
+    assert_eq!(a.call(Method::POST, &aside, json!({})).await.0, 200);
+    let v = overview(&a).await;
+    assert_eq!(v["dismissed"][0]["payer"], "Toni Anders");
+    assert_eq!(v["review"].as_array().unwrap().len(), 1);
+    let back = format!("/api/transactions/{id}/restore");
+    assert_eq!(a.call(Method::POST, &back, json!({})).await.0, 200);
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 2);
+
+    // A second payment for a paid order is noticed, and its money is to be paid back once assigned.
+    let again = camt("258.00", "Robin Beispiel", &robin.2);
+    let (status, v) = upload(&a, again.as_bytes()).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"matched": 0, "review": 1, "duplicates": 0, "ignored": 1})
+    );
+    let v = overview(&a).await;
+    let t = v["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["booked_on"] == "2026-12-23")
+        .unwrap();
+    assert!(
+        t["reason"].as_str().unwrap().contains("schon bezahlt"),
+        "{t}"
+    );
+    let assign = format!("/api/transactions/{}/assign", t["id"]);
+    let (status, v) = a
+        .call(Method::POST, &assign, json!({"order_id": robin.0}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert_eq!(v["refunds"][0]["due_cents"], 25800);
+
+    // Payers and purposes are stored encrypted.
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT details FROM bank_transactions LIMIT 1")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains("Robin"));
+}
+
+#[tokio::test]
+async fn a_statement_that_cannot_be_read_says_so() {
+    let s = start().await;
+    let a = s.admin().await;
+    for file in [
+        &b"%PDF-1.7 not a statement"[..],
+        b"",
+        b"<Document><Other/></Document>",
+        b"Datum;Irgendwas\n1;2\n",
+        b"Buchungstag;Verwendungszweck;Betrag\n22.12.2026;x;zwoelf\n",
+    ] {
+        let (status, v) = upload(&a, file).await;
+        assert_eq!(status, 400, "{v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Der Kontoauszug ist nicht lesbar"),
+            "{v}"
+        );
+    }
+    assert_eq!(overview(&a).await["review"], json!([]));
+}
+
+#[tokio::test]
+async fn a_cancelled_paid_order_stays_listed_until_the_money_is_back() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, token, number) = &orders[0];
+    assert_eq!(act(&a, *id, "refunded").await.0, 400);
+    assert_eq!(act(&a, *id, "paid").await.0, 200);
+    assert_eq!(act(&a, *id, "cancel").await.0, 200);
+    let v = overview(&a).await;
+    assert_eq!(v["paid"], json!([]));
+    assert_eq!(numbers_of(&v["refunds"]), [number.as_str()]);
+    assert_eq!(v["refunds"][0]["due_cents"], 25800);
+    assert_eq!(v["refunds"][0]["status"], "cancelled");
+    assert_eq!(
+        shop_get(&s, &format!("/api/shop/orders/{token}")).await.1["status"],
+        "cancelled"
+    );
+    let (status, v) = act(&a, *id, "refunded").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(overview(&a).await["refunds"], json!([]));
+    assert_eq!(act(&a, *id, "refunded").await.0, 400);
+    assert_eq!(act(&a, *id, "unpaid").await.0, 400);
+    assert_eq!(act(&a, *id, "cancel").await.0, 400);
+}
+
+#[tokio::test]
+async fn a_reminder_is_written_for_the_person_to_send() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, _, number) = &orders[0];
+    let (status, v) = a.get(&format!("/api/orders/{id}/reminder")).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["to"], "robin@example.test");
+    assert!(
+        v["subject"].as_str().unwrap().contains(number.as_str()),
+        "{v}"
+    );
+    let body = v["body"].as_str().unwrap();
+    for part in [
+        "Robin Beispiel",
+        "258,00 €",
+        "DE02 1203 0000 0000 2020 51",
+        number,
+    ] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+    assert_eq!(overview(&a).await["open"][0]["reminded_at"], Value::Null);
+    assert_eq!(act(&a, *id, "reminded").await.0, 200);
+    assert!(overview(&a).await["open"][0]["reminded_at"].is_string());
+    assert_eq!(act(&a, *id, "paid").await.0, 200);
+    assert_eq!(a.get(&format!("/api/orders/{id}/reminder")).await.0, 400);
+}
+
+#[tokio::test]
+async fn invoices_are_listed_downloaded_and_exported() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("=Robin; \"B\"", "robin@example.test", 2)]).await;
+    let (id, _, number) = &orders[0];
+    assert_eq!(act(&a, *id, "cancel").await.0, 200);
+    let (status, v) = a.get("/api/invoices?organizer=1").await;
+    assert_eq!(status, 200, "{v}");
+    let list = v.as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["kind"], "cancellation");
+    assert_eq!(list[0]["cancels"], number.as_str());
+    assert_eq!(list[0]["total_cents"], -25800);
+    assert_eq!(list[1]["number"], number.as_str());
+    let download = async |path: String| {
+        let r = Client::new()
+            .get(format!("{}{path}", s.base))
+            .header("cookie", &a.cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{path}");
+        let kind = r.headers()["content-type"].to_str().unwrap().to_string();
+        (kind, r.bytes().await.unwrap().to_vec())
+    };
+    let (kind, pdf) = download(format!("/api/invoices/{}/pdf", list[1]["id"])).await;
+    assert_eq!(kind, "application/pdf");
+    assert!(pdf.starts_with(b"%PDF"));
+    let (kind, export) = download("/api/invoices/export.csv?organizer=1".into()).await;
+    assert!(kind.starts_with("text/csv"), "{kind}");
+    let export = String::from_utf8(export).unwrap();
+    assert!(export.starts_with('\u{feff}'), "Excel reads umlauts");
+    assert_eq!(export.trim_end().lines().count(), 3);
+    assert!(export.contains(&format!("\"{number}\"")), "{export}");
+    // A name must not run as a formula in a spreadsheet, and quotes stay inside their cell.
+    assert!(export.contains("\"'=Robin; \"\"B\"\"\""), "{export}");
+    assert!(export.contains(";-258,00;"), "{export}");
+    let (kind, pdf) = download("/api/invoices/export.pdf?organizer=1".into()).await;
+    assert_eq!(kind, "application/pdf");
+    assert!(pdf.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn payments_need_their_rights_and_stay_with_their_organizer() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 1)]).await;
+    let (id, _, _) = &orders[0];
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    let other = invited(
+        &s,
+        &a,
+        "other@example.test",
+        &[group_id(&a, 2, "Inhaber").await],
+    )
+    .await;
+    let lead = invited(
+        &s,
+        &a,
+        "lead@example.test",
+        &[group_id(&a, 1, "Veranstaltungsleitung").await],
+    )
+    .await;
+    let books = invited(
+        &s,
+        &a,
+        "books@example.test",
+        &[group_id(&a, 1, "Buchhaltung").await],
+    )
+    .await;
+    assert_eq!(other.get("/api/payments?organizer=1").await.0, 403);
+    assert_eq!(other.get("/api/invoices?organizer=1").await.0, 403);
+    assert_eq!(act(&other, *id, "paid").await.0, 404);
+    assert_eq!(upload(&other, &csv(&[("1,00", "x", "y")])).await.0, 403);
+    // Seeing orders is not enough to change money or to take the data away.
+    let v = overview(&lead).await;
+    assert_eq!(v["can_manage"], false);
+    assert_eq!(v["review"], json!([]));
+    for action in ["paid", "unpaid", "cancel", "refunded", "reminded"] {
+        assert_eq!(act(&lead, *id, action).await.0, 403, "{action}");
+    }
+    assert_eq!(lead.get(&format!("/api/orders/{id}/reminder")).await.0, 403);
+    assert_eq!(upload(&lead, &csv(&[("1,00", "x", "y")])).await.0, 403);
+    assert_eq!(
+        lead.get("/api/invoices/export.csv?organizer=1").await.0,
+        403
+    );
+    assert_eq!(overview(&books).await["can_manage"], true);
+    assert_eq!(act(&books, *id, "paid").await.0, 200);
+}
+
+#[tokio::test]
+async fn an_assistant_handles_payments_like_the_interface() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, _, number) = &orders[0];
+    let (_, made) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "assistant"}))
+        .await;
+    let token = made["token"].as_str().unwrap();
+    let parsed = async |name: &str, args: Value| {
+        let (ok, text) = s.tool(token, name, args).await;
+        assert!(ok, "{name}: {text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let v = parsed("payments_read", json!({"organizer_id": 1})).await;
+    assert_eq!(v["open"][0]["number"], number.as_str());
+    let v = parsed("order_reminder", json!({"id": id})).await;
+    assert_eq!(v["to"], "robin@example.test");
+    parsed("order_reminder_noted", json!({"id": id})).await;
+    // Money and places only move after the person agreed.
+    for name in [
+        "order_paid",
+        "order_payment_undo",
+        "order_cancel",
+        "order_refunded",
+    ] {
+        let (ok, text) = s.tool(token, name, json!({"id": id})).await;
+        assert!(!ok && text.contains("confirm"), "{name}: {text}");
+    }
+    let file = String::from_utf8(csv(&[("258,00", "Robin Beispiel", number)])).unwrap();
+    let v = parsed(
+        "statement_import",
+        json!({"organizer_id": 1, "content": file}),
+    )
+    .await;
+    assert_eq!(v["matched"], 1);
+    parsed("order_payment_undo", json!({"id": id, "confirm": true})).await;
+    let v = parsed("payments_read", json!({"organizer_id": 1})).await;
+    let transaction = v["review"][0]["id"].clone();
+    parsed("transaction_dismiss", json!({"id": transaction})).await;
+    parsed("transaction_restore", json!({"id": transaction})).await;
+    let (ok, text) = s
+        .tool(
+            token,
+            "transaction_assign",
+            json!({"id": transaction, "order_id": id}),
+        )
+        .await;
+    assert!(!ok && text.contains("confirm"), "{text}");
+    parsed(
+        "transaction_assign",
+        json!({"id": transaction, "order_id": id, "confirm": true}),
+    )
+    .await;
+    parsed("order_cancel", json!({"id": id, "confirm": true})).await;
+    parsed("order_refunded", json!({"id": id, "confirm": true})).await;
+    let v = parsed("invoices_list", json!({"organizer_id": 1})).await;
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    let v = parsed("invoices_export", json!({"organizer_id": 1})).await;
+    assert!(v["csv"].as_str().unwrap().contains(number.as_str()));
+}

@@ -4,7 +4,8 @@ Selbst betriebener Ticketshop: Rust-Dienst, MariaDB, Svelte-Oberfläche.
 Im Aufbau: Es werden noch keine Mails und keine Eintrittskarten verschickt.
 
 Vorhanden: Shop je Veranstalter (auch unter eigener Domain) mit Gastbestellung, Zahlung per Überweisung und
-Rechnung (ZUGFeRD, XRechnung), Veranstaltungen anlegen und veröffentlichen, Anmeldung mit Passwort oder Passkey,
+Rechnung (ZUGFeRD, XRechnung), Zahlungen abhaken (von Hand oder mit Kontoauszug CAMT/CSV), Storno, Erstattung,
+Erinnerung, Rechnungsliste mit Export (CSV, PDF), Veranstaltungen anlegen und veröffentlichen, Anmeldung mit Passwort oder Passkey,
 Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten (MCP), helle und dunkle Oberfläche,
 Betrieb mit Docker Compose.
 

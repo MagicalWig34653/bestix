@@ -1,10 +1,12 @@
 // Every page of the administration, in the order of the menu: the menu and the router both read this list.
-import { Bot, CalendarDays, CircleUser, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
+import { Bot, CalendarDays, CircleUser, Euro, FileText, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
 import Account from '../../pages/Account.svelte';
 import Assistant from '../../pages/Assistant.svelte';
 import Events from '../../pages/Events.svelte';
 import Groups from '../../pages/Groups.svelte';
+import Invoices from '../../pages/Invoices.svelte';
 import Overview from '../../pages/Overview.svelte';
+import Payments from '../../pages/Payments.svelte';
 import People from '../../pages/People.svelte';
 import SettingsPage from '../../pages/Settings.svelte';
 import { app } from './state.svelte';
@@ -19,7 +21,9 @@ export const overview = { route: '/', title: 'Übersicht', icon: House, tab: tru
 export const pages = [
   overview,
   { route: '/events', title: 'Veranstaltungen', icon: CalendarDays, tab: true, component: Events, open: () => app.organizer !== null },
-  { route: '/people', title: 'Personen', icon: UserRound, tab: false, component: People, open: managesUsers },
+  { route: '/payments', title: 'Zahlungen', icon: Euro, tab: true, component: Payments, open: () => app.may('orders.view') },
+  { route: '/invoices', title: 'Rechnungen', icon: FileText, tab: false, component: Invoices, open: () => app.may('orders.view') },
+  { route: '/people', title: 'Team', icon: UserRound, tab: false, component: People, open: managesUsers },
   { route: '/groups', title: 'Gruppen', icon: UsersRound, tab: false, component: Groups, open: managesUsers },
   { route: '/assistant', title: 'Assistent', icon: Bot, tab: false, component: Assistant, open: everyone },
   { route: '/settings', title: 'Einstellungen', icon: Settings, tab: false, component: SettingsPage, open: () => app.can('settings.manage') },
