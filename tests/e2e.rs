@@ -2237,7 +2237,13 @@ fn pdf_facts(bytes: &[u8]) -> ((f32, f32), Vec<String>) {
         .objects
         .values()
         .filter_map(|o| o.as_dict().ok()?.get(b"BaseFont").ok()?.as_name().ok())
-        .map(|n| String::from_utf8_lossy(n).split('+').next_back().unwrap().to_string())
+        .map(|n| {
+            String::from_utf8_lossy(n)
+                .split('+')
+                .next_back()
+                .unwrap()
+                .to_string()
+        })
         .collect();
     fonts.sort();
     fonts.dedup();
@@ -2261,7 +2267,8 @@ impl Session {
 
     async fn upload_font(&self, name: &str, data: &[u8]) -> (StatusCode, Value) {
         let body = json!({"name": name, "data": base64(data)});
-        self.call(Method::POST, "/api/organizers/1/fonts", body).await
+        self.call(Method::POST, "/api/organizers/1/fonts", body)
+            .await
     }
 
     /// The words of a preview, in one string.
@@ -2306,10 +2313,22 @@ async fn invoice_ticket_and_certificate_are_designed_in_web_and_assistant() {
         (json!({"format": "a3"}), "format", "Format"),
         (json!({"format": "a6", "color": "green"}), "color", "Farbe"),
         (json!({"format": "a6", "color": "#ffffee"}), "color", "hell"),
-        (json!({"format": "a6", "text": "Hallo {vorname}"}), "text", "{vorname}"),
+        (
+            json!({"format": "a6", "text": "Hallo {vorname}"}),
+            "text",
+            "{vorname}",
+        ),
         (json!({"format": "a6", "font_id": 99}), "font_id", "Schrift"),
-        (json!({"format": "a6", "text": "x ".repeat(400)}), "text", "600"),
-        (json!({"format": "a6", "text": "Zeile\n".repeat(40)}), "text", "passt"),
+        (
+            json!({"format": "a6", "text": "x ".repeat(400)}),
+            "text",
+            "600",
+        ),
+        (
+            json!({"format": "a6", "text": "Zeile\n".repeat(40)}),
+            "text",
+            "passt",
+        ),
     ] {
         let (code, v) = a.call(Method::PUT, &path, design(changes)).await;
         assert_eq!(code, 400, "{v}");
@@ -2317,44 +2336,103 @@ async fn invoice_ticket_and_certificate_are_designed_in_web_and_assistant() {
         assert!(v["error"].as_str().unwrap().contains(word), "{v}");
     }
 
+    // An invoice knows no place to fill in.
+    let invoice = format!("{DOCUMENTS}/invoice");
+    let (code, v) = a.call(Method::PUT, &invoice, design(json!({"text": "Bis bald in {ort}"}))).await;
+    assert_eq!((code, v["field"].as_str()), (StatusCode::BAD_REQUEST, Some("text")), "{v}");
+
     // The preview fills in the placeholders; the PDF has the chosen size.
-    let (words, v) = a.preview("ticket", design(json!({"format": "a6",
-        "text": "Gültig für {name} bei {veranstaltung}."}))).await;
+    let (words, v) = a
+        .preview(
+            "ticket",
+            design(json!({"format": "a6",
+        "text": "Gültig für {name} bei {veranstaltung}."})),
+        )
+        .await;
     assert!(words.contains("Gültig für Robin Muster"), "{words}");
     assert!(words.contains("Muster"), "{words}");
     assert!(v["pages"][0]["width"].as_f64().unwrap() < 300.0, "{v}");
-    let small = a.download(&format!("{DOCUMENTS}/ticket/pdf"), &design(json!({"format": "a6"}))).await;
+    let small = a
+        .download(
+            &format!("{DOCUMENTS}/ticket/pdf"),
+            &design(json!({"format": "a6"})),
+        )
+        .await;
     let ((w, h), _) = pdf_facts(&small);
-    assert!((w - 298.0).abs() < 2.0 && (h - 420.0).abs() < 2.0, "A6: {w} x {h}");
-    let folded = a.download(&format!("{DOCUMENTS}/ticket/pdf"), &design(json!({"format": "a4_fold"}))).await;
+    assert!(
+        (w - 298.0).abs() < 2.0 && (h - 420.0).abs() < 2.0,
+        "A6: {w} x {h}"
+    );
+    let folded = a
+        .download(
+            &format!("{DOCUMENTS}/ticket/pdf"),
+            &design(json!({"format": "a4_fold"})),
+        )
+        .await;
     let ((w, h), _) = pdf_facts(&folded);
-    assert!((w - 595.0).abs() < 2.0 && (h - 842.0).abs() < 2.0, "A4: {w} x {h}");
+    assert!(
+        (w - 595.0).abs() < 2.0 && (h - 842.0).abs() < 2.0,
+        "A4: {w} x {h}"
+    );
 
     // With an event of the organizer the preview shows that one.
     on_sale(&a, "Fachtag Herbst 2027", 0, 5, 4).await;
     let (words, _) = a.preview("certificate", design(json!({}))).await;
     assert!(words.contains("Teilnahmebescheinigung"), "{words}");
     assert!(words.contains("Fachtag Herbst 2027"), "{words}");
-    assert!(words.contains("18.09.2027") && !words.contains('{'), "{words}");
-    let (words, _) = a.preview("invoice", design(json!({"text": "Danke für Ihre Bestellung.",
-        "payment_code": true}))).await;
+    assert!(
+        words.contains("18.09.2027") && !words.contains('{'),
+        "{words}"
+    );
+    let (words, _) = a
+        .preview(
+            "invoice",
+            design(json!({"text": "Danke für Ihre Bestellung.",
+        "payment_code": true})),
+        )
+        .await;
     assert!(words.contains("Danke für Ihre Bestellung."), "{words}");
     assert!(words.contains("Rechnung"), "{words}");
 
     // The assistant follows the same rules.
-    let (_, t) = a.call(Method::POST, "/api/tokens", json!({"name": "laptop"})).await;
+    let (_, t) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "laptop"}))
+        .await;
     let token = t["token"].as_str().unwrap().to_string();
-    let (ok, out) = s.tool(&token, "document_save", json!({"organizer_id": 1, "kind": "certificate",
-        "footer": "Kim Muster, Leitung"})).await;
+    let (ok, out) = s
+        .tool(
+            &token,
+            "document_save",
+            json!({"organizer_id": 1, "kind": "certificate",
+        "footer": "Kim Muster, Leitung"}),
+        )
+        .await;
     assert!(ok, "{out}");
-    let (ok, out) = s.tool(&token, "documents_read", json!({"organizer_id": 1})).await;
+    let (ok, out) = s
+        .tool(&token, "documents_read", json!({"organizer_id": 1}))
+        .await;
     assert!(ok, "{out}");
     let read: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(read["designs"]["certificate"]["footer"], "Kim Muster, Leitung");
+    assert_eq!(
+        read["designs"]["certificate"]["footer"],
+        "Kim Muster, Leitung"
+    );
     assert_eq!(read["designs"]["ticket"]["title"], "Einlasskarte");
-    let (ok, out) = s.tool(&token, "document_preview", json!({"organizer_id": 1, "kind": "certificate"})).await;
+    let (ok, out) = s
+        .tool(
+            &token,
+            "document_preview",
+            json!({"organizer_id": 1, "kind": "certificate"}),
+        )
+        .await;
     assert!(ok && out.contains("Kim Muster, Leitung"), "{out}");
-    let (ok, out) = s.tool(&token, "document_save", json!({"organizer_id": 1, "kind": "ticket", "color": "red"})).await;
+    let (ok, out) = s
+        .tool(
+            &token,
+            "document_save",
+            json!({"organizer_id": 1, "kind": "ticket", "color": "red"}),
+        )
+        .await;
     assert!(!ok && out.contains("Farbe"), "{out}");
 }
 
@@ -2380,7 +2458,9 @@ async fn own_fonts_are_checked_used_and_protected() {
     let own = design(json!({"format": "a6", "font_id": font}));
     let pdf = a.download(&format!("{DOCUMENTS}/ticket/pdf"), &own).await;
     assert_eq!(pdf_facts(&pdf).1, ["LiberationSans-Bold"]);
-    let (code, v) = a.call(Method::PUT, &format!("{DOCUMENTS}/ticket"), own).await;
+    let (code, v) = a
+        .call(Method::PUT, &format!("{DOCUMENTS}/ticket"), own)
+        .await;
     assert_eq!(code, 200, "{v}");
 
     // A font in use stays; the message says where.
@@ -2388,21 +2468,47 @@ async fn own_fonts_are_checked_used_and_protected() {
     let (code, v) = a.call(Method::DELETE, &path, json!({})).await;
     assert_eq!(code, 400, "{v}");
     assert!(v["error"].as_str().unwrap().contains("Karte"), "{v}");
-    let (code, _) = a.call(Method::PUT, &format!("{DOCUMENTS}/ticket"), design(json!({"format": "a6"}))).await;
+    let (code, _) = a
+        .call(
+            Method::PUT,
+            &format!("{DOCUMENTS}/ticket"),
+            design(json!({"format": "a6"})),
+        )
+        .await;
     assert_eq!(code, 200);
     let (code, v) = a.call(Method::DELETE, &path, json!({})).await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(a.get(DOCUMENTS).await.1["fonts"], json!([]));
 
     // The assistant adds and removes fonts the same way.
-    let (_, t) = a.call(Method::POST, "/api/tokens", json!({"name": "laptop"})).await;
+    let (_, t) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "laptop"}))
+        .await;
     let token = t["token"].as_str().unwrap().to_string();
-    let (ok, out) = s.tool(&token, "font_add", json!({"organizer_id": 1, "name": "Per Assistent", "data": base64(OWN_FONT)})).await;
+    let (ok, out) = s
+        .tool(
+            &token,
+            "font_add",
+            json!({"organizer_id": 1, "name": "Per Assistent", "data": base64(OWN_FONT)}),
+        )
+        .await;
     assert!(ok, "{out}");
     let id = serde_json::from_str::<Value>(&out).unwrap()["id"].clone();
-    let (ok, out) = s.tool(&token, "font_remove", json!({"organizer_id": 1, "id": id, "confirm": false})).await;
+    let (ok, out) = s
+        .tool(
+            &token,
+            "font_remove",
+            json!({"organizer_id": 1, "id": id, "confirm": false}),
+        )
+        .await;
     assert!(!ok, "{out}");
-    let (ok, out) = s.tool(&token, "font_remove", json!({"organizer_id": 1, "id": id, "confirm": true})).await;
+    let (ok, out) = s
+        .tool(
+            &token,
+            "font_remove",
+            json!({"organizer_id": 1, "id": id, "confirm": true}),
+        )
+        .await;
     assert!(ok, "{out}");
 }
 
@@ -2415,19 +2521,43 @@ async fn an_issued_invoice_keeps_the_design_it_was_written_with() {
     let (_, v) = a.upload_font("Hausschrift", OWN_FONT).await;
     let font = v["id"].as_u64().unwrap();
     let path = format!("{DOCUMENTS}/invoice");
-    let (code, v) = a.call(Method::PUT, &path, design(json!({"font_id": font, "payment_code": true}))).await;
+    let (code, v) = a
+        .call(
+            Method::PUT,
+            &path,
+            design(json!({"font_id": font, "payment_code": true})),
+        )
+        .await;
     assert_eq!(code, 200, "{v}");
 
     let (code, v) = order(&s, buyer(event, ticket, 1)).await;
     assert_eq!(code, 201, "{v}");
-    let url = format!("{}/api/shop/orders/{}/invoice", s.base, v["token"].as_str().unwrap());
-    let fetch = || async { reqwest::get(&url).await.unwrap().bytes().await.unwrap().to_vec() };
+    let url = format!(
+        "{}/api/shop/orders/{}/invoice",
+        s.base,
+        v["token"].as_str().unwrap()
+    );
+    let fetch = || async {
+        reqwest::get(&url)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .to_vec()
+    };
     assert_eq!(pdf_facts(&fetch().await).1, ["LiberationSans-Bold"]);
 
     // Later changes are for later invoices, also when the font is taken off the list.
     let (code, _) = a.call(Method::PUT, &path, design(json!({}))).await;
     assert_eq!(code, 200);
-    let (code, v) = a.call(Method::DELETE, &format!("/api/organizers/1/fonts/{font}"), json!({})).await;
+    let (code, v) = a
+        .call(
+            Method::DELETE,
+            &format!("/api/organizers/1/fonts/{font}"),
+            json!({}),
+        )
+        .await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(pdf_facts(&fetch().await).1, ["LiberationSans-Bold"]);
 }
@@ -2441,17 +2571,53 @@ async fn designing_documents_is_a_right_of_its_own_per_organizer() {
     for organizer in [1, 2] {
         group_id(&a, organizer, "Gestaltung").await;
     }
-    let designer = invited(&s, &a, "design@example.test", &[group_id(&a, 1, "Gestaltung").await]).await;
+    let designer = invited(
+        &s,
+        &a,
+        "design@example.test",
+        &[group_id(&a, 1, "Gestaltung").await],
+    )
+    .await;
     assert_eq!(designer.get(DOCUMENTS).await.0, 200);
-    let (code, v) = designer.call(Method::PUT, &format!("{DOCUMENTS}/certificate"), design(json!({}))).await;
+    let (code, v) = designer
+        .call(
+            Method::PUT,
+            &format!("{DOCUMENTS}/certificate"),
+            design(json!({})),
+        )
+        .await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(designer.get("/api/organizers/2/documents").await.0, 403);
 
-    let reader = invited(&s, &a, "read@example.test", &[group_id(&a, 1, "Nur Lesen").await]).await;
+    let reader = invited(
+        &s,
+        &a,
+        "read@example.test",
+        &[group_id(&a, 1, "Nur Lesen").await],
+    )
+    .await;
     assert_eq!(reader.get(DOCUMENTS).await.0, 403);
-    assert_eq!(reader.call(Method::PUT, &format!("{DOCUMENTS}/certificate"), design(json!({}))).await.0, 403);
+    assert_eq!(
+        reader
+            .call(
+                Method::PUT,
+                &format!("{DOCUMENTS}/certificate"),
+                design(json!({}))
+            )
+            .await
+            .0,
+        403
+    );
     assert_eq!(reader.upload_font("Nein", OWN_FONT).await.0, 403);
-    let (_, t) = reader.call(Method::POST, "/api/tokens", json!({"name": "laptop"})).await;
-    let (ok, out) = s.tool(t["token"].as_str().unwrap(), "documents_read", json!({"organizer_id": 1})).await;
+    let (_, t) = reader
+        .call(Method::POST, "/api/tokens", json!({"name": "laptop"}))
+        .await;
+    let (ok, out) = s
+        .tool(
+            t["token"].as_str().unwrap(),
+            "documents_read",
+            json!({"organizer_id": 1}),
+        )
+        .await;
     assert!(!ok, "{out}");
 }

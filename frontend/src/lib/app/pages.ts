@@ -1,7 +1,8 @@
 // Every page of the administration, in the order of the menu: the menu and the router both read this list.
-import { Bot, CalendarDays, CircleUser, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
+import { Bot, CalendarDays, CircleUser, FileText, House, Settings, UserRound, UsersRound } from '@lucide/svelte';
 import Account from '../../pages/Account.svelte';
 import Assistant from '../../pages/Assistant.svelte';
+import Documents from '../../pages/Documents.svelte';
 import Events from '../../pages/Events.svelte';
 import Groups from '../../pages/Groups.svelte';
 import Overview from '../../pages/Overview.svelte';
@@ -19,6 +20,7 @@ export const overview = { route: '/', title: 'Übersicht', icon: House, tab: tru
 export const pages = [
   overview,
   { route: '/events', title: 'Veranstaltungen', icon: CalendarDays, tab: true, component: Events, open: () => app.organizer !== null },
+  { route: '/documents', title: 'Dokumente', icon: FileText, tab: false, component: Documents, open: () => app.may('design.manage') },
   { route: '/people', title: 'Personen', icon: UserRound, tab: false, component: People, open: managesUsers },
   { route: '/groups', title: 'Gruppen', icon: UsersRound, tab: false, component: Groups, open: managesUsers },
   { route: '/assistant', title: 'Assistent', icon: Bot, tab: false, component: Assistant, open: everyone },

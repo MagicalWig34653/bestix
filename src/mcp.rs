@@ -3,10 +3,13 @@
 //! Protocol handling follows newsletter-rs (MIT, see NOTICE).
 
 use crate::accounts::{
-    self, Actor, EVENTS_MANAGE, EVENTS_VIEW, SETTINGS_MANAGE, USERS_MANAGE, UserChange,
+    self, Actor, DESIGN_MANAGE, EVENTS_MANAGE, EVENTS_VIEW, SETTINGS_MANAGE, USERS_MANAGE,
+    UserChange,
 };
+use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
+use crate::layout::Item;
 use crate::web::App;
 use crate::{organizers, settings, shop};
 use serde::Deserialize;
@@ -96,6 +99,41 @@ const TOOLS: &[Tool] = &[
         description: "Check DNS, certificate and reachability of the organizer's shop domain.",
         params: ID,
         required: &["id"],
+    },
+    Tool {
+        name: "documents_read",
+        right: Some(DESIGN_MANAGE),
+        description: "Designs of invoice, ticket and certificate of an organizer, its own fonts and, per document, the placeholders such as {name} its texts may use.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "document_save",
+        right: Some(DESIGN_MANAGE),
+        description: "Change the design of one document; omitted fields stay. format: a4_fold (A4 to fold) or a6 for tickets, a4 otherwise. font_id 0 is the built-in font. color is #rrggbb. title heads ticket and certificate. payment_code prints the code for banking apps on invoices.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string","enum":["invoice","ticket","certificate"]},"format":{"type":"string","enum":["a4","a4_fold","a6"]},"font_id":{"type":"integer"},"color":{"type":"string"},"title":{"type":"string"},"text":{"type":"string"},"footer":{"type":"string"},"payment_code":{"type":"boolean"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "document_preview",
+        right: Some(DESIGN_MANAGE),
+        description: "The words a saved design prints, with sample values.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string","enum":["invoice","ticket","certificate"]}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "font_add",
+        right: Some(DESIGN_MANAGE),
+        description: "Add an own font (TTF or OTF, at most 2 MB, data in base64). Only fonts the organizer may embed in documents.",
+        params: r#"{"organizer_id":{"type":"integer"},"name":{"type":"string"},"data":{"type":"string"}}"#,
+        required: &["organizer_id", "name", "data"],
+    },
+    Tool {
+        name: "font_remove",
+        right: Some(DESIGN_MANAGE),
+        description: "Remove an own font that no design uses. Ask the person first.",
+        params: r#"{"organizer_id":{"type":"integer"},"id":{"type":"integer"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["organizer_id", "id", "confirm"],
     },
     Tool {
         name: "events_list",
@@ -320,6 +358,48 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             json!({"ok": true})
         }
         "organizer_domain_check" => shop::check_domain(db, actor, number(a, "id")?, url).await?,
+        "documents_read" => documents::read(db, actor, number(a, "organizer_id")?).await?,
+        "document_save" => {
+            let (organizer, kind) = (number(a, "organizer_id")?, text(a, "kind")?);
+            let read = documents::read(db, actor, organizer).await?;
+            let mut current = read["designs"][kind].clone();
+            for (field, value) in current.as_object_mut().ok_or(Error::NotFound)? {
+                if !a[field.as_str()].is_null() {
+                    *value = a[field.as_str()].clone();
+                }
+            }
+            let new = Design::deserialize(&current)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            documents::save(db, actor, organizer, kind, &new).await?;
+            json!({"ok": true})
+        }
+        "document_preview" => {
+            let (organizer, kind) = (number(a, "organizer_id")?, text(a, "kind")?);
+            let read = documents::read(db, actor, organizer).await?;
+            let design =
+                Design::deserialize(&read["designs"][kind]).map_err(|_| Error::NotFound)?;
+            let pages = documents::preview(db, actor, organizer, kind, &design).await?;
+            let words: Vec<String> = pages
+                .iter()
+                .flat_map(|p| &p.items)
+                .filter_map(|i| match i {
+                    Item::Text { value, .. } => Some(value.clone()),
+                    _ => None,
+                })
+                .collect();
+            json!({"pages": pages.len(), "text": words})
+        }
+        "font_add" => {
+            let organizer = number(a, "organizer_id")?;
+            let id = documents::add_font(db, actor, organizer, text(a, "name")?, text(a, "data")?)
+                .await?;
+            json!({"id": id})
+        }
+        "font_remove" => {
+            confirmed(a)?;
+            documents::remove_font(db, actor, number(a, "organizer_id")?, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
         "events_list" => json!(events::list(db, actor, number(a, "organizer_id")?).await?),
         "event_read" => json!(events::get(db, actor, number(a, "id")?).await?),
         "event_save" => {

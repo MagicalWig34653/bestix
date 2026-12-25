@@ -46,6 +46,27 @@ export async function api<T = unknown>(path: string, method = 'GET', body?: unkn
   return data as T;
 }
 
+/** A file: a GET, or a POST with a body. */
+export async function apiFile(path: string, body?: unknown): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? {} : { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new ApiError('Keine Verbindung zum Server. Prüfen Sie das Netz und versuchen Sie es erneut.', 0);
+  }
+  if (!response.ok) {
+    if (response.status === 401) onSignedOut();
+    const data = await response.json().catch(() => null);
+    throw new ApiError(data?.error ?? 'Der Server antwortet gerade nicht richtig. Bitte versuchen Sie es erneut.', response.status);
+  }
+  return response;
+}
+
 export interface Me {
   id: number;
   email: string;

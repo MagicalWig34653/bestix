@@ -4,6 +4,7 @@
 
 use bestix::accounts::{self, Actor};
 use bestix::crypto::DataKey;
+use bestix::documents::Design;
 use bestix::einvoice::{self, Profile};
 use bestix::events::{self, EventInput, TicketTypeInput};
 use bestix::orders::{self, NewOrder};
@@ -435,6 +436,14 @@ async fn invoices_are_written_as_zugferd_and_xrechnung() {
         assert!(pdf.starts_with(b"%PDF-"));
         keep(&format!("xrechnung-{name}.xml"), xml.as_bytes());
         keep(&format!("zugferd-{name}.pdf"), &pdf);
+        // The same invoice in a design with an own font and the payment code: still a valid archive PDF.
+        let designed = einvoice::pdf_in(
+            invoice,
+            &Design::standard("invoice"),
+            Some(include_bytes!("../src/fonts/LiberationSans-Bold.ttf")),
+        )
+        .unwrap();
+        keep(&format!("zugferd-designed-{name}.pdf"), &designed);
     }
     let total = einvoice::xml(&invoices[0], Profile::XRechnung).unwrap();
     assert!(

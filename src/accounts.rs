@@ -17,6 +17,7 @@ pub const EVENTS_VIEW: &str = "events.view";
 pub const EVENTS_MANAGE: &str = "events.manage";
 pub const ORDERS_VIEW: &str = "orders.view";
 pub const PAYMENTS_MANAGE: &str = "payments.manage";
+pub const DESIGN_MANAGE: &str = "design.manage";
 
 /// All rights with their label for people.
 pub const RIGHTS: &[(&str, &str)] = &[
@@ -26,6 +27,7 @@ pub const RIGHTS: &[(&str, &str)] = &[
     (EVENTS_MANAGE, "Veranstaltungen und Karten verwalten"),
     (ORDERS_VIEW, "Bestellungen ansehen"),
     (PAYMENTS_MANAGE, "Zahlungen, Rechnungen und Storno"),
+    (DESIGN_MANAGE, "Dokumente gestalten"),
 ];
 
 /// All rights as a group is put together from them, for the interface and the assistant.
@@ -37,7 +39,13 @@ pub fn right_list() -> Value {
 }
 
 /// The rights a role of one organizer may carry; the others concern the whole system.
-pub const ORGANIZER_RIGHTS: &[&str] = &[EVENTS_VIEW, EVENTS_MANAGE, ORDERS_VIEW, PAYMENTS_MANAGE];
+pub const ORGANIZER_RIGHTS: &[&str] = &[
+    EVENTS_VIEW,
+    EVENTS_MANAGE,
+    ORDERS_VIEW,
+    PAYMENTS_MANAGE,
+    DESIGN_MANAGE,
+];
 
 const NO_RIGHT: &str = "Dafür fehlt Ihnen das Recht. Wer Personen verwaltet, kann es vergeben.";
 

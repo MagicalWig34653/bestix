@@ -3,6 +3,7 @@
 
 use crate::accounts::Actor;
 use crate::crypto::DataKey;
+use crate::documents;
 use crate::error::{Error, Result};
 use crate::orders;
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,9 @@ pub struct Invoice {
     /// Number of the invoice a cancellation takes back.
     pub cancels: Option<String>,
     pub issued_at: String,
+    /// The design it was issued with, as JSON.
+    #[serde(skip)]
+    pub design: Option<String>,
     pub details: Details,
 }
 
@@ -167,16 +171,18 @@ pub(crate) async fn issue(
     let data = serde_json::to_string(details)
         .map_err(|_| Error::Invalid("Die Rechnung ließ sich nicht erstellen."))?;
     let data = key.encrypt(organizer, FIELD, &data)?;
+    let design = documents::snapshot(c, organizer).await?;
     let number = next_number(c, organizer).await?;
     sqlx::query(
-        "INSERT INTO invoices (organizer_id, order_id, kind, number, total_cents, data, issued_at) \
-         VALUES (?, ?, 'invoice', ?, ?, ?, UTC_TIMESTAMP())",
+        "INSERT INTO invoices (organizer_id, order_id, kind, number, total_cents, data, design, issued_at) \
+         VALUES (?, ?, 'invoice', ?, ?, ?, ?, UTC_TIMESTAMP())",
     )
     .bind(organizer)
     .bind(order)
     .bind(number)
     .bind(total_cents)
     .bind(data)
+    .bind(design)
     .execute(c)
     .await?;
     Ok(())
@@ -195,8 +201,8 @@ pub(crate) async fn cancel(c: &mut MySqlConnection, order: u64) -> Result<()> {
     };
     let number = next_number(c, organizer).await?;
     sqlx::query(
-        "INSERT INTO invoices (organizer_id, order_id, kind, number, cancels_id, total_cents, data, issued_at) \
-         SELECT organizer_id, order_id, 'cancellation', ?, id, -total_cents, data, UTC_TIMESTAMP() \
+        "INSERT INTO invoices (organizer_id, order_id, kind, number, cancels_id, total_cents, data, design, issued_at) \
+         SELECT organizer_id, order_id, 'cancellation', ?, id, -total_cents, data, design, UTC_TIMESTAMP() \
          FROM invoices WHERE id = ?",
     )
     .bind(number)
@@ -225,7 +231,7 @@ pub(crate) async fn read(
     order: u64,
 ) -> Result<Vec<Invoice>> {
     let rows = sqlx::query(
-        "SELECT i.number, i.kind, i.total_cents, o.number, DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), i.data \
+        "SELECT i.number, i.kind, i.total_cents, o.number, DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), i.data, i.design \
          FROM invoices i LEFT JOIN invoices o ON o.id = i.cancels_id WHERE i.order_id = ? ORDER BY i.id",
     )
     .bind(order)
@@ -240,6 +246,7 @@ pub(crate) async fn read(
                 total_cents: r.try_get(2)?,
                 cancels: r.try_get(3)?,
                 issued_at: r.try_get(4)?,
+                design: r.try_get(6)?,
                 details: serde_json::from_str(&data)
                     .map_err(|_| Error::Invalid("Die Rechnung ließ sich nicht lesen."))?,
             })
