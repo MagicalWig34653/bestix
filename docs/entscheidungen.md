@@ -304,3 +304,9 @@ damit der Stand davor immer bekannt ist (`BESTIX_PREVIOUS_TAG`, `update.sh --rol
 ## 2026-12-25 · Seite „Assistent“: Adresse kopieren ist der Hauptweg
 Der Hauptknopf kopiert die Adresse; „Schlüssel erstellen“ steht nachgeordnet beim Hinweis für Assistenten ohne
 Anmeldung (ein Knopf je Weg).
+
+## 2026-12-25 · Ungespeicherte Veranstaltung: erst fragen, Leisten wachsen begrenzt
+Wer das Formular einer Veranstaltung mit ungespeicherten Eingaben verlässt (Link, Zurück, Wechsel des
+Veranstalters, Schließen des Tabs), wird gefragt; ohne Änderung kommt keine Frage. Grund: Die Abnahme fand den
+stillen Verlust, die Apple-Richtlinien verlangen die Rückfrage. Kopf- und Bestell-Leiste im Shop und der Name im
+Kopf der Verwaltung wachsen wie die untere Leiste nur begrenzt mit großer Schrift; Inhalte wachsen voll mit.

@@ -24,12 +24,17 @@
     <select
       {id}
       aria-label="Veranstalter"
-      class="pick-list min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+      class="pick-list min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-[length:min(0.875rem,16px)] text-foreground"
       value={app.organizer?.id}
       onchange={(e) => {
-        // An open event belongs to the organizer before.
-        if (app.route.startsWith('/events/')) location.hash = '/events';
-        app.chooseOrganizer(Number(e.currentTarget.value));
+        const chosen = Number(e.currentTarget.value);
+        // Until the question about unsaved input is answered, the choice stays what it was.
+        e.currentTarget.value = String(app.organizer?.id);
+        app.leave(() => {
+          // An open event belongs to the organizer before.
+          if (app.route.startsWith('/events/')) location.hash = '/events';
+          app.chooseOrganizer(chosen);
+        });
       }}
     >
       {#each app.me?.organizers ?? [] as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
@@ -42,8 +47,8 @@
 <div class="min-h-dvh">
   <header class="glass fixed inset-x-2 top-2 z-30 flex min-h-13 items-center gap-2 rounded-2xl px-3 py-1 md:hidden">
     <img src="/icon.svg" alt="" width="28" height="28" />
-    <span class="print min-w-0 flex-1 truncate text-lg">{app.name}</span>
-    <span class="max-w-44 min-w-0">{@render organizer('organizer-top')}</span>
+    <span class="print max-w-[50%] shrink-0 truncate text-[length:min(1.125rem,22px)]">{app.name}</span>
+    <span class="ml-auto max-w-44 min-w-0">{@render organizer('organizer-top')}</span>
   </header>
 
   <nav

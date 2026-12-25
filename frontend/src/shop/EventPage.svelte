@@ -132,12 +132,12 @@
     {#if event.open && !soldOut(event)}
       <div class="glass fixed inset-x-3 bottom-3 z-30 mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-3xl py-3 pr-3 pl-5 mb-[env(safe-area-inset-bottom)]">
         <div class="min-w-0 flex-1 basis-40">
-          <p class="print m-0 text-xl">{count() ? formatPrice(total(event)) : 'Noch nichts gewählt'}</p>
-          <p class="m-0 text-sm text-muted-foreground break-words">
+          <p class="print m-0 text-[length:min(1.25rem,22px)] leading-tight">{count() ? formatPrice(total(event)) : 'Noch nichts gewählt'}</p>
+          <p class="m-0 text-[length:min(0.875rem,15px)] text-muted-foreground break-words">
             {count() ? selected(event).map((t) => `${t.quantity} × ${t.name}`).join(', ') : 'Wählen Sie Ihre Karten.'}
           </p>
         </div>
-        <Button class="min-h-12 shrink-0 rounded-full px-7" disabled={count() === 0} onclick={() => (location.hash = `${base}/event/${id}/checkout`)}>Weiter</Button>
+        <Button class="h-auto min-h-[min(3rem,48px)] shrink-0 rounded-full px-[min(1.75rem,28px)] text-[length:min(0.875rem,16px)]" disabled={count() === 0} onclick={() => (location.hash = `${base}/event/${id}/checkout`)}>Weiter</Button>
       </div>
     {/if}
   {/snippet}

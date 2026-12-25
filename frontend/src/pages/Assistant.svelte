@@ -50,7 +50,7 @@
   <Card.Root class="mb-4">
     <Card.Content>
       <h2 class="m-0 mb-2 text-lg font-semibold">So verbinden Sie ihn</h2>
-      <p class="m-0">Im Assistenten einen MCP-Server (auch „Konnektor“) mit dieser Adresse hinzufügen:</p>
+      <p class="m-0">Im Assistenten eine neue Verbindung mit dieser Adresse hinzufügen (dort oft „Konnektor“ oder „MCP-Server“ genannt):</p>
       <div class="my-3 flex flex-wrap items-center gap-3">
         <code bind:this={address} class="min-w-0 rounded-md border border-input px-3 py-2 break-all">{app.me?.mcp_url}</code>
         <Button class="min-h-11" onclick={copyAddress}>
@@ -63,8 +63,8 @@
       <p class="m-0">Der Assistent öffnet dann im Browser eine Anmeldung bei Bestix. Dort wählen Sie „Erlauben“.</p>
       <div class="mt-4 border-t pt-4">
         <p class="m-0 text-sm text-muted-foreground">
-          Kann Ihr Assistent keine Anmeldung öffnen, erstellen Sie einen Schlüssel und tragen ihn dort als
-          „Bearer-Token“ ein.
+          Kann Ihr Assistent keine Anmeldung öffnen, erstellen Sie einen Zugangsschlüssel und tragen ihn
+          dort ein (das Feld heißt oft „Bearer-Token“).
         </p>
         <p class="m-0 mt-2 text-sm text-muted-foreground">Nach einem neuen Passwort-Link müssen Sie den Assistenten neu verbinden.</p>
         <Button

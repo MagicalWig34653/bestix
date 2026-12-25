@@ -82,11 +82,28 @@
   }
 
   const editable = $derived(status === 'draft' && app.may('events.manage'));
+
+  // What the inputs were when last read or saved; anything else would be lost on leaving.
+  let kept = '';
+  const inputs = () =>
+    JSON.stringify([name, startsAt, location_, paper, punch, most, endsAt, address, summary, description,
+      rows.map((r) => [r.name, r.price, r.places, r.note])]);
+  $effect(() => {
+    app.unsaved = () => editable && kept !== '' && inputs() !== kept;
+    return () => (app.unsaved = app.pending = null);
+  });
+  function discard() {
+    const go = app.pending;
+    app.unsaved = app.pending = null;
+    go?.();
+    return Promise.resolve();
+  }
   const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
 
   async function load() {
     if (id === null) {
       ({ paper, punch } = nextDesign((await api<EventSummary[]>(`/events?organizer=${app.organizer!.id}`)).length));
+      kept = inputs();
       return true;
     }
     const event = await api<EventDetail>(`/events/${id}`);
@@ -105,6 +122,7 @@
     rows = event.ticket_types.map((t) =>
       row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? '', t.description),
     );
+    kept = inputs();
     // An event that is over sells nothing, so nothing is missing for its shop.
     if (status === 'published' && !past) warnings = await shopWarnings(event.ticket_types.some((t) => t.price_cents > 0));
     return true;
@@ -156,8 +174,10 @@
   }
 
   async function save() {
+    const sent = inputs();
     if (saved === null) saved = (await api<{ id: number }>('/events', 'POST', body())).id;
     else await api(`/events/${saved}`, 'PUT', body());
+    kept = sent;
   }
 
   async function saveDraft() {
@@ -221,6 +241,8 @@
     }
   }
 </script>
+
+<svelte:window onbeforeunload={(e) => app.unsaved?.() && e.preventDefault()} />
 
 <a href="#/events" class="mb-2 inline-flex min-h-11 items-center gap-2 font-medium text-ink no-underline">
   <ArrowLeft size={18} aria-hidden="true" />Alle Veranstaltungen
@@ -398,3 +420,12 @@
     <Notice kind="warning">{warning}</Notice>
   {/each}
 </FormDialog>
+
+<FormDialog
+  bind:open={() => app.pending !== null, (open) => !open && (app.pending = null)}
+  title="Eingaben verwerfen?"
+  description="Sie sind noch nicht gespeichert."
+  action="Verwerfen"
+  destructive
+  onsubmit={discard}
+/>
