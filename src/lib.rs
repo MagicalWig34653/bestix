@@ -11,6 +11,7 @@ pub mod events;
 pub mod healthcheck;
 pub mod invoices;
 pub mod mcp;
+pub mod oauth;
 pub mod orders;
 pub mod organizers;
 pub mod passkeys;
