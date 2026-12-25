@@ -165,6 +165,7 @@ for (const view of VIEWS) {
     await p.getByRole('button', { name: 'Anmelden', exact: true }).click();
     await p.getByText('keinem bekannten Assistenten').waitFor();
     assert.ok(p.url().startsWith(BASE_URL));
+    assert.equal(await p.getByRole('button', { name: 'Erneut versuchen' }).count(), 0);
     await shot(p, `oauth-unknown-${view.name}-${scheme}`);
     await p.context().close();
   }
@@ -188,7 +189,7 @@ for (const view of VIEWS) {
     await shot(p, `assistant-revoke-${view.name}-${scheme}`);
     if (view.name === 'mobile' && scheme === 'dark') {
       await p.getByRole('button', { name: 'Zugang entziehen' }).click();
-      await p.getByRole('heading', { name: 'Claude Beispiel' }).waitFor({ state: 'detached' });
+      await p.getByRole('heading', { name: 'Claude Beispiel', exact: true }).waitFor({ state: 'detached' });
     }
     await p.context().close();
   }

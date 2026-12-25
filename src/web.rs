@@ -731,7 +731,11 @@ async fn oauth_request(
     _: Signed,
     Query(request): Query<oauth::AuthorizeRequest>,
 ) -> Answer {
-    let checked = oauth::check(&app.db, &app.config.public_url, &request).await?;
+    // Nothing to try again for an unknown client: the page tells "not there" from a failed load.
+    let checked = match oauth::check(&app.db, &app.config.public_url, &request).await {
+        Err(Error::Invalid(_)) => Err(Error::NotFound),
+        other => other,
+    }?;
     let back = oauth::back(&app.config.public_url, &request, ("error", "access_denied"))?;
     let host = url::Url::parse(&back)
         .ok()

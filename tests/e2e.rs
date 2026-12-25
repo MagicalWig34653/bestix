@@ -2379,6 +2379,9 @@ async fn an_assistant_connects_with_oauth_after_the_person_agreed() {
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["client_name"], "Example Assistant");
     assert_eq!(v["host"], "client.example.test");
+    // Nobody to ask about: "not there", so the page offers no second try.
+    let (status, v) = a.get(&query.replace(&client, "unknown")).await;
+    assert_eq!(status, 404, "{v}");
     // An address the client did not register gets nothing, not even an error.
     let elsewhere = request_of(&client, "https://other.example.test/callback");
     let (status, v) = a.consent(elsewhere, true).await;

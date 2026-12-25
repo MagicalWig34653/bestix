@@ -29,6 +29,11 @@
 
 <AuthFrame title="Assistent verbinden">
   <Load {load} rows={2}>
+    {#snippet missing()}
+      <Notice kind="warning">
+        Diese Anfrage gehört zu keinem bekannten Assistenten. Bitte beginnen Sie die Verbindung im Assistenten neu.
+      </Notice>
+    {/snippet}
     {#snippet children(asked)}
       <div class="flex flex-col gap-4">
         <p class="m-0 break-words">
