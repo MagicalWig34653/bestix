@@ -169,6 +169,9 @@ await shot(page, 'events-empty-desktop-light');
 await page.getByRole('link', { name: 'Neue Veranstaltung' }).click();
 await page.getByRole('button', { name: 'Veröffentlichen' }).click();
 await page.getByRole('alert').getByText('Preis').waitFor();
+// The field that is missing something is marked and holds the focus.
+await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true');
+assert.equal(await page.getByLabel('Preis in Euro').getAttribute('aria-invalid'), 'true');
 await page.getByLabel('Preis in Euro').fill('129');
 await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
 await page.getByRole('alert').getByText('einen Namen').waitFor();
@@ -918,6 +921,60 @@ for (const view of VIEWS) {
   const box = await cross.boundingBox();
   assert.ok(box.width >= 44 && box.height >= 44, `close button ${box.width}x${box.height}`);
   await touch.close();
+}
+
+// Nothing is cut off or runs together on a narrow screen, also with very long words and large text.
+{
+  const p = await open(VIEWS[1], 'light');
+  await signIn(p);
+  await go(p, VIEWS[1], 'Gruppen');
+  await p.route('**/api/groups*', async (r) => {
+    if (r.request().method() !== 'GET') return r.continue();
+    const answer = await r.fetch();
+    const groups = (await answer.json()).map((g) => ({ ...g, organizer_name: 'Akademie Beispielstadt' }));
+    await r.fulfill({ response: answer, json: groups });
+  });
+  await p.reload();
+  await p.getByText(/Personen? · nur bei/).first().waitFor();
+  await p.unroute('**/api/groups*');
+
+  await go(p, VIEWS[1], 'Veranstaltungen');
+  await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+  await p.getByLabel('Name', { exact: true }).fill('Zusammenarbeitsentwicklungsmöglichkeitenkongress');
+  await p.getByLabel('Datum und Uhrzeit').fill('2027-06-18T09:00');
+  await p.getByLabel('Ort', { exact: true }).fill('Forum');
+  await p.getByLabel('Preis in Euro').fill('10');
+  await p.getByRole('button', { name: 'Veröffentlichen' }).click();
+  const publish = p.getByRole('button', { name: 'Jetzt veröffentlichen' });
+  await publish.waitFor();
+  await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
+  const button = await publish.boundingBox();
+  const frame = await p.getByRole('dialog').boundingBox();
+  assert.ok(button.x + button.width <= frame.x + frame.width, 'publish button is cut off');
+  await shot(p, 'dialog-publish-long-mobile-light');
+  await p.getByRole('button', { name: 'Abbrechen' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+
+  // Text twice as large: the entries of the bottom bar stay apart.
+  await p.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  const spilling = await p.evaluate(() =>
+    [...document.querySelectorAll('nav li > :is(a, button)')]
+      .filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth)
+      .map((e) => e.textContent.trim()),
+  );
+  assert.deepEqual(spilling, [], 'bottom bar entries overlap');
+  await p.context().close();
+}
+
+// A shop that cannot be loaded keeps its message away from the screen edges.
+{
+  const p = await open(VIEWS[1], 'light');
+  await p.route('**/api/shop?*', (r) => r.abort());
+  await p.goto(`${BASE_URL}/#/shop/1`);
+  const notice = p.getByRole('alert');
+  await notice.waitFor();
+  assert.ok((await notice.boundingBox()).x >= 12, 'load error touches the edge');
+  await p.context().close();
 }
 
 await browser.close();
