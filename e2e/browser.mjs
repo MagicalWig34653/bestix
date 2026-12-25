@@ -700,6 +700,7 @@ async function buy(view, scheme) {
     await p.evaluate(() => (document.documentElement.style.fontSize = '200%'));
     const name = p.locator('header').getByText('Akademie Beispielstadt');
     assert.ok((await name.boundingBox())?.width >= 100, 'organizer name is gone');
+    assert.ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'organizer name is cut off');
     const bar = await p.getByRole('button', { name: 'Weiter' }).locator('..').boundingBox();
     assert.ok(bar.height <= view.viewport.height / 4, `order bar covers ${bar.height}px`);
     await shot(p, 'shop-event-large-text-mobile-light');
@@ -1121,6 +1122,8 @@ for (const view of VIEWS) {
       .map((e) => e.textContent.trim()),
   );
   assert.deepEqual(spilling, [], 'bottom bar entries overlap');
+  // The choice in the top bar stops growing too, so that it stays inside the bar.
+  assert.ok((await p.locator('#organizer-top').evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) <= 16, 'organizer choice outgrows the bar');
   await p.context().close();
 }
 
