@@ -70,7 +70,7 @@
                   </div>
                   <Button
                     variant="outline"
-                    class="min-h-11"
+                    class="min-h-11 text-destructive"
                     onclick={() => {
                       target = entry;
                       revokeOpen = true;
