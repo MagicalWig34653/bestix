@@ -1,7 +1,7 @@
 //! Command line: serve (default), `migrate`, `healthcheck`, `user create`, `user link`, `--version`.
 
 use bestix::config::{self, Config};
-use bestix::{accounts, healthcheck, orders, organizers, web};
+use bestix::{accounts, healthcheck, mails, orders, organizers, web};
 use sqlx::MySqlPool;
 use sqlx::mysql::MySqlPoolOptions;
 use std::net::SocketAddr;
@@ -99,6 +99,26 @@ async fn expire_reservations(db: MySqlPool) {
     }
 }
 
+/// Queues what is due by the clock and sends what is queued; safe in every replica.
+async fn send_mails(db: MySqlPool, config: Config) {
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(2));
+    let mut tick = 0u32;
+    loop {
+        every.tick().await;
+        // Due mails are looked for once a minute.
+        let due = if tick % 30 == 0 {
+            mails::queue_due(&db).await
+        } else {
+            Ok(())
+        };
+        tick = tick.wrapping_add(1);
+        let sent = mails::send_queued(&db, &config).await;
+        if let Err(e) = due.and(sent) {
+            tracing::warn!(error = e.message(), "mails not sent");
+        }
+    }
+}
+
 async fn serve() -> Result<(), String> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -112,6 +132,9 @@ async fn serve() -> Result<(), String> {
         .map_err(|e| format!("cannot listen: {e}"))?;
     tracing::info!(listen = %config.listen, version = %bestix::version(), "bestix started");
     tokio::spawn(expire_reservations(db.clone()));
+    if config.mail.is_some() {
+        tokio::spawn(send_mails(db.clone(), config.clone()));
+    }
     let router = web::router(web::App::new(db, config));
     axum::serve(
         listener,

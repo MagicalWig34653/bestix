@@ -8,6 +8,7 @@ use crate::crypto::DataKey;
 use crate::error::{Error, Result};
 use crate::events::venue_now;
 use crate::invoices::{self, Details, Line, Seller};
+use crate::mails;
 use serde::Serialize;
 use sqlx::pool::PoolConnection;
 use sqlx::{Connection, MySql, MySqlConnection, MySqlPool, Row};
@@ -265,6 +266,7 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
         };
         invoices::issue(&mut tx, key, organizer, id, total as i64, &details).await?;
     }
+    mails::queue_order(&mut tx, key, organizer, id, &token).await?;
     tx.commit().await?;
     Ok(Placed {
         id,
@@ -289,7 +291,8 @@ async fn release(c: &mut MySqlConnection, order: u64) -> Result<()> {
             .execute(&mut *c)
             .await?;
     }
-    invoices::cancel(c, order).await
+    invoices::cancel(c, order).await?;
+    mails::queue(c, order, "cancelled", None).await
 }
 
 /// Ends reservations past their deadline. Every replica may call this at any time.
@@ -372,6 +375,7 @@ pub async fn mark_paid(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    mails::queue(&mut tx, id, "paid", None).await?;
     tx.commit().await?;
     Ok(())
 }

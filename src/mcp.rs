@@ -8,7 +8,7 @@ use crate::accounts::{
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::web::App;
-use crate::{organizers, settings, shop};
+use crate::{mails, organizers, settings, shop};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -124,6 +124,41 @@ const TOOLS: &[Tool] = &[
         description: "Publish a draft, which puts it on sale. Ask the person first.",
         params: CONFIRM,
         required: &["id", "confirm"],
+    },
+    Tool {
+        name: "mails_read",
+        right: Some(EVENTS_MANAGE),
+        description: "The mails of an organizer: when each is sent, subject, text, placeholders, and whether a mail server is set up.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "mail_save",
+        right: Some(EVENTS_MANAGE),
+        description: "Change subject or text of one mail (kind as in mails_read). Omitted parts stay. Placeholders are written in braces.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "mail_reset",
+        right: Some(EVENTS_MANAGE),
+        description: "Go back to the program's wording of one mail.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "mail_preview",
+        right: Some(EVENTS_MANAGE),
+        description: "One mail filled with invented values; subject and body preview a draft without saving it.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "event_mail_send",
+        right: Some(EVENTS_MANAGE),
+        description: "Send a mail to everyone with a reserved or paid place of a published event: kind message, changed or called_off, with your message. It only sends the mail; orders and sale stay as they are. Ask the person first.",
+        params: r#"{"id":{"type":"integer"},"kind":{"type":"string","enum":["message","changed","called_off"]},"message":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["id", "kind", "message", "confirm"],
     },
     Tool {
         name: "settings_read",
@@ -335,6 +370,41 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             let id = number(a, "id")?;
             events::publish(db, actor, id).await?;
             json!({"ok": true, "warnings": shop::event_warnings(db, actor, id).await?})
+        }
+        "mails_read" => {
+            let configured = app.config.mail.is_some();
+            mails::read(db, actor, number(a, "organizer_id")?, configured).await?
+        }
+        "mail_save" => {
+            let new = mails::Wording::deserialize(a)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            let organizer = number(a, "organizer_id")?;
+            mails::save(db, actor, organizer, text(a, "kind")?, &new).await?;
+            json!({"ok": true})
+        }
+        "mail_reset" => {
+            mails::reset(db, actor, number(a, "organizer_id")?, text(a, "kind")?).await?;
+            json!({"ok": true})
+        }
+        "mail_preview" => {
+            let draft = mails::Wording::deserialize(a)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            let organizer = number(a, "organizer_id")?;
+            mails::preview(db, actor, organizer, text(a, "kind")?, &draft).await?
+        }
+        "event_mail_send" => {
+            confirmed(a)?;
+            let recipients = mails::send_to_all(
+                db,
+                &app.config.data_key,
+                actor,
+                number(a, "id")?,
+                text(a, "kind")?,
+                text(a, "message")?,
+                app.config.mail.is_some(),
+            )
+            .await?;
+            json!({"ok": true, "recipients": recipients})
         }
         "settings_read" => json!({"app_name": settings::app_name(db).await?}),
         "settings_save" => {

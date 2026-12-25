@@ -7,7 +7,7 @@ use bestix::crypto::DataKey;
 use bestix::einvoice::{self, Profile};
 use bestix::events::{self, EventInput, TicketTypeInput};
 use bestix::orders::{self, NewOrder};
-use bestix::{invoices, organizers, payments};
+use bestix::{invoices, mails, organizers, payments};
 use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -478,4 +478,108 @@ async fn no_invoice_without_the_sellers_data() {
         .unwrap();
     assert_eq!(e.status(), 400, "{}", e.message());
     assert_eq!(used(&s.db).await, 0);
+}
+
+/// (kind, order, status) of everything queued, oldest first.
+async fn queued(db: &MySqlPool) -> Vec<(String, u64)> {
+    sqlx::query_as("SELECT kind, order_id FROM mails ORDER BY id")
+        .fetch_all(db)
+        .await
+        .unwrap()
+}
+
+/// Connections whose clock stands at `utc`.
+async fn pool_at(url: &str, utc: &str) -> MySqlPool {
+    // sqlx sets the session's time zone to UTC.
+    let set = format!("SET @@timestamp = UNIX_TIMESTAMP('{utc}')");
+    MySqlPoolOptions::new()
+        .after_connect(move |c, _| {
+            let set = set.clone();
+            Box::pin(async move {
+                sqlx::raw_sql(AssertSqlSafe(set)).execute(c).await?;
+                Ok(())
+            })
+        })
+        .connect(url)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn order_payment_cancellation_and_expiry_each_queue_their_mail() {
+    let s = shop(Some(10)).await;
+    let a = orders::place(&s.db, &key(), order(&s, 1, "a@example.test"))
+        .await
+        .unwrap();
+    let b = orders::place(&s.db, &key(), order(&s, 1, "b@example.test"))
+        .await
+        .unwrap();
+    orders::mark_paid(&s.db, &s.owner, a.id).await.unwrap();
+    assert!(orders::mark_paid(&s.db, &s.owner, a.id).await.is_err());
+    orders::cancel(&s.db, &s.owner, a.id).await.unwrap();
+    sqlx::query(
+        "UPDATE orders SET reserved_until = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = ?",
+    )
+    .bind(b.id)
+    .execute(&s.db)
+    .await
+    .unwrap();
+    orders::expire_due(&s.db).await.unwrap();
+    let want = [
+        ("order", a.id),
+        ("order", b.id),
+        ("paid", a.id),
+        ("cancelled", a.id),
+        ("cancelled", b.id),
+    ];
+    let got = queued(&s.db).await;
+    let got: Vec<(&str, u64)> = got.iter().map(|(k, o)| (k.as_str(), *o)).collect();
+    assert_eq!(got, want);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reminder_and_day_before_are_queued_once_and_only_when_due() {
+    let s = shop(Some(10)).await;
+    let open = orders::place(&s.db, &key(), order(&s, 1, "open@example.test"))
+        .await
+        .unwrap();
+    let paid = orders::place(&s.db, &key(), order(&s, 1, "paid@example.test"))
+        .await
+        .unwrap();
+    orders::mark_paid(&s.db, &s.owner, paid.id).await.unwrap();
+    sqlx::query("DELETE FROM mails")
+        .execute(&s.db)
+        .await
+        .unwrap();
+    // Ordered on 1 March, to be paid by 15 March; the event is on 20 March 2099 at 09:00.
+    sqlx::query(
+        "UPDATE orders SET created_at = '2099-03-01 10:00', reserved_until = '2099-03-15 10:00'",
+    )
+    .execute(&s.db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE events SET starts_at = '2099-03-20 09:00'")
+        .execute(&s.db)
+        .await
+        .unwrap();
+    for (now, want) in [
+        ("2099-03-12 09:00:00", vec![]),
+        ("2099-03-12 11:00:00", vec![("reminder", open.id)]),
+        // 08:30 at the venue the day before, then 09:30.
+        ("2099-03-19 07:30:00", vec![("reminder", open.id)]),
+        (
+            "2099-03-19 08:30:00",
+            vec![("reminder", open.id), ("day_before", paid.id)],
+        ),
+        (
+            "2099-03-19 09:30:00",
+            vec![("reminder", open.id), ("day_before", paid.id)],
+        ),
+    ] {
+        let db = pool_at(&s.url, now).await;
+        mails::queue_due(&db).await.unwrap();
+        let got = queued(&s.db).await;
+        let got: Vec<(&str, u64)> = got.iter().map(|(k, o)| (k.as_str(), *o)).collect();
+        assert_eq!(got, want, "{now}");
+    }
 }

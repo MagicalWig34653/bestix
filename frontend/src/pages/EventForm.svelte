@@ -9,6 +9,7 @@
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
+  import Participants from '$lib/app/Participants.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
 
@@ -243,6 +244,9 @@
           Eine veröffentlichte Veranstaltung lässt sich noch nicht ändern.
           <a class="block min-h-11 py-2 font-medium" href="#/shop/{app.organizer?.id}/event/{id}">Im Shop ansehen</a>
         </Notice>
+      {/if}
+      {#if status === 'published' && id !== null && app.may('events.manage')}
+        <Participants event={id} />
       {/if}
       <div class="grid items-start gap-4 lg:grid-cols-[1.5fr_1fr]">
         <form class="flex min-w-0 flex-col gap-4" onsubmit={submit} novalidate>

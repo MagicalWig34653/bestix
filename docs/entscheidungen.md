@@ -253,3 +253,27 @@ für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinan
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
+
+## 2026-12-25 · Mails: Warteschlange in der Datenbank, Versand per SMTP
+Grundlage ist die Karte „Bau 06: Mails“; damit ist „Die Basis verschickt keine Mails“ (2026-12-21) und
+„Bestätigung vorerst nur als Seite“ (2026-12-22) für die Käufer-Mails überholt. Einladungen bleiben Links, die
+Bestätigung des Neuigkeiten-Hakens ist nicht Teil davon. Eine Mail wird in derselben Transaktion vorgemerkt wie die
+Änderung, die sie auslöst (`src/mails.rs`), jede Replica sendet; sie geht mindestens einmal raus. Adressen stehen
+nicht in der Warteschlange, sie kommen beim Senden aus der Bestellung. Mailserver nur über `BESTIX_SMTP_URL` und
+`BESTIX_MAIL_FROM` (Betreiber, nicht Oberfläche, wie der Datenschlüssel). Was älter als drei Tage ist, wird nicht
+mehr gesendet.
+
+## 2026-12-25 · Gestaltbar heißt: Betreff und Text je Veranstalter
+Je Mailart mit Platzhaltern, Vorschau und Rückkehr zum Standardtext; Kopf in Papierfarbe der Veranstaltung. Ein
+freier Baukasten (Bilder, Logo, Farben) kommt, wenn es den Gestaltungsbereich gibt. Ändern darf, wer alle
+Veranstaltungen des Veranstalters verwaltet (`events.manage`); ein eigenes Recht „Gestaltung“ gibt es noch nicht.
+
+## 2026-12-25 · Wann die Mails gehen
+Erinnerung: drei Tage bevor die Reservierung abläuft, frühestens zwei Tage nach der Bestellung. Vortag: ab 9 Uhr
+Ortszeit, nur bezahlte (auch kostenlose) Bestellungen. Storno: auch wenn eine Reservierung unbezahlt abläuft.
+Änderung, Absage und Nachricht schickt der Veranstalter selbst an alle mit reservierten oder bezahlten Plätzen,
+eine je Adresse; die Mail ändert weder Veranstaltung noch Bestellungen.
+
+## 2026-12-25 · Noch ohne Auslöser in der Oberfläche
+„Zahlung eingegangen“ und Storno von Hand hängen an `orders::mark_paid` und `orders::cancel`; dafür gibt es noch
+keine Ansicht und kein MCP-Werkzeug. Eintrittskarten gibt es noch nicht, die Zahlungsmail trägt deshalb keine.
