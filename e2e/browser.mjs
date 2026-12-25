@@ -771,7 +771,7 @@ async function checkPayments() {
   await page.getByText('1 Zahlung zugeordnet, 3 bitte prüfen.').waitFor();
   assert.equal(await region(page, 'Bitte prüfen').count(), 2);
   assert.equal(await region(page, 'Zahlungen ohne passende Bestellung').count(), 1);
-  assert.equal(await page.getByText('Der Kontoauszug ist nicht lesbar').count(), 0);
+  await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor({ state: 'detached' });
   await shot(page, 'payments-statement-desktop-light');
   await page.screenshot({ path: `${SHOTS}/payments-statement-full-desktop-light.png`, fullPage: true, animations: 'disabled' });
 
