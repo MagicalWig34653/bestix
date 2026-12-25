@@ -6,14 +6,14 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{mcp, organizers, settings, shop};
+use crate::{mcp, oauth, organizers, settings, shop};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Form, Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::MySqlPool;
@@ -637,13 +637,126 @@ async fn assistant(
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or(Error::NotSignedIn)?;
-    let actor = accounts::actor(&app.db, auth::token_user(&app.db, token.trim()).await?).await?;
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let user_id = match token {
+        Some(token) => auth::token_user(&app.db, token.trim()).await,
+        None => Err(Error::NotSignedIn),
+    };
+    let user_id = match user_id {
+        // Tells a client without a key where to start with OAuth (RFC 9728).
+        Err(Error::NotSignedIn) => {
+            let mut hint = format!(
+                "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+                app.config.public_url
+            );
+            if token.is_some() {
+                hint.push_str(", error=\"invalid_token\"");
+            }
+            return Ok(([(header::WWW_AUTHENTICATE, hint)], Error::NotSignedIn).into_response());
+        }
+        other => other?,
+    };
+    let actor = accounts::actor(&app.db, user_id).await?;
     Ok(match mcp::handle(&app, &actor, &message).await {
         Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     })
+}
+
+async fn resource_metadata(State(app): Shared) -> Json<Value> {
+    Json(oauth::resource_metadata(&app.config.public_url))
+}
+
+async fn server_metadata(State(app): Shared) -> Json<Value> {
+    Json(oauth::server_metadata(&app.config.public_url))
+}
+
+impl IntoResponse for oauth::Failure {
+    fn into_response(self) -> Response {
+        match self {
+            oauth::Failure::Protocol(code) => {
+                (StatusCode::BAD_REQUEST, Json(json!({"error": code}))).into_response()
+            }
+            oauth::Failure::Service(e) => e.into_response(),
+        }
+    }
+}
+
+async fn oauth_register(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<oauth::Registration>,
+) -> std::result::Result<Response, oauth::Failure> {
+    // Nobody is signed in here, so it counts against the address like a password attempt.
+    brake::attempt(&app.db, &client_ip(&app, peer, &headers), "oauth-register").await?;
+    let client = oauth::register(&app.db, body).await?;
+    Ok((StatusCode::CREATED, Json(client)).into_response())
+}
+
+/// Where the browser arrives from the assistant: on to the consent page of the interface, or back with an error.
+async fn oauth_authorize(
+    State(app): Shared,
+    uri: Uri,
+    Query(request): Query<oauth::AuthorizeRequest>,
+) -> Result<Redirect> {
+    let public = &app.config.public_url;
+    let page = format!("{public}/#/authorize?{}", uri.query().unwrap_or_default());
+    match oauth::check(&app.db, public, &request).await {
+        Ok(oauth::Checked {
+            refused: Some(error),
+            ..
+        }) => Ok(Redirect::to(&oauth::back(
+            public,
+            &request,
+            ("error", error),
+        )?)),
+        // An unknown client is explained on the page; nothing is sent to its address.
+        Ok(_) | Err(Error::Invalid(_)) => Ok(Redirect::to(&page)),
+        Err(e) => Err(e),
+    }
+}
+
+async fn oauth_token(
+    State(app): Shared,
+    Form(body): Form<oauth::TokenRequest>,
+) -> std::result::Result<Json<Value>, oauth::Failure> {
+    Ok(Json(
+        oauth::token(&app.db, &app.config.public_url, body).await?,
+    ))
+}
+
+async fn oauth_request(
+    State(app): Shared,
+    _: Signed,
+    Query(request): Query<oauth::AuthorizeRequest>,
+) -> Answer {
+    let checked = oauth::check(&app.db, &app.config.public_url, &request).await?;
+    let back = oauth::back(&app.config.public_url, &request, ("error", "access_denied"))?;
+    let host = url::Url::parse(&back)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string));
+    Ok(Json(
+        json!({"client_name": checked.client_name, "host": host}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Consent {
+    request: oauth::AuthorizeRequest,
+    allow: bool,
+}
+
+async fn oauth_consent(State(app): Shared, s: Signed, Json(b): Json<Consent>) -> Answer {
+    let redirect = oauth::consent(
+        &app.db,
+        &app.config.public_url,
+        s.actor.user_id,
+        &b.request,
+        b.allow,
+    )
+    .await?;
+    Ok(Json(json!({ "redirect": redirect })))
 }
 
 /// Embedded interface. Routes live in the fragment, so only files are looked up here.
@@ -698,6 +811,23 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/health", get(health))
         .route("/ready", get(ready))
         .route("/mcp", post(assistant))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(server_metadata),
+        )
+        .route("/oauth/register", post(oauth_register))
+        .route("/oauth/authorize", get(oauth_authorize))
+        .route("/oauth/token", post(oauth_token))
+        .route("/api/oauth/request", get(oauth_request))
+        .route("/api/oauth/consent", post(oauth_consent))
         .route("/api/meta", get(meta))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))

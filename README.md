@@ -5,8 +5,8 @@ Im Aufbau: Es werden noch keine Mails und keine Eintrittskarten verschickt.
 
 Vorhanden: Shop je Veranstalter (auch unter eigener Domain) mit Gastbestellung, Zahlung per Überweisung und
 Rechnung (ZUGFeRD, XRechnung), Veranstaltungen anlegen und veröffentlichen, Anmeldung mit Passwort oder Passkey,
-Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten (MCP), helle und dunkle Oberfläche,
-Betrieb mit Docker Compose.
+Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten (MCP, mit Anmeldung über OAuth oder mit Schlüssel), helle und dunkle Oberfläche,
+Betrieb mit Docker Compose oder Docker Swarm.
 
 - Betreiben: Branch [`deploy`](https://github.com/MagicalWig34653/bestix/tree/deploy), Anleitung in [docs/BETRIEB.md](docs/BETRIEB.md)
 - Entwickeln: `make test`, `make e2e`, `make operator-test` (braucht Rust, Node 24, Docker, für `make e2e` auch Java)
