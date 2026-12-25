@@ -16,6 +16,7 @@
   let revokeOpen = $state(false);
   let target = $state<Token | null>(null);
   let name = $state('');
+  let password = $state('');
   let token = $state('');
   let loader = $state<{ reload: () => Promise<void> }>();
   const refresh = async () => loader?.reload();
@@ -35,7 +36,7 @@
   }
 
   async function create() {
-    token = (await api<{ token: string }>('/tokens', 'POST', { name })).token;
+    token = (await api<{ token: string }>('/tokens', 'POST', { name, password })).token;
     await refresh();
   }
 
@@ -65,11 +66,12 @@
           Kann Ihr Assistent keine Anmeldung öffnen, erstellen Sie einen Schlüssel und tragen ihn dort als
           „Bearer-Token“ ein.
         </p>
+        <p class="m-0 mt-2 text-sm text-muted-foreground">Nach einem neuen Passwort-Link müssen Sie den Assistenten neu verbinden.</p>
         <Button
           variant="outline"
           class="mt-2 min-h-11"
           onclick={() => {
-            name = '';
+            name = password = '';
             createOpen = true;
           }}><Plus size={18} aria-hidden="true" />Schlüssel erstellen</Button
         >
@@ -115,6 +117,7 @@
 
 <FormDialog bind:open={createOpen} title="Schlüssel erstellen" action="Erstellen" onsubmit={create}>
   <Field id="token-name" label="Wofür?" placeholder="z. B. Assistent auf dem Laptop" autocomplete="off" bind:value={name} />
+  <Field id="token-password" label="Ihr Passwort" type="password" autocomplete="current-password" bind:value={password} />
 </FormDialog>
 <FormDialog
   bind:open={revokeOpen}

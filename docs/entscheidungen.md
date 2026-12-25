@@ -279,6 +279,23 @@ Höchstmenge), wird es markiert und bekommt den Fokus. Die Beschriftungen der un
 Schrift nur so weit, dass sie sich nicht überlappen (wie in den Leisten der Betriebssysteme); alle anderen Texte
 wachsen weiter mit.
 
+## 2026-12-25 · Neuer Passwort-Link beendet auch Zugänge für Assistenten
+Wer den Link einlöst, fängt sauber an: Sitzungen, Passkeys, Zugangsschlüssel, Assistenten-Anmeldungen und noch
+nicht eingelöste OAuth-Zustimmungen sind weg. Das steht auf der Seite
+zum Festlegen des Passworts und unter „Assistent“. Einen neuen Zugangsschlüssel gibt es wie einen Passkey nur mit
+dem eigenen Passwort.
+
+## 2026-12-25 · Bestellungen je Adresse: erst eintragen, dann zählen
+Wie bei der Anmeldebremse, damit die Grenze auch bei gleichzeitigen Bestellungen und mehreren Replicas gilt. Eine
+abgelehnte Bestellung wird wieder ausgetragen und zählt nicht. Treffen mehrere genau an der Grenze zusammen, können
+alle abgelehnt werden, obwohl noch eine Platz hätte; ein neuer Versuch geht dann.
+
+## 2026-12-25 · Rechnung: nicht druckbare Zeichen werden ein Kästchen
+PDF/A erlaubt keine Zeichen, die der Schrift fehlen (Emoji, chinesische und arabische Schrift). Im lesbaren Teil
+steht dafür „□“, die XML-Daten in der Rechnung behalten das Original. Nicht abgelehnt wird die Eingabe, weil Namen
+von Menschen gültig sind und schon gespeicherte Rechnungen sich sonst weiter nicht laden ließen. Welche Zeichen die
+Schrift hat, liest `skrifa`, das die PDF-Bibliothek ohnehin mitbringt.
+
 ## 2026-12-25 · Swarm: neuester Stand ist `latest`, fester Stand in `.env`, Rückweg mit `--rollback`
 `update.sh` und `setup.sh` folgen `latest` (die Vorlage nutzt `edge`, das Bestix nicht veröffentlicht) und schreiben
 den passenden `sha-`Stand. Ohne ermittelbaren Stand bricht die Einrichtung mit Grund ab, statt `latest` einzutragen,

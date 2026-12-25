@@ -63,6 +63,7 @@ async function signIn(page) {
 // First run: the link from the server, password, sign-in, empty interface.
 let page = await open(VIEWS[0], 'light');
 await page.goto(ADMIN_LINK);
+await page.getByText('Passkeys oder verbundene Assistenten haben: Sie gelten danach nicht mehr').waitFor();
 await page.getByLabel('Neues Passwort').fill(PASSWORD);
 await page.getByLabel('Noch einmal').fill('something else 1');
 await page.getByRole('button', { name: 'Passwort speichern' }).click();
@@ -130,6 +131,11 @@ for (const view of SIGN_IN_VIEWS) {
 await go(page, desktop, 'Assistent');
 await page.getByRole('button', { name: 'Schlüssel erstellen' }).click();
 await page.getByLabel('Wofür?').fill('Laptop');
+await page.getByLabel('Ihr Passwort').fill('wrong password');
+await page.getByRole('button', { name: 'Erstellen', exact: true }).click();
+await page.getByRole('dialog').getByText('Passwort stimmt nicht').waitFor();
+await shot(page, 'assistant-password-error-desktop-light');
+await page.getByLabel('Ihr Passwort').fill(PASSWORD);
 await page.getByRole('button', { name: 'Erstellen', exact: true }).click();
 assert.match(await page.getByRole('textbox', { name: 'Ihr Schlüssel' }).inputValue(), /^bx_/);
 await page.getByRole('button', { name: 'Fertig' }).click();
