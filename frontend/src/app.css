@@ -132,6 +132,13 @@ h2,
   letter-spacing: -0.02em;
 }
 
+/* Long German words in headings break with a hyphen instead of losing a letter to the next line. */
+h1,
+h2,
+.ticket-title {
+  hyphens: auto;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;

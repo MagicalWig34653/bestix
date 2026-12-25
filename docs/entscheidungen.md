@@ -271,3 +271,10 @@ in der Oberfläche (wie ein neuer Schlüssel): Ein Assistent soll sich nicht sel
 Datenbank ist die Verbindung zusätzlich eine Zeile in `api_tokens` mit einem Hash, zu dem es keinen Schlüssel
 gibt, damit nach einem Rückweg auf das ältere Programm kein abgelaufenes Token gilt. Die Anmeldung eines Clients
 zählt gegen die Anmeldebremse der Adresse.
+
+## 2026-12-25 · Regeln aus der HIG-Prüfung der Oberfläche
+Gesperrte Felder bleiben voll lesbar (eigene Fläche statt Ausbleichen), das Kreuz eines Fensters ist auf Touch
+44×44 groß, Löschen und Entziehen in Listen stehen in der Warnfarbe. Fehlt einem Feld etwas (Preis, Plätze,
+Höchstmenge), wird es markiert und bekommt den Fokus. Die Beschriftungen der unteren Leiste wachsen mit großer
+Schrift nur so weit, dass sie sich nicht überlappen (wie in den Leisten der Betriebssysteme); alle anderen Texte
+wachsen weiter mit.
