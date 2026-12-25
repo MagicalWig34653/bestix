@@ -53,5 +53,5 @@
       </div>
     {/snippet}
   </Load>
-  <p class="m-0 mt-4 text-sm"><a href="#/">Zur Übersicht</a></p>
+  <p class="m-0 mt-2 text-sm"><a class="inline-flex min-h-11 items-center" href="#/">Zur Übersicht</a></p>
 </AuthFrame>
