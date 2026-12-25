@@ -12,8 +12,10 @@
 
   const load = async () => {
     organizers = await api<{ id: number; name: string }[]>('/organizers/all');
-    return { groups: await api<Group[]>('/groups'), rights: await api<Right[]>('/rights') };
+    known = await api<Right[]>('/rights');
+    return { groups: await api<Group[]>('/groups'), rights: known };
   };
+  let known: Right[] = [];
   let organizers = $state<{ id: number; name: string }[]>([]);
   // 0: applies everywhere.
   let scope = $state(0);
@@ -35,12 +37,10 @@
     formOpen = true;
   }
 
-  const ORGANIZER_RIGHTS = ['events.view', 'events.manage', 'orders.view', 'payments.manage'];
-
   async function save() {
     await api(editing ? `/groups/${editing.id}` : '/groups', editing ? 'PUT' : 'POST', {
       name,
-      rights: scope ? rights.filter((r) => ORGANIZER_RIGHTS.includes(r)) : rights,
+      rights: scope ? rights.filter((r) => known.some((k) => k.id === r && k.organizer)) : rights,
       organizer_id: scope || null,
     });
     await refresh();

@@ -248,6 +248,9 @@ der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum versc
 `frontend/src/lib/app/pages.ts` nennt jede Seite der Verwaltung einmal (Adresse, Titel, Zeichen, Inhalt, wer sie
 öffnen darf); Menü und Seitenwahl lesen dieselbe Liste. Die Rechteliste für Gruppen baut `accounts::right_list`
 für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinanderlaufen.
+Nachtrag 2026-12-25: Welche Rechte ein Veranstalter haben kann, sagt nur der Dienst (`GET /api/rights`, Feld
+`organizer`); die Seite „Gruppen“ führt dafür keine eigene Liste mehr. Grund: Ein neues Veranstalter-Recht wäre beim
+Speichern still weggefallen.
 
 ## 2026-12-24 · Eine Gesundheitsprüfung
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
