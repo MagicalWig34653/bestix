@@ -1097,6 +1097,14 @@ for (const view of VIEWS) {
   await p.getByText(/Personen? · nur bei/).first().waitFor();
   await p.unroute('**/api/groups*');
 
+  // With two organizers, the groups they share by name can be told apart.
+  await go(p, VIEWS[1], 'Personen');
+  await p.getByRole('button', { name: 'Person einladen' }).click();
+  const labels = await p.getByRole('dialog').locator('fieldset label').allTextContents();
+  assert.equal(new Set(labels.map((l) => l.trim())).size, labels.length, `groups look alike: ${labels.join(', ')}`);
+  await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+
   await go(p, VIEWS[1], 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Zusammenarbeitsentwicklungsmöglichkeitenkongress');
