@@ -38,8 +38,8 @@
     {#snippet children(front)}
       <div class="overflow-x-clip">
       <header class="glass sticky top-0 z-20 rounded-none border-x-0 border-t-0">
-        <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2">
-          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 items-center gap-2 text-[length:min(1rem,18px)] font-semibold text-foreground no-underline">
+        <div class="mx-auto flex max-w-5xl items-center justify-between gap-[min(0.75rem,12px)] px-[min(1rem,16px)] py-2">
+          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 items-center gap-[min(0.5rem,8px)] text-[length:min(1rem,18px)] font-semibold text-foreground no-underline">
             <span class="grid size-[min(2rem,36px)] shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden="true">
               {front.organizer.name.slice(0, 1)}
             </span>

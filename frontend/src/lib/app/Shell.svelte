@@ -24,7 +24,7 @@
     <select
       {id}
       aria-label="Veranstalter"
-      class="pick-list min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+      class="pick-list min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 text-[length:min(0.875rem,16px)] text-foreground"
       value={app.organizer?.id}
       onchange={(e) => {
         const chosen = Number(e.currentTarget.value);

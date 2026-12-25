@@ -33,7 +33,7 @@
     </Dialog.Header>
     <textarea
       bind:this={field}
-      class="min-h-24 w-full rounded-md border border-input bg-background p-2 font-mono text-sm break-all"
+      class="min-h-24 w-full rounded-md border border-input bg-background p-2 font-mono text-base break-all pointer-fine:md:text-sm"
       readonly
       aria-label={title}
       {value}
