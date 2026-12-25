@@ -487,6 +487,10 @@ for (const view of VIEWS) {
     });
     assert.ok(clear, `${view.name}: publish button hidden behind a floating bar`);
     await shot(p, `event-form-end-${view.name}-${scheme}`);
+    // Leaving the filled form asks first.
+    await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+    await p.getByRole('button', { name: 'Verwerfen' }).click();
+    await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
     for (const [title, file, ready] of [
       ['Personen', 'people', 'Sam Beispiel'],
       ['Gruppen', 'groups', 'Einlass'],
@@ -530,7 +534,10 @@ await page.getByRole('button', { name: 'Veröffentlichen' }).click();
 await page.getByRole('dialog').getByText('Bezahlte Karten können noch nicht bestellt werden').waitFor();
 await shot(page, 'publish-warning-desktop-light');
 await page.getByRole('button', { name: 'Abbrechen' }).click();
-await go(page, desktop, 'Einstellungen');
+// The event is not saved: leaving for another page asks first.
+await page.getByRole('navigation').getByRole('link', { name: 'Einstellungen' }).click();
+await page.getByRole('button', { name: 'Verwerfen' }).click();
+await page.getByRole('heading', { level: 1, name: 'Einstellungen' }).waitFor();
 const save = (p) => p.getByRole('button', { name: 'Speichern', exact: true }).click();
 /** The sentence stands at the field, the field has the focus and is marked. */
 async function atField(p, id, sentence) {
