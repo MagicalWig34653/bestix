@@ -106,7 +106,7 @@ async fn send_mails(db: MySqlPool, config: Config) {
     loop {
         every.tick().await;
         // Due mails are looked for once a minute.
-        let due = if tick % 30 == 0 {
+        let due = if tick.is_multiple_of(30) {
             mails::queue_due(&db).await
         } else {
             Ok(())
