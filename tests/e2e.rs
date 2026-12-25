@@ -2365,7 +2365,12 @@ async fn a_buyer_gets_the_order_with_invoice_and_link_in_the_organizers_wording(
         .await;
     assert_eq!(status, 200, "{answer}");
 
-    let (status, placed) = order(&s, buyer(event, ticket, 2)).await;
+    // Over 250 € the invoice needs the address.
+    let mut body = buyer(event, ticket, 2);
+    body["street"] = json!("Musterstraße 4");
+    body["postal_code"] = json!("12345");
+    body["city"] = json!("Beispielstadt");
+    let (status, placed) = order(&s, body).await;
     assert_eq!(status, 201, "{placed}");
     let mail = server.mail(1).await;
     assert!(mail.to.contains("robin@example.test"), "{}", mail.to);
