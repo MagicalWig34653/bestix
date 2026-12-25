@@ -41,7 +41,7 @@
       {#if order.status === 'expired' || order.status === 'cancelled'}
         <h1 class="sr-only" use:pageHeading={`Bestellung – ${order.organizer.name}`}>Ihre Bestellung</h1>
         <Notice kind="warning" title={order.status === 'expired' ? 'Die Reservierung ist abgelaufen' : 'Diese Bestellung ist storniert'}>
-          Die Plätze sind nicht mehr für Sie reserviert. <a href="#{base}/event/{order.event.id}">Zur Veranstaltung</a>
+          Die Plätze sind nicht mehr für Sie reserviert. <a class="block min-h-11 py-2 font-medium" href="#{base}/event/{order.event.id}">Zur Veranstaltung</a>
         </Notice>
       {:else}
         <div class="mb-4">
