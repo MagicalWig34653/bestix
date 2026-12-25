@@ -210,6 +210,8 @@ await page.getByText('Veröffentlicht', { exact: true }).waitFor();
 // A published event shows its card once, in the preview; no empty box.
 await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
 await page.getByText('Vorschau', { exact: true }).waitFor();
+// What cannot be changed any more is still there to be read, not faded out.
+assert.equal(await page.getByLabel('Ort', { exact: true }).evaluate((e) => getComputedStyle(e).opacity), '1', 'locked field is faded');
 assert.equal(await page.getByRole('heading', { name: 'Ihre Eintrittskarte' }).isVisible(), false);
 await go(page, desktop, 'Veranstaltungen');
 // The notch must not cut off the focus ring of the chosen area.
@@ -901,6 +903,21 @@ for (const view of VIEWS) {
   await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await shot(p, `settings-saved-not-reloaded-${view.name}-light`);
   await p.context().close();
+}
+
+// On a touch screen the cross of a window is large enough for a finger.
+{
+  const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE' });
+  const p = await touch.newPage();
+  p.on('pageerror', (e) => problems.push(e.message));
+  await signIn(p);
+  await go(p, VIEWS[1], 'Gruppen');
+  await p.getByRole('button', { name: 'Neue Gruppe' }).click();
+  const cross = p.getByRole('dialog').getByRole('button', { name: 'Schließen' });
+  await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
+  const box = await cross.boundingBox();
+  assert.ok(box.width >= 44 && box.height >= 44, `close button ${box.width}x${box.height}`);
+  await touch.close();
 }
 
 await browser.close();
