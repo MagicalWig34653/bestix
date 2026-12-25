@@ -261,7 +261,7 @@ soll (eine Entscheidung, eine Anleitung), kommt in die passende Datei unter `doc
 enthält keine Zugänge, Kundendaten oder Pfade (geprüft am 2026-12-25).
 
 ## 2026-12-25 · OAuth für Assistenten, dazu weiter Schlüssel
-Löst „noch ohne OAuth“ vom 2026-12-21 ab: Linos Server-Regelwerk verlangt es, und Konnektoren ohne festen
+Löst „noch ohne OAuth“ vom 2026-12-21 ab: Die Server-Vorgaben verlangen es, und Konnektoren ohne festen
 Schlüssel kommen sonst nicht an den MCP-Zugang. OAuth 2.1 im Dienst selbst (`src/oauth.rs`, kein zweiter Server):
 Clients melden sich selbst an (RFC 7591), nur öffentliche Clients mit PKCE (S256), Rückadresse https oder der
 eigene Rechner, Zugriffstoken eine Stunde, Erneuerungstoken wechselt bei jeder Nutzung (90 Tage ohne Nutzung
