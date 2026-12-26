@@ -45,6 +45,38 @@ const shot = async (page, name) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
 };
 
+const largeText = (page, on = true) => page.evaluate((size) => (document.documentElement.style.fontSize = size), on ? '200%' : '');
+
+/** Text that leaves the ticket half, button or card it stands on or the screen, and short words broken in two there. */
+const spilled = (page) =>
+  page.evaluate(() => {
+    const out = [];
+    const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const text = node.textContent.trim();
+      const element = node.parentElement;
+      if (!text || element.closest('.sr-only, svg') || !element.checkVisibility()) continue;
+      const frame = element.closest('.ts, .tm, [data-slot="button"], [data-slot="card"]')?.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = [...range.getClientRects()].filter((r) => r.width > 1);
+      const outside = lines.some((r) => r.left < Math.max(0, frame?.left ?? 0) - 1 || r.right > Math.min(innerWidth, frame?.right ?? innerWidth) + 1);
+      const broken = !/\s/.test(text) && text.length <= 14 && new Set(lines.map((r) => Math.round(r.top))).size > 1;
+      if (outside || broken) out.push(text);
+    }
+    return out;
+  });
+
+/** At twice the text size nothing on the page is cut off. */
+async function readableLarge(page, name) {
+  await largeText(page);
+  assert.deepEqual(await spilled(page), [], `${name}: cut off with large text`);
+  await shot(page, name);
+  await page.screenshot({ path: `${SHOTS}/${name}-full.png`, fullPage: true, animations: 'disabled' });
+  await largeText(page, false);
+}
+
 async function go(page, view, title) {
   if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
@@ -669,6 +701,7 @@ async function buy(view, scheme) {
   assert.equal(await p.title(), 'Veranstaltungen – Akademie Beispielstadt');
   assert.equal(await p.getByRole('button', { name: 'Anmelden' }).count(), 0);
   await shopShot(p, `shop-front-${suffix}`);
+  if (view.name === 'mobile') await readableLarge(p, `shop-front-large-text-${suffix}`);
   await p.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
   await p.getByRole('heading', { level: 1, name: 'Fachtag Frühjahr 2027' }).waitFor();
   assert.ok(await p.getByRole('button', { name: 'Weiter' }).isDisabled());
@@ -701,9 +734,22 @@ async function buy(view, scheme) {
     const name = p.locator('header').getByText('Akademie Beispielstadt');
     assert.ok((await name.boundingBox())?.width >= 100, 'organizer name is gone');
     assert.ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'organizer name is cut off');
-    const bar = await p.getByRole('button', { name: 'Weiter' }).locator('..').boundingBox();
-    assert.ok(bar.height <= view.viewport.height / 4, `order bar covers ${bar.height}px`);
-    await shot(p, 'shop-event-large-text-mobile-light');
+    // Header and order bar grow with the text, and what stays on the screen leaves most of it to the page.
+    const bar = p.getByRole('button', { name: 'Weiter' }).locator('..');
+    for (const [label, text] of [
+      ['header link', p.locator('header').getByRole('link', { name: 'Alle Veranstaltungen' })],
+      ['order bar', bar.getByText('2 × Teilnahmekarte')],
+      ['order bar button', p.getByRole('button', { name: 'Weiter' })],
+    ])
+      assert.ok((await text.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 28, `${label} does not grow with the text`);
+    const covered = await p.evaluate(() =>
+      [document.querySelector('header'), document.querySelector('[data-order-bar]')]
+        .filter((e) => ['fixed', 'sticky'].includes(getComputedStyle(e).position))
+        .reduce((sum, e) => sum + e.getBoundingClientRect().height, 0),
+    );
+    assert.ok(covered <= view.viewport.height / 3, `header and order bar cover ${covered}px`);
+    await readableLarge(p, 'shop-event-large-text-mobile-light');
+    await largeText(p);
     await p.evaluate(() => (document.documentElement.style.fontSize = ''));
   }
   await p.getByRole('button', { name: 'Weiter' }).click();
@@ -775,6 +821,7 @@ async function buy(view, scheme) {
   const tickets = p.getByRole('group', { name: 'Ihre Karten' }).locator('[data-ticket]');
   assert.equal(await tickets.locator('[data-punch="open"]').count(), 2, 'reserved tickets are not holed');
   await shopShot(p, `shop-done-${suffix}`);
+  if (view.name === 'mobile') await readableLarge(p, `shop-done-large-text-${suffix}`);
   await p.evaluate(() => window.scrollTo(0, 0));
   await p.screenshot({ path: `${SHOTS}/shop-done-full-${suffix}.png`, fullPage: true });
   // Once the money is there the tickets are holed (the server's answer, changed to "paid").
@@ -1102,6 +1149,8 @@ for (const view of VIEWS) {
   await p.getByRole('button', { name: 'Person einladen' }).click();
   const labels = await p.getByRole('dialog').locator('fieldset label').allTextContents();
   assert.equal(new Set(labels.map((l) => l.trim())).size, labels.length, `groups look alike: ${labels.join(', ')}`);
+  await p.getByRole('dialog').locator('fieldset label').last().scrollIntoViewIfNeeded();
+  await shot(p, 'people-invite-groups-mobile-light');
   await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
   await p.getByRole('dialog').waitFor({ state: 'detached' });
 
@@ -1161,6 +1210,33 @@ for (const view of VIEWS) {
   await p.getByRole('heading', { level: 1, name: 'Neue Veranstaltung' }).waitFor();
   await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
+  await readableLarge(p, 'events-large-text-mobile-light');
+  // The settings ask as well, for the general fields and for those of a shop, and not once they are saved.
+  await go(p, VIEWS[1], 'Einstellungen');
+  const city = p.locator('#shop-1-city');
+  await city.waitFor();
+  const stored = await city.inputValue();
+  const overview = p.getByRole('navigation').getByRole('link', { name: 'Übersicht' });
+  for (const field of [city, p.locator('#app-name')]) {
+    const before = await field.inputValue();
+    await field.fill('Nicht gespeichert');
+    await overview.click();
+    await ask.getByRole('button', { name: 'Abbrechen' }).click();
+    await ask.waitFor({ state: 'detached' });
+    assert.equal(await field.inputValue(), 'Nicht gespeichert');
+    await field.fill(before);
+  }
+  await city.fill('Neustadt');
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await p.getByText('Gespeichert.', { exact: true }).waitFor();
+  await overview.click();
+  await p.getByText('Alles in Ordnung').waitFor();
+  await go(p, VIEWS[1], 'Einstellungen');
+  await city.waitFor();
+  await city.fill(stored);
+  await overview.click();
+  await ask.getByRole('button', { name: 'Verwerfen' }).click();
+  await p.getByText('Alles in Ordnung').waitFor();
   // The assistant page says what its technical words mean.
   await go(p, VIEWS[1], 'Assistent');
   await p.getByText('Zugangsschlüssel').first().waitFor();
