@@ -457,6 +457,13 @@ a.tw:hover {
   .tw .tk {
     flex-direction: column;
   }
+  .tw .tm {
+    hyphens: auto;
+  }
+  /* The width is the card's own now: the title grows with the text like everything else. */
+  .event-tickets .tw h2 {
+    font-size: 1.125rem;
+  }
   .tw .tk .ts {
     width: auto;
   }

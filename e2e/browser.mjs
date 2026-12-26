@@ -705,7 +705,12 @@ async function buy(view, scheme) {
   assert.equal(await p.title(), 'Veranstaltungen – Akademie Beispielstadt');
   assert.equal(await p.getByRole('button', { name: 'Anmelden' }).count(), 0);
   await shopShot(p, `shop-front-${suffix}`);
-  if (view.name === 'mobile') await readableLarge(p, `shop-front-large-text-${suffix}`);
+  if (view.name === 'mobile') {
+    await largeText(p);
+    const title = p.getByRole('heading', { level: 2, name: 'Fachtag Frühjahr 2027' });
+    assert.ok((await title.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 36, 'card title does not grow with the text');
+    await readableLarge(p, `shop-front-large-text-${suffix}`);
+  }
   await p.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
   await p.getByRole('heading', { level: 1, name: 'Fachtag Frühjahr 2027' }).waitFor();
   assert.ok(await p.getByRole('button', { name: 'Weiter' }).isDisabled());

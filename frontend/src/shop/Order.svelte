@@ -70,7 +70,7 @@
               <p class="m-0 text-sm text-muted-foreground">{formatStart(order.event.starts_at)} · {order.event.location}</p>
               <!-- Keyed by position: older events may have two ticket types of the same name. -->
               {#each order.items as item, i (i)}
-                <div class="mt-1 flex justify-between gap-3">
+                <div class="mt-1 flex flex-wrap justify-between gap-x-3">
                   <span class="min-w-0 break-words">{item.quantity} × {item.name}</span>
                   <span class="whitespace-nowrap tabular-nums">{formatPrice(item.quantity * item.unit_price_cents)}</span>
                 </div>

@@ -131,7 +131,7 @@
             <p class="m-0 font-semibold break-words">{event.name}</p>
             <p class="m-0 text-sm text-muted-foreground">{formatStart(event.starts_at)} · {event.location}</p>
             {#each selected(event) as t (t.id)}
-              <div class="flex justify-between gap-3 border-t pt-2">
+              <div class="flex flex-wrap justify-between gap-x-3 border-t pt-2">
                 <span class="min-w-0 break-words">{t.quantity} × {t.name}</span>
                 <span class="whitespace-nowrap tabular-nums">{formatPrice(t.price_cents * t.quantity)}</span>
               </div>
