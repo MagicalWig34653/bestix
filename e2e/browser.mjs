@@ -1231,6 +1231,8 @@ for (const view of VIEWS) {
     const before = await field.inputValue();
     await field.fill('Nicht gespeichert');
     await overview.click();
+    await ask.waitFor();
+    await shot(p, 'settings-leave-mobile-light');
     await ask.getByRole('button', { name: 'Abbrechen' }).click();
     await ask.waitFor({ state: 'detached' });
     assert.equal(await field.inputValue(), 'Nicht gespeichert');
