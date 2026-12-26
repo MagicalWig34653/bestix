@@ -62,7 +62,7 @@
 <Page title="Veranstaltungen">
   {#snippet actions()}
     {#if app.may('events.manage')}
-      <Button href="#/events/new" class="h-auto min-h-11 max-w-full py-2 whitespace-normal"><Plus size={18} aria-hidden="true" />Neue Veranstaltung</Button>
+      <Button href="#/events/new" class="min-h-11"><Plus size={18} aria-hidden="true" />Neue Veranstaltung</Button>
     {/if}
   {/snippet}
   {#if app.flash}<Notice kind="success" class="mb-4">{app.flash}</Notice>{/if}

@@ -144,7 +144,7 @@
             {count() ? selected(event).map((t) => `${t.quantity} × ${t.name}`).join(', ') : 'Wählen Sie Ihre Karten.'}
           </p>
         </div>
-        <Button class="h-auto min-h-12 shrink-0 rounded-full px-7 py-2" disabled={count() === 0} onclick={() => (location.hash = `${base}/event/${id}/checkout`)}>Weiter</Button>
+        <Button class="min-h-12 shrink-0 px-7" disabled={count() === 0} onclick={() => (location.hash = `${base}/event/${id}/checkout`)}>Weiter</Button>
       </div>
     {/if}
   {/snippet}

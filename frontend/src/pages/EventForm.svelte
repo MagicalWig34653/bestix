@@ -359,7 +359,7 @@
                 <textarea id="event-description" rows="4" maxlength="2000" disabled={!editable} bind:value={description}
                   class="w-full min-w-0 rounded-lg border border-input bg-transparent px-3 py-2 text-base disabled:border-border disabled:bg-muted disabled:text-muted-foreground pointer-fine:md:text-sm"></textarea>
               </div>
-              <div class="grid gap-4 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field id="event-end" label="Ende" type="datetime-local" disabled={!editable} bind:value={endsAt} />
                 <Field id="event-address" label="Straße und Hausnummer des Orts" autocomplete="off" disabled={!editable} bind:value={address} />
               </div>

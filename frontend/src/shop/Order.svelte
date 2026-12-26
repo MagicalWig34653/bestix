@@ -122,12 +122,12 @@
               {/if}
             </div>
             <div class="flex flex-wrap items-center gap-3">
-              <Button variant="outline" class="h-auto min-h-11 max-w-full py-2 whitespace-normal" onclick={copy}>
+              <Button variant="outline" class="min-h-11" onclick={copy}>
                 <Link size={18} aria-hidden="true" />Link kopieren
               </Button>
               <span class="text-sm font-medium" role="status">{copied ? 'Link kopiert' : ''}</span>
             {#if order.has_invoice}
-              <Button variant="outline" class="h-auto min-h-11 max-w-full py-2 whitespace-normal" href="/api/shop/orders/{token}/invoice" download>
+              <Button variant="outline" class="min-h-11" href="/api/shop/orders/{token}/invoice" download>
                 <Download size={18} aria-hidden="true" />Rechnung als PDF
               </Button>
             {/if}
