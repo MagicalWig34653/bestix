@@ -310,3 +310,9 @@ Wer das Formular einer Veranstaltung mit ungespeicherten Eingaben verlässt (Lin
 Veranstalters, Schließen des Tabs), wird gefragt; ohne Änderung kommt keine Frage. Grund: Die Abnahme fand den
 stillen Verlust, die Apple-Richtlinien verlangen die Rückfrage. Kopf- und Bestell-Leiste im Shop und der Name im
 Kopf der Verwaltung wachsen wie die untere Leiste nur begrenzt mit großer Schrift; Inhalte wachsen voll mit.
+
+## 2026-12-26 · Große Schrift: nichts wird abgeschnitten, Kopf und Bestell-Leiste wachsen mit
+Ersetzt für den Shop die Begrenzung vom 25.12.: Kopf und Bestell-Leiste wachsen mit der Schrift. Werden sie dabei
+zu hoch (Kopf über ein Sechstel, Leiste über ein Viertel des Bildschirms), bleiben sie nicht mehr stehen, sondern
+rollen mit der Seite. Reicht die Breite einer Karte für die Schriftgröße nicht, rückt der Abschnitt unter die
+Abreißlinie. Die Rückfrage vor dem Verwerfen gilt auch für die Einstellungen.

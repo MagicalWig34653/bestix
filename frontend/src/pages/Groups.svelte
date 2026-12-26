@@ -78,7 +78,7 @@
                     {data.rights.filter((r) => group.rights.includes(r.id)).map((r) => r.label).join(', ') || 'Keine besonderen Rechte'}
                   </p>
                 </div>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
                   <Button variant="outline" class="min-h-11" onclick={() => edit(group)}>Bearbeiten</Button>
                   <Button
                     variant="outline"
