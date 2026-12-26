@@ -11,6 +11,7 @@
   import Notice from '$lib/app/Notice.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
 
   import { nextDesign, PAPERS, PUNCHES, type Paper, type Shape } from '$lib/ticket/design';
   import Punch from '$lib/ticket/Punch.svelte';
@@ -88,16 +89,6 @@
   const inputs = () =>
     JSON.stringify([name, startsAt, location_, paper, punch, most, endsAt, address, summary, description,
       rows.map((r) => [r.name, r.price, r.places, r.note])]);
-  $effect(() => {
-    app.unsaved = () => editable && kept !== '' && inputs() !== kept;
-    return () => (app.unsaved = app.pending = null);
-  });
-  function discard() {
-    const go = app.pending;
-    app.unsaved = app.pending = null;
-    go?.();
-    return Promise.resolve();
-  }
   const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
 
   async function load() {
@@ -242,7 +233,7 @@
   }
 </script>
 
-<svelte:window onbeforeunload={(e) => app.unsaved?.() && e.preventDefault()} />
+<Unsaved dirty={() => editable && kept !== '' && inputs() !== kept} />
 
 <a href="#/events" class="mb-2 inline-flex min-h-11 items-center gap-2 font-medium text-ink no-underline">
   <ArrowLeft size={18} aria-hidden="true" />Alle Veranstaltungen
@@ -420,12 +411,3 @@
     <Notice kind="warning">{warning}</Notice>
   {/each}
 </FormDialog>
-
-<FormDialog
-  bind:open={() => app.pending !== null, (open) => !open && (app.pending = null)}
-  title="Eingaben verwerfen?"
-  description="Sie sind noch nicht gespeichert."
-  action="Verwerfen"
-  destructive
-  onsubmit={discard}
-/>

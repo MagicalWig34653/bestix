@@ -233,6 +233,10 @@ a.tw:hover {
 .tk {
   display: flex;
 }
+/* A ticket measures itself in text sizes, see the end of its styles. */
+.tw {
+  container-type: inline-size;
+}
 /* The quiet grey misses 4.5:1 on the paper colours, so it is darker there. */
 :root:not(.dark) .tk {
   --text-muted: #46594e;
@@ -259,6 +263,8 @@ a.tw:hover {
 .ts {
   flex: none;
   width: var(--stub, 112px);
+  /* A price or a word wider than the stub widens it instead of being cut. */
+  min-width: min-content;
   padding: 18px 10px;
   display: grid;
   place-content: center;
@@ -443,6 +449,24 @@ a.tw:hover {
   .event-tickets .tm > div {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+/* Large text on a narrow card: the stub moves below the tear line, both halves keep the whole width. */
+@container (max-width: 15rem) {
+  .tw .tk {
+    flex-direction: column;
+  }
+  .tw .tk .ts {
+    width: auto;
+  }
+  .tw .tk .ts::before {
+    top: -1.5px;
+    bottom: auto;
+    left: 13px;
+    right: 13px;
+    border-left: 0;
+    border-top: 3px dotted var(--behind, var(--page));
   }
 }
 
