@@ -1252,6 +1252,20 @@ for (const view of VIEWS) {
   // The assistant page says what its technical words mean.
   await go(p, VIEWS[1], 'Assistent');
   await p.getByText('Zugangsschlüssel').first().waitFor();
+  // No page of the administration cuts anything off with large text.
+  const cut = {};
+  for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account']) {
+    await p.goto(`${BASE_URL}/#/${route}`);
+    await p.getByRole('heading', { level: 1 }).waitFor();
+    await p.waitForLoadState('networkidle');
+    await largeText(p);
+    const found = await spilled(p);
+    const [wide, screen] = await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    if (found.length || wide > screen) cut[route || 'overview'] = { found, wide };
+    await p.screenshot({ path: `${SHOTS}/admin-large-text-${route.replace('/', '-') || 'overview'}.png`, fullPage: true, animations: 'disabled' });
+    await largeText(p, false);
+  }
+  assert.deepEqual(cut, {}, 'cut off with large text');
   await p.context().close();
 }
 
