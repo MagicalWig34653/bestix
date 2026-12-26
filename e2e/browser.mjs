@@ -66,7 +66,8 @@ const spilled = (page) =>
       range.selectNodeContents(node);
       const lines = [...range.getClientRects()].filter((r) => r.width > 1);
       const outside = lines.some((r) => r.left < Math.max(0, frame?.left ?? 0) - 1 || r.right > Math.min(innerWidth, frame?.right ?? innerWidth) + 1);
-      const broken = !/\s/.test(text) && text.length <= 14 && new Set(lines.map((r) => Math.round(r.top))).size > 1;
+      // Where the text hyphenates, a word on two lines is set properly and not broken.
+      const broken = getComputedStyle(element).hyphens !== 'auto' && !/\s/.test(text) && text.length <= 14 && new Set(lines.map((r) => Math.round(r.top))).size > 1;
       if (outside || broken) out.push(text);
     }
     return out;
