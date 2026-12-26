@@ -45,7 +45,11 @@ const shot = async (page, name) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
 };
 
-const largeText = (page, on = true) => page.evaluate((size) => (document.documentElement.style.fontSize = size), on ? '200%' : '');
+async function largeText(page, on = true) {
+  await page.evaluate((size) => (document.documentElement.style.fontSize = size), on ? '200%' : '');
+  // Buttons ease into their new size; measured only once they are there.
+  await page.waitForFunction(() => !document.getAnimations().some((a) => a instanceof CSSTransition));
+}
 
 /** Text that leaves the ticket half, button or card it stands on or the screen, and short words broken in two there. */
 const spilled = (page) =>
@@ -730,7 +734,7 @@ async function buy(view, scheme) {
   await shopShot(p, `shop-event-${suffix}`);
   if (view.name === 'mobile' && scheme === 'light') {
     // Text twice as large: the organizer keeps its name and the order bar leaves the page readable.
-    await p.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+    await largeText(p);
     const name = p.locator('header').getByText('Akademie Beispielstadt');
     assert.ok((await name.boundingBox())?.width >= 100, 'organizer name is gone');
     assert.ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'organizer name is cut off');
@@ -749,8 +753,6 @@ async function buy(view, scheme) {
     );
     assert.ok(covered <= view.viewport.height / 3, `header and order bar cover ${covered}px`);
     await readableLarge(p, 'shop-event-large-text-mobile-light');
-    await largeText(p);
-    await p.evaluate(() => (document.documentElement.style.fontSize = ''));
   }
   await p.getByRole('button', { name: 'Weiter' }).click();
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
