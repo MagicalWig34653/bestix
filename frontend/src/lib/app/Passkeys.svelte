@@ -58,7 +58,7 @@
                 </div>
                 <Button
                   variant="outline"
-                  class="min-h-11"
+                  class="min-h-11 text-destructive"
                   aria-label="Passkey „{passkey.name}“ entfernen"
                   onclick={() => {
                     target = passkey;

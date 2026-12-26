@@ -21,6 +21,8 @@
   let url = $state('');
   let warnings = $state<string[]>([]);
   let loaded = false;
+  /** The values as last read or saved. */
+  let kept = '';
   let savedDomain = $state('');
   let error = $state('');
   let checking = $state(false);
@@ -32,6 +34,7 @@
     url = view.shop_url;
     warnings = view.warnings;
     loaded = true;
+    kept = JSON.stringify(values);
     savedDomain = view.shop_domain;
     return true;
   }
@@ -41,6 +44,16 @@
   export function changes() {
     findings = [];
     return loaded ? { ...values } : undefined;
+  }
+
+  /** Whether something typed here is not stored yet. */
+  export function dirty() {
+    return loaded && JSON.stringify(values) !== kept;
+  }
+
+  /** What was sent is stored now. */
+  export function keep(sent: Record<Name, string> | undefined) {
+    if (sent) kept = JSON.stringify(sent);
   }
 
   /** Shows what is stored now. */

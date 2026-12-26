@@ -131,12 +131,12 @@
             <p class="m-0 font-semibold break-words">{event.name}</p>
             <p class="m-0 text-sm text-muted-foreground">{formatStart(event.starts_at)} · {event.location}</p>
             {#each selected(event) as t (t.id)}
-              <div class="flex justify-between gap-3 border-t pt-2">
+              <div class="flex flex-wrap justify-between gap-x-3 border-t pt-2">
                 <span class="min-w-0 break-words">{t.quantity} × {t.name}</span>
                 <span class="whitespace-nowrap tabular-nums">{formatPrice(t.price_cents * t.quantity)}</span>
               </div>
             {/each}
-            <div class="flex justify-between gap-3 border-t pt-2 text-lg font-bold">
+            <div class="flex flex-wrap justify-between gap-x-3 border-t pt-2 text-lg font-bold">
               <span>Gesamt</span>
               <span class="tabular-nums">{formatPrice(total(event))}</span>
             </div>
@@ -148,7 +148,7 @@
       </div>
       <div class="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-2">
         {#if failed}<Notice kind="error" title="Noch nicht bestellt">{failed}</Notice>{/if}
-        <Button type="submit" class="min-h-12 w-full rounded-full text-base" disabled={busy} {busy} failed={!!failed}>
+        <Button type="submit" class="min-h-12 w-full text-base" disabled={busy} {busy} failed={!!failed}>
           {busy ? 'Wird geprüft …' : total(event) > 0 ? 'Zahlungspflichtig bestellen' : 'Verbindlich anmelden'}
         </Button>
       </div>

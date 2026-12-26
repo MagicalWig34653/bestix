@@ -187,13 +187,13 @@ Drucker beim Laden, wandernde Menü-Markierung, Knopf-Perforation, Fenster, Meld
 Auswahlliste, Karte auflegen und das Zeichen für Hell/Dunkel.
 
 ## 2026-12-24 · Deploy zusätzlich mit Docker Swarm nach Todolinos Vorlage
-Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Lino gibt für alle Server-Projekte
-Todolinos `deploy`-Ordner vor (Karte F6B7A3E9). `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
+Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Der Auftraggeber gibt für alle
+Server-Projekte Todolinos `deploy`-Ordner vor. `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
 von Turaco) und auf Bestix angepasst: externe MariaDB ohne TLS, Secrets `db_password` und `data_key`. Der
 Compose-Weg für einen Server bleibt, damit bestehende Installationen weiterlaufen. OAuth ist nicht Teil davon.
 
 ## 2026-12-24 · Image-Tags `sha-<Commit>`, `latest` und Releases
-Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
+Vorgegebenes Tag-Schema: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
 `:1.2`. `deploy/compose/update.sh` nimmt `sha-…` und für ältere Images den Commit allein.
 
 ## 2026-12-24 · Begründete Abweichungen von der Prüfung
@@ -257,8 +257,14 @@ Speichern still weggefallen.
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
 
+## 2026-12-22 · Pflegeberichte gehören an die Karte, nicht ins Repo
+Das Repo ist öffentlich; Befunde, offene Punkte und Grenzen einer Pflegerunde sind Arbeitsstand. Was bleiben
+soll (eine Entscheidung, eine Anleitung), kommt in die passende Datei unter `docs/`.
+`tests/repository.rs` hält den Ordner `docs/pflege` draußen. Die Git-Historie bleibt, wie sie ist: Der alte Bericht
+enthält keine Zugänge, Kundendaten oder Pfade (geprüft am 2026-12-25).
+
 ## 2026-12-25 · OAuth für Assistenten, dazu weiter Schlüssel
-Löst „noch ohne OAuth“ vom 2026-12-21 ab: Linos Server-Regelwerk verlangt es, und Konnektoren ohne festen
+Löst „noch ohne OAuth“ vom 2026-12-21 ab: Die Server-Vorgaben verlangen es, und Konnektoren ohne festen
 Schlüssel kommen sonst nicht an den MCP-Zugang. OAuth 2.1 im Dienst selbst (`src/oauth.rs`, kein zweiter Server):
 Clients melden sich selbst an (RFC 7591), nur öffentliche Clients mit PKCE (S256), Rückadresse https oder der
 eigene Rechner, Zugriffstoken eine Stunde, Erneuerungstoken wechselt bei jeder Nutzung (90 Tage ohne Nutzung
@@ -268,3 +274,48 @@ in der Oberfläche (wie ein neuer Schlüssel): Ein Assistent soll sich nicht sel
 Datenbank ist die Verbindung zusätzlich eine Zeile in `api_tokens` mit einem Hash, zu dem es keinen Schlüssel
 gibt, damit nach einem Rückweg auf das ältere Programm kein abgelaufenes Token gilt. Die Anmeldung eines Clients
 zählt gegen die Anmeldebremse der Adresse.
+
+## 2026-12-25 · Regeln aus der HIG-Prüfung der Oberfläche
+Gesperrte Felder bleiben voll lesbar (eigene Fläche statt Ausbleichen), das Kreuz eines Fensters ist auf Touch
+44×44 groß, Löschen und Entziehen in Listen stehen in der Warnfarbe. Fehlt einem Feld etwas (Preis, Plätze,
+Höchstmenge), wird es markiert und bekommt den Fokus. Die Beschriftungen der unteren Leiste wachsen mit großer
+Schrift nur so weit, dass sie sich nicht überlappen (wie in den Leisten der Betriebssysteme); alle anderen Texte
+wachsen weiter mit.
+
+## 2026-12-25 · Neuer Passwort-Link beendet auch Zugänge für Assistenten
+Wer den Link einlöst, fängt sauber an: Sitzungen, Passkeys, Zugangsschlüssel, Assistenten-Anmeldungen und noch
+nicht eingelöste OAuth-Zustimmungen sind weg. Das steht auf der Seite
+zum Festlegen des Passworts und unter „Assistent“. Einen neuen Zugangsschlüssel gibt es wie einen Passkey nur mit
+dem eigenen Passwort.
+
+## 2026-12-25 · Bestellungen je Adresse: erst eintragen, dann zählen
+Wie bei der Anmeldebremse, damit die Grenze auch bei gleichzeitigen Bestellungen und mehreren Replicas gilt. Eine
+abgelehnte Bestellung wird wieder ausgetragen und zählt nicht. Treffen mehrere genau an der Grenze zusammen, können
+alle abgelehnt werden, obwohl noch eine Platz hätte; ein neuer Versuch geht dann.
+
+## 2026-12-25 · Rechnung: nicht druckbare Zeichen werden ein Kästchen
+PDF/A erlaubt keine Zeichen, die der Schrift fehlen (Emoji, chinesische und arabische Schrift). Im lesbaren Teil
+steht dafür „□“, die XML-Daten in der Rechnung behalten das Original. Nicht abgelehnt wird die Eingabe, weil Namen
+von Menschen gültig sind und schon gespeicherte Rechnungen sich sonst weiter nicht laden ließen. Welche Zeichen die
+Schrift hat, liest `skrifa`, das die PDF-Bibliothek ohnehin mitbringt.
+
+## 2026-12-25 · Swarm: neuester Stand ist `latest`, fester Stand in `.env`, Rückweg mit `--rollback`
+`update.sh` und `setup.sh` folgen `latest` (die Vorlage nutzt `edge`, das Bestix nicht veröffentlicht) und schreiben
+den passenden `sha-`Stand. Ohne ermittelbaren Stand bricht die Einrichtung mit Grund ab, statt `latest` einzutragen,
+damit der Stand davor immer bekannt ist (`BESTIX_PREVIOUS_TAG`, `update.sh --rollback`).
+
+## 2026-12-25 · Seite „Assistent“: Adresse kopieren ist der Hauptweg
+Der Hauptknopf kopiert die Adresse; „Schlüssel erstellen“ steht nachgeordnet beim Hinweis für Assistenten ohne
+Anmeldung (ein Knopf je Weg).
+
+## 2026-12-25 · Ungespeicherte Veranstaltung: erst fragen, Leisten wachsen begrenzt
+Wer das Formular einer Veranstaltung mit ungespeicherten Eingaben verlässt (Link, Zurück, Wechsel des
+Veranstalters, Schließen des Tabs), wird gefragt; ohne Änderung kommt keine Frage. Grund: Die Abnahme fand den
+stillen Verlust, die Apple-Richtlinien verlangen die Rückfrage. Kopf- und Bestell-Leiste im Shop und der Name im
+Kopf der Verwaltung wachsen wie die untere Leiste nur begrenzt mit großer Schrift; Inhalte wachsen voll mit.
+
+## 2026-12-26 · Große Schrift: nichts wird abgeschnitten, Kopf und Bestell-Leiste wachsen mit
+Ersetzt für den Shop die Begrenzung vom 25.12.: Kopf und Bestell-Leiste wachsen mit der Schrift. Werden sie dabei
+zu hoch (Kopf über ein Sechstel, Leiste über ein Viertel des Bildschirms), bleiben sie nicht mehr stehen, sondern
+rollen mit der Seite. Reicht die Breite einer Karte für die Schriftgröße nicht, rückt der Abschnitt unter die
+Abreißlinie. Die Rückfrage vor dem Verwerfen gilt auch für die Einstellungen.

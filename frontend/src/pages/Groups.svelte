@@ -72,17 +72,17 @@
                   <h2 class="m-0 text-base font-semibold break-words">{group.name}</h2>
                   <p class="m-0 text-sm text-muted-foreground">
                     {members(group.members)}{#if group.organizer_name}
-                      · nur bei {group.organizer_name}{/if}
+                      {' '}· nur bei {group.organizer_name}{/if}
                   </p>
                   <p class="m-0 text-sm text-muted-foreground">
                     {data.rights.filter((r) => group.rights.includes(r.id)).map((r) => r.label).join(', ') || 'Keine besonderen Rechte'}
                   </p>
                 </div>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
                   <Button variant="outline" class="min-h-11" onclick={() => edit(group)}>Bearbeiten</Button>
                   <Button
                     variant="outline"
-                    class="min-h-11"
+                    class="min-h-11 text-destructive"
                     onclick={() => {
                       target = group;
                       deleteOpen = true;

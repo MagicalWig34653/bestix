@@ -56,8 +56,13 @@
     link = (await api<{ link: string }>(`/users/${target!.id}/password-link`, 'POST')).link;
   }
 
+  // Every organizer brings groups of the same names; then the name alone does not say which one is meant.
+  const groupLabel = (group: Group, groups: Group[]) =>
+    group.organizer_name && groups.some((g) => g.id !== group.id && g.name === group.name)
+      ? `${group.name} (${group.organizer_name})`
+      : group.name;
   const groupNames = (user: User, groups: Group[]) =>
-    groups.filter((g) => user.group_ids.includes(g.id)).map((g) => g.name).join(', ') || 'Keine Gruppe';
+    groups.filter((g) => user.group_ids.includes(g.id)).map((g) => groupLabel(g, groups)).join(', ') || 'Keine Gruppe';
 </script>
 
 <Page title="Personen" intro="Wer sich anmelden darf. Rechte kommen über Gruppen.">
@@ -95,7 +100,7 @@
                     {/if}
                     <Button
                       variant="outline"
-                      class="min-h-11"
+                      class="min-h-11 text-destructive"
                       onclick={() => {
                         target = user;
                         deleteOpen = true;
@@ -127,7 +132,7 @@
                 checked={groupIds.includes(group.id)}
                 onCheckedChange={(on) => (groupIds = on ? [...groupIds, group.id] : groupIds.filter((g) => g !== group.id))}
               />
-              <Label for="group-{group.id}">{group.name}</Label>
+              <Label for="group-{group.id}">{groupLabel(group, data.groups)}</Label>
             </div>
           {/each}
         </fieldset>
