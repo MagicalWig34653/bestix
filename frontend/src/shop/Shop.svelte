@@ -45,7 +45,7 @@
       <div class="overflow-x-clip">
       <header bind:clientHeight={header} class="glass z-20 rounded-none border-x-0 border-t-0 {header > screen / 6 ? 'relative' : 'sticky top-0'}">
         <div class="mx-auto flex max-w-5xl items-center flex-wrap justify-between gap-x-3 px-4 py-2">
-          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 items-center gap-2 text-base font-semibold text-foreground no-underline">
+          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 flex-1 basis-40 items-center gap-2 text-base font-semibold text-foreground no-underline">
             <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden="true">
               {front.organizer.name.slice(0, 1)}
             </span>

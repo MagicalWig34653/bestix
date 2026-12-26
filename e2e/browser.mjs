@@ -738,6 +738,8 @@ async function buy(view, scheme) {
   await p.emulateMedia({ reducedMotion: null });
   assert.equal(await p.locator('[aria-current="step"]').innerText(), 'Karten');
   await shopShot(p, `shop-event-${suffix}`);
+  // At the usual text size the header is one line: name and way back side by side.
+  assert.ok((await p.locator('header').boundingBox()).height <= 72, 'shop header takes two lines');
   if (view.name === 'mobile' && scheme === 'light') {
     // Text twice as large: the organizer keeps its name and the order bar leaves the page readable.
     await largeText(p);
