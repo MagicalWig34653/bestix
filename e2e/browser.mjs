@@ -248,6 +248,7 @@ for (const route of ['events', 'events/new', 'events/1', 'mails', 'groups', 'set
   await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();
+  if (route === 'mails') await shot(guest, 'mails-no-rights-mobile-light');
 }
 await shot(guest, 'no-rights-mobile-light');
 await guest.emulateMedia({ colorScheme: 'dark' });
@@ -781,6 +782,10 @@ await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, sho
   await page.getByRole('button', { name: 'Nachricht an alle' }).click();
   await page.getByRole('button', { name: 'Jetzt senden' }).click();
   await page.getByRole('dialog').getByText('Die Nachricht braucht 1 bis 2000 Zeichen.').waitFor();
+  await shot(page, 'message-dialog-empty-error-desktop-light');
+  await page.getByRole('button', { name: 'Abbrechen' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Nachricht an alle' }).click();
   await page.getByLabel('Worum geht es?').selectOption('called_off');
   await page.getByRole('dialog').getByText('der Shop verkauft weiter').waitFor();
   await page.getByLabel('Worum geht es?').selectOption('changed');
@@ -796,6 +801,51 @@ await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, sho
   await shot(page, 'message-sent-desktop-light');
   const changed = await mails.find((m) => m.subject.startsWith('Änderung'), before);
   assert.match(changed.text, /eine halbe Stunde später/);
+  const event = page.url();
+
+  // The other states of both places: loading, a failed load, no mail server, nobody to write to.
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const p = await open(view, scheme);
+      await p.goto(BASE_URL);
+      await signIn(p);
+      const suffix = `${view.name}-${scheme}`;
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      await p.route('**/api/organizers/*/mails', async (r) => {
+        await held;
+        const answer = await r.fetch();
+        await r.fulfill({ response: answer, json: { ...(await answer.json()), configured: false, failed: 2 } });
+      });
+      await go(p, view, 'Mails');
+      await p.locator('main [data-slot="skeleton"]').first().waitFor();
+      await shot(p, `mails-loading-${suffix}`);
+      release();
+      await p.getByText('Es werden noch keine Mails verschickt').waitFor();
+      await p.getByText('2 Mails ließen sich').waitFor();
+      await shot(p, `mails-no-server-${suffix}`);
+      await p.unroute('**/api/organizers/*/mails');
+      await p.route('**/api/organizers/*/mails', (r) => r.abort());
+      await p.reload();
+      await p.getByText('Keine Verbindung zum Server').waitFor();
+      await shot(p, `mails-load-error-${suffix}`);
+      await p.unroute('**/api/organizers/*/mails');
+      for (const [name, info, text] of [
+        ['empty', { configured: true, recipients: 0 }, 'Noch hat niemand bestellt.'],
+        ['no-server', { configured: false, recipients: 3 }, 'kein Mailversand eingerichtet'],
+        ['ready', null, 'mit reservierten oder bezahlten Plätzen'],
+      ]) {
+        if (info) await p.route('**/api/events/*/mails', (r) => r.fulfill({ json: info }));
+        await p.goto(event);
+        await p.reload();
+        await p.getByText(text).waitFor();
+        assert.equal(await p.getByRole('button', { name: 'Nachricht an alle' }).isDisabled(), info !== null);
+        await shot(p, `participants-${name}-${suffix}`);
+        await p.unroute('**/api/events/*/mails');
+      }
+      await p.context().close();
+    }
+  }
 }
 
 // Past events: below the coming ones, marked as over, no longer shown as on sale.

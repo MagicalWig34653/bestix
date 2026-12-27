@@ -2370,6 +2370,7 @@ async fn a_buyer_gets_the_order_with_invoice_and_link_in_the_organizers_wording(
     body["street"] = json!("Musterstraße 4");
     body["postal_code"] = json!("12345");
     body["city"] = json!("Beispielstadt");
+    body["company"] = json!("Praxis Beispiel");
     let (status, placed) = order(&s, body).await;
     assert_eq!(status, 201, "{placed}");
     let mail = server.mail(1).await;
@@ -2381,7 +2382,7 @@ async fn a_buyer_gets_the_order_with_invoice_and_link_in_the_organizers_wording(
         "Hallo Robin Beispiel,",
         "2 × Teilnahmekarte",
         "258,00 €",
-        "IBAN: DE02120300000000202051",
+        "IBAN: DE02 1203 0000 0000 2020 51",
         &format!("/order/{}", placed["token"].as_str().unwrap()),
     ] {
         assert!(mail.text.contains(part), "{part}: {}", mail.text);
