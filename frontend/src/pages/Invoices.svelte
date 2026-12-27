@@ -41,7 +41,7 @@
                   <div class="min-w-0 flex-1 basis-56">
                     <p class="m-0 font-semibold break-words">{invoice.number} · {invoice.buyer_name}</p>
                     <p class="m-0 text-sm text-muted-foreground break-words">
-                      {#if invoice.kind === 'cancellation'}Storno zu {invoice.cancels} · {/if}{formatDay(invoice.issued_at)} · {invoice.event}
+                      {invoice.kind === 'cancellation' ? `Storno zu ${invoice.cancels} · ` : ''}{formatDay(invoice.issued_at)} · {invoice.event}
                     </p>
                   </div>
                   <b class="whitespace-nowrap tabular-nums">{formatMoney(invoice.total_cents)}</b>
