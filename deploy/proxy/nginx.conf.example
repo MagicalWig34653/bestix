@@ -1,5 +1,6 @@
 # Example for the TLS proxy of the server (nginx). Adjust address and certificate paths; none of yours belong in git.
-# Bestix listens on the server only: 127.0.0.1:8080 (BESTIX_PORT). A proxy in a private network is trusted as it is;
+# With Docker Compose Bestix listens on the server only: 127.0.0.1:8080 (BESTIX_PORT). With Docker Swarm the port
+# is published on every node; a proxy on another machine names a node in `upstream` instead of 127.0.0.1. A proxy in a private network is trusted as it is;
 # one with a public address goes into BESTIX_TRUSTED_PROXIES, otherwise every login counts as coming from the proxy.
 # Structure follows newsletter-rs (MIT, see NOTICE).
 
@@ -34,8 +35,8 @@ server {
     proxy_set_header   X-Forwarded-Proto $scheme;
     proxy_read_timeout 60s;
 
-    # Only the paths that check a password or a one time link.
-    location ~ ^/api/(login|password-link/(check|use))$ {
+    # Only the paths that check a password or a one time link, or register an assistant.
+    location ~ ^/(api/(login|password-link/(check|use))|oauth/register)$ {
         limit_req        zone=bestix_login burst=10 nodelay;
         limit_req_status 429;
         proxy_pass       http://bestix;

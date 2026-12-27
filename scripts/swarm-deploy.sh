@@ -13,7 +13,7 @@ if [[ -n "${BESTIX_DEPLOY_LOCK_TOKEN:-}" ]]; then
     echo "Deploy-Sperre $lock gehört nicht diesem Lauf (Übergabe von update.sh fehlgeschlagen); nichts geändert." >&2
     exit 2
   fi
-elif ! lock_acquire swarm-deploy.sh "${BESTIX_IMAGE_TAG:-edge}"; then
+elif ! lock_acquire swarm-deploy.sh "${BESTIX_IMAGE_TAG:-latest}"; then
   if lock_read; then lock_report "" >&2; else echo "Deploy-Sperre $lock konnte nicht angelegt werden: $LOCK_ERR" >&2; fi
   exit 1
 fi
@@ -44,7 +44,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # The migration runs with the app image (`bestix migrate`). MIGRATE_IMAGE overrides it (smoke test),
 # extra stack files are passed as space separated STACK_EXTRA_FILES.
-image=${MIGRATE_IMAGE:-ghcr.io/magicalwig34653/bestix:${BESTIX_IMAGE_TAG:-edge}}
+image=${MIGRATE_IMAGE:-ghcr.io/magicalwig34653/bestix:${BESTIX_IMAGE_TAG:-latest}}
 compose_args=(-c stack.yaml)
 # Optional placement (PLACEMENT_CONSTRAINTS, PLACEMENT_PREFERENCES, EXCLUDE_LABEL): see placement.sh.
 # shellcheck source=../deploy/swarm/placement.sh

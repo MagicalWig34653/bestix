@@ -83,6 +83,8 @@ export interface Token {
   name: string;
   created_at: string;
   last_used_at: string | null;
+  /** Connected by signing in, not with a copied key. */
+  connection: boolean;
 }
 
 export interface Organizer {

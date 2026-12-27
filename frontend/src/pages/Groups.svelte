@@ -12,8 +12,10 @@
 
   const load = async () => {
     organizers = await api<{ id: number; name: string }[]>('/organizers/all');
-    return { groups: await api<Group[]>('/groups'), rights: await api<Right[]>('/rights') };
+    known = await api<Right[]>('/rights');
+    return { groups: await api<Group[]>('/groups'), rights: known };
   };
+  let known: Right[] = [];
   let organizers = $state<{ id: number; name: string }[]>([]);
   // 0: applies everywhere.
   let scope = $state(0);
@@ -35,12 +37,10 @@
     formOpen = true;
   }
 
-  const ORGANIZER_RIGHTS = ['events.view', 'events.manage', 'orders.view', 'payments.manage'];
-
   async function save() {
     await api(editing ? `/groups/${editing.id}` : '/groups', editing ? 'PUT' : 'POST', {
       name,
-      rights: scope ? rights.filter((r) => ORGANIZER_RIGHTS.includes(r)) : rights,
+      rights: scope ? rights.filter((r) => known.some((k) => k.id === r && k.organizer)) : rights,
       organizer_id: scope || null,
     });
     await refresh();
@@ -72,17 +72,17 @@
                   <h2 class="m-0 text-base font-semibold break-words">{group.name}</h2>
                   <p class="m-0 text-sm text-muted-foreground">
                     {members(group.members)}{#if group.organizer_name}
-                      · nur bei {group.organizer_name}{/if}
+                      {' '}· nur bei {group.organizer_name}{/if}
                   </p>
                   <p class="m-0 text-sm text-muted-foreground">
                     {data.rights.filter((r) => group.rights.includes(r.id)).map((r) => r.label).join(', ') || 'Keine besonderen Rechte'}
                   </p>
                 </div>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
                   <Button variant="outline" class="min-h-11" onclick={() => edit(group)}>Bearbeiten</Button>
                   <Button
                     variant="outline"
-                    class="min-h-11"
+                    class="min-h-11 text-destructive"
                     onclick={() => {
                       target = group;
                       deleteOpen = true;

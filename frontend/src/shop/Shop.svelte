@@ -20,13 +20,21 @@
 
   const load = () => api<Front>(`/shop?organizer=${organizerId}`);
 
+  // With large text the header would cover too much of the screen; then it scrolls away with the page.
+  let screen = $state(0);
+  let header = $state(0);
+
   $effect(() => {
     void path;
     window.scrollTo(0, 0);
   });
 </script>
 
+<svelte:window bind:innerHeight={screen} />
+
 {#key organizerId}
+  <!-- A load error stands alone on the page; it keeps the distance the header and main give everything else. -->
+  <div class="has-[>[data-notice]]:mx-auto has-[>[data-notice]]:max-w-xl has-[>[data-notice]]:p-4">
   <Load {load}>
     {#snippet shape()}
       <div class="event-tickets mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pt-16">
@@ -35,16 +43,16 @@
     {/snippet}
     {#snippet children(front)}
       <div class="overflow-x-clip">
-      <header class="glass sticky top-0 z-20 rounded-none border-x-0 border-t-0">
-        <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2">
-          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 items-center gap-2 font-semibold text-foreground no-underline">
+      <header bind:clientHeight={header} class="glass z-20 rounded-none border-x-0 border-t-0 {header > screen / 6 ? 'relative' : 'sticky top-0'}">
+        <div class="mx-auto flex max-w-5xl items-center flex-wrap justify-between gap-x-3 px-4 py-2">
+          <a href="#{base || '/'}" class="flex min-h-11 min-w-0 flex-1 basis-40 items-center gap-2 text-base font-semibold text-foreground no-underline">
             <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden="true">
               {front.organizer.name.slice(0, 1)}
             </span>
-            <span class="line-clamp-2 min-w-0 leading-tight break-words">{front.organizer.name}</span>
+            <span class="min-w-0 leading-tight break-words">{front.organizer.name}</span>
           </a>
           {#if path !== '/'}
-            <a href="#{base || '/'}" class="inline-flex min-h-11 shrink-0 items-center text-sm font-medium text-ink">Alle Veranstaltungen</a>
+            <a href="#{base || '/'}" class="inline-flex min-h-11 items-center text-sm font-medium text-ink">Alle Veranstaltungen</a>
           {/if}
         </div>
       </header>
@@ -72,4 +80,5 @@
       </div>
     {/snippet}
   </Load>
+  </div>
 {/key}

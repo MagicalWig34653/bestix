@@ -8,6 +8,7 @@
   import Load from '$lib/app/Load.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
   import ShopSettings from './ShopSettings.svelte';
 
   let name = $state('');
@@ -17,11 +18,17 @@
   let stale = $state('');
   let error = $state('');
   let shops = $state<Record<number, ReturnType<typeof ShopSettings>>>({});
+  /** The general fields as last read or saved. */
+  let kept = '';
+  const general = (system: string, names: { name: string }[]) => JSON.stringify([system, names.map((o) => o.name)]);
+  const dirty = () =>
+    kept !== '' && (general(name, organizers) !== kept || organizers.some((o) => shops[o.id]?.dirty()));
   const load = async () => {
     const settings = await api<{ app_name: string }>('/settings');
     name = settings.app_name;
     organizers = await api<{ id: number; name: string }[]>('/organizers/all').catch(() => app.me?.organizers ?? []);
     organizers = organizers.map((o) => ({ id: o.id, name: o.name }));
+    kept = general(name, organizers);
     return settings;
   };
 
@@ -55,10 +62,13 @@
     busy = true;
     try {
       // One request: everything is saved, or nothing.
-      await api('/settings', 'PUT', {
+      const sent = {
         app_name: name,
         organizers: organizers.map((o) => ({ id: o.id, name: o.name, shop: shops[o.id]?.changes() })),
-      });
+      };
+      await api('/settings', 'PUT', sent);
+      for (const o of sent.organizers) shops[o.id]?.keep(o.shop);
+      kept = general(sent.app_name.trim(), sent.organizers);
       // Saved from here on: a failed re-read is no failed save.
       try {
         for (const o of organizers) await shops[o.id]?.reload();
@@ -86,6 +96,8 @@
     }
   }
 </script>
+
+<Unsaved {dirty} />
 
 <Page title="Einstellungen">
   <Load {load} rows={1}>

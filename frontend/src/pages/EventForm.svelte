@@ -11,6 +11,7 @@
   import Notice from '$lib/app/Notice.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
 
   import { nextDesign, PAPERS, PUNCHES, type Paper, type Shape } from '$lib/ticket/design';
   import Punch from '$lib/ticket/Punch.svelte';
@@ -82,11 +83,18 @@
   }
 
   const editable = $derived(status === 'draft' && app.may('events.manage'));
+
+  // What the inputs were when last read or saved; anything else would be lost on leaving.
+  let kept = '';
+  const inputs = () =>
+    JSON.stringify([name, startsAt, location_, paper, punch, most, endsAt, address, summary, description,
+      rows.map((r) => [r.name, r.price, r.places, r.note])]);
   const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
 
   async function load() {
     if (id === null) {
       ({ paper, punch } = nextDesign((await api<EventSummary[]>(`/events?organizer=${app.organizer!.id}`)).length));
+      kept = inputs();
       return true;
     }
     const event = await api<EventDetail>(`/events/${id}`);
@@ -105,6 +113,7 @@
     rows = event.ticket_types.map((t) =>
       row(t.name, (t.price_cents / 100).toFixed(2).replace('.', ',').replace(',00', ''), t.capacity?.toString() ?? '', t.description),
     );
+    kept = inputs();
     // An event that is over sells nothing, so nothing is missing for its shop.
     if (status === 'published' && !past) warnings = await shopWarnings(event.ticket_types.some((t) => t.price_cents > 0));
     return true;
@@ -113,16 +122,31 @@
   const shopWarnings = async (paid: boolean) =>
     (await api<{ warnings: string[] }>(`/organizers/${app.organizer!.id}/publish-warnings?paid=${paid}`)).warnings;
 
+  // The field that is still missing something, and what it needs.
+  let invalid = $state<{ id: string; text: string }>();
+  const problem = (id: string) => (invalid?.id === id ? invalid.text : '');
+  function missing(id: string, text: string) {
+    invalid = { id, text };
+    return new Error(text);
+  }
+  async function showInvalid() {
+    await tick();
+    const input = invalid && document.getElementById(invalid.id);
+    input?.closest('details')?.setAttribute('open', '');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'center' });
+  }
+
   /** What is sent, or the sentence that says what is missing. */
   function body() {
     const ticket_types = rows.map((r) => {
       const price_cents = parsePrice(r.price);
-      if (price_cents === null) throw new Error('Bitte geben Sie jeder Kartenart einen Preis, z. B. 129 oder 129,50.');
+      if (price_cents === null) throw missing(`ticket-${r.key}-price`, 'Bitte geben Sie jeder Kartenart einen Preis, z. B. 129 oder 129,50.');
       const places = r.places.trim();
-      if (places && !/^\d{1,6}$/.test(places)) throw new Error('Bitte geben Sie die Plätze als ganze Zahl an.');
+      if (places && !/^\d{1,6}$/.test(places)) throw missing(`ticket-${r.key}-places`, 'Bitte geben Sie die Plätze als ganze Zahl an.');
       return { name: r.name, price_cents, capacity: places ? Number(places) : null, description: r.note };
     });
-    if (!/^\d{1,3}$/.test(most.trim())) throw new Error('Bitte geben Sie die Höchstmenge als ganze Zahl an.');
+    if (!/^\d{1,3}$/.test(most.trim())) throw missing('event-most', 'Bitte geben Sie die Höchstmenge als ganze Zahl an.');
     const max_per_order = Number(most);
     return {
       organizer_id: app.organizer!.id,
@@ -141,15 +165,17 @@
   }
 
   async function save() {
+    const sent = inputs();
     if (saved === null) saved = (await api<{ id: number }>('/events', 'POST', body())).id;
     else await api(`/events/${saved}`, 'PUT', body());
+    kept = sent;
   }
 
   async function saveDraft() {
     if (busy) return;
     busy = true;
     error = message = '';
-    rejected = undefined;
+    rejected = invalid = undefined;
     try {
       await save();
       message = 'Als Entwurf gespeichert.';
@@ -157,7 +183,10 @@
       past = await api<EventDetail>(`/events/${saved}`).then((e) => e.past, () => past);
     } catch (e) {
       if (reject(e, 'Nicht gespeichert.')) await showRejected();
-      else error = (e as Error).message;
+      else {
+        error = (e as Error).message;
+        await showInvalid();
+      }
     } finally {
       busy = false;
     }
@@ -192,16 +221,19 @@
 
   async function askPublish() {
     error = message = '';
-    rejected = undefined;
+    rejected = invalid = undefined;
     try {
       const { ticket_types } = body();
       warnings = await shopWarnings(ticket_types.some((t) => t.price_cents > 0));
       confirmOpen = true;
     } catch (e) {
       error = (e as Error).message;
+      await showInvalid();
     }
   }
 </script>
+
+<Unsaved dirty={() => editable && kept !== '' && inputs() !== kept} />
 
 <a href="#/events" class="mb-2 inline-flex min-h-11 items-center gap-2 font-medium text-ink no-underline">
   <ArrowLeft size={18} aria-hidden="true" />Alle Veranstaltungen
@@ -303,8 +335,8 @@
                 </div>
                 <div class="grid gap-4 sm:grid-cols-[2fr_1fr_1fr]">
                   <Field id="ticket-{ticket.key}-name" label="Bezeichnung" autocomplete="off" disabled={!editable} error={nameError(ticket)} bind:value={ticket.name} />
-                  <Field id="ticket-{ticket.key}-price" label="Preis in Euro" inputmode="decimal" autocomplete="off" disabled={!editable} bind:value={ticket.price} />
-                  <Field id="ticket-{ticket.key}-places" label="Plätze" inputmode="numeric" autocomplete="off" placeholder="ohne Grenze" disabled={!editable} bind:value={ticket.places} />
+                  <Field id="ticket-{ticket.key}-price" label="Preis in Euro" error={problem(`ticket-${ticket.key}-price`)} inputmode="decimal" autocomplete="off" disabled={!editable} bind:value={ticket.price} />
+                  <Field id="ticket-{ticket.key}-places" label="Plätze" error={problem(`ticket-${ticket.key}-places`)} inputmode="numeric" autocomplete="off" placeholder="ohne Grenze" disabled={!editable} bind:value={ticket.places} />
                 </div>
                 <Field id="ticket-{ticket.key}-note" label="Erklärung zur Kartenart" help="Freiwillig, zum Beispiel: In Ausbildung, mit Nachweis." autocomplete="off" disabled={!editable} bind:value={ticket.note} />
               </Card.Content>
@@ -325,9 +357,9 @@
               <div class="flex flex-col gap-1.5">
                 <Label for="event-description">Beschreibung</Label>
                 <textarea id="event-description" rows="4" maxlength="2000" disabled={!editable} bind:value={description}
-                  class="w-full min-w-0 rounded-lg border border-input bg-transparent px-3 py-2 text-base disabled:opacity-50 md:text-sm"></textarea>
+                  class="w-full min-w-0 rounded-lg border border-input bg-transparent px-3 py-2 text-base disabled:border-border disabled:bg-muted disabled:text-muted-foreground pointer-fine:md:text-sm"></textarea>
               </div>
-              <div class="grid gap-4 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field id="event-end" label="Ende" type="datetime-local" disabled={!editable} bind:value={endsAt} />
                 <Field id="event-address" label="Straße und Hausnummer des Orts" autocomplete="off" disabled={!editable} bind:value={address} />
               </div>
@@ -336,7 +368,7 @@
           <details class="rounded-xl border bg-card px-4">
             <summary class="min-h-11 cursor-pointer py-2 font-medium">Weitere Einstellungen</summary>
             <div class="pb-4">
-              <Field id="event-most" label="Höchstmenge je Bestellung" inputmode="numeric" autocomplete="off" disabled={!editable} bind:value={most} />
+              <Field id="event-most" label="Höchstmenge je Bestellung" error={problem('event-most')} inputmode="numeric" autocomplete="off" disabled={!editable} bind:value={most} />
             </div>
           </details>
           {#if editable}

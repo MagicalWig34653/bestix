@@ -195,3 +195,77 @@ fn a_data_key_is_created_once_and_then_kept() {
     assert_eq!(run(), first);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A registry as the image workflow leaves it (`latest` and `sha-<commit>`), served by a fake `curl`.
+const FAKE_REGISTRY: &str = r#"#!/bin/sh
+url=""; head=0
+for a in "$@"; do case "$a" in -*I*) head=1 ;; https://*) url="$a" ;; esac; done
+[ -z "$REGISTRY_DOWN" ] || { echo "curl: (6) Could not resolve host: ghcr.io" >&2; exit 6; }
+case "$url" in
+  *token*) echo '{"token":"t"}' ;;
+  */manifests/latest|*/manifests/sha-abc1234)
+    if [ $head = 1 ]; then printf 'docker-content-digest: sha256:1111\r\n'; else echo '{"config":{"digest":"sha256:2222"}}'; fi ;;
+  */blobs/*) echo '{"config":{"Labels":{"org.opencontainers.image.revision":"abc1234def"}}}' ;;
+  *) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
+esac
+"#;
+
+fn swarm_dry_run(name: &str, env_extra: &str, args: &[&str], down: bool) -> (bool, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch(name);
+    let curl = dir.join("curl");
+    std::fs::write(&curl, FAKE_REGISTRY).unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env_file = dir.join(".env");
+    std::fs::write(
+        &env_file,
+        format!("{ENV}DB_HOST=db.example.test\nDB_PORT=3306\nDB_NAME=bestix\nDB_USER=bestix\n{env_extra}"),
+    )
+    .unwrap();
+    let out = Command::new("bash")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/deploy/swarm/update.sh"
+        ))
+        .args(["--dry-run", "--env-file"])
+        .arg(&env_file)
+        .args(args)
+        .env(
+            "PATH",
+            format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("REGISTRY_DOWN", if down { "1" } else { "" })
+        .output()
+        .unwrap();
+    let text = [out.stdout, out.stderr].concat();
+    (out.status.success(), String::from_utf8(text).unwrap())
+}
+
+#[test]
+fn swarm_update_finds_the_newest_published_state_without_a_tag() {
+    let (ok, out) = swarm_dry_run("swarm-newest", "BESTIX_IMAGE_TAG=sha-0000001\n", &[], false);
+    assert!(ok, "{out}");
+    assert!(out.contains("bestix:sha-abc1234"), "{out}");
+}
+
+#[test]
+fn swarm_update_says_why_the_search_failed() {
+    let (ok, out) = swarm_dry_run("swarm-offline", "BESTIX_IMAGE_TAG=sha-0000001\n", &[], true);
+    assert!(!ok, "{out}");
+    assert!(out.contains("Could not resolve host"), "{out}");
+    assert!(out.contains("Fehler:") && out.contains("--tag"), "{out}");
+}
+
+#[test]
+fn swarm_rollback_goes_to_the_recorded_previous_state() {
+    let env = "BESTIX_IMAGE_TAG=sha-abc1234\nBESTIX_PREVIOUS_TAG=sha-0000001\n";
+    let (ok, out) = swarm_dry_run("swarm-rollback", env, &["--rollback"], false);
+    assert!(ok, "{out}");
+    assert!(out.contains("bestix:sha-0000001"), "{out}");
+    let env = "BESTIX_IMAGE_TAG=sha-abc1234\n";
+    let (ok, out) = swarm_dry_run("swarm-no-previous", env, &["--rollback"], false);
+    assert!(
+        !ok && out.contains("kein vorheriger Stand bekannt"),
+        "{out}"
+    );
+}

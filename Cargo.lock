@@ -226,10 +226,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "skrifa",
  "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "verification",
 ]
 
