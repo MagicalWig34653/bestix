@@ -747,10 +747,10 @@ async function checkPayments() {
   const region = (p, name) => p.getByRole('list', { name, exact: true }).getByRole('listitem');
   await go(page, desktop, 'Zahlungen');
   await region(page, 'Noch nicht bezahlt').first().waitFor();
-  const open = (await overview()).open;
-  const full = open.filter((o) => o.total_cents === 25800);
+  const reserved = (await overview()).open;
+  const full = reserved.filter((o) => o.total_cents === 25800);
   const [first, second] = full;
-  const other = open.find((o) => o.name === 'Kim Muster');
+  const other = reserved.find((o) => o.name === 'Kim Muster');
   const euro = (cents) => (cents / 100).toFixed(2).replace('.', ',');
   await shot(page, 'payments-open-desktop-light');
 

@@ -532,7 +532,8 @@ async fn take_in(
     .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {
-        // Dropping the transaction also takes back the tick.
+        // Also takes back the tick.
+        tx.rollback().await?;
         return Ok(None);
     }
     if let Some(order) = matched {
@@ -628,13 +629,14 @@ pub async fn assign(
     id: u64,
     target: &Target,
 ) -> Result<()> {
-    let mut c = orders::committed(db).await?;
-    let (organizer, cents) = booking_scope(&mut c, actor, id).await?;
+    // Looked up on its own connection: the first statement would use up "read committed" below.
+    let mut look = db.acquire().await?;
+    let (organizer, cents) = booking_scope(&mut look, actor, id).await?;
     let order = match (&target.order_id, &target.number) {
         (Some(order), _) => Some(*order),
         (None, Some(number)) => {
             let wanted = number.trim().to_lowercase();
-            candidates(&mut c, key, organizer)
+            candidates(&mut look, key, organizer)
                 .await?
                 .iter()
                 .find(|c| c.number.to_lowercase() == wanted)
@@ -644,6 +646,7 @@ pub async fn assign(
     };
     let unknown = || Error::Invalid("Zu dieser Rechnungsnummer gibt es keine Bestellung.");
     let order = order.ok_or_else(unknown)?;
+    let mut c = orders::committed(db).await?;
     let mut tx = sqlx::Connection::begin(&mut *c).await?;
     let (status, owner): (String, u64) =
         sqlx::query_as("SELECT status, organizer_id FROM orders WHERE id = ? FOR UPDATE")

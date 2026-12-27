@@ -140,6 +140,9 @@
     await refresh();
   }
 
+  // The number is taken at the click: `quick` clears the notice the button stands in.
+  const undo = (id: number) => quick(() => api(`/orders/${id}/unpaid`, 'POST'), 'Zurückgenommen, die Bestellung ist wieder offen.');
+
   // ---- Reminder ----
   let remindOpen = $state(false);
   let reminder = $state<{ to: string; subject: string; body: string } | null>(null);
@@ -296,8 +299,7 @@
     <Notice kind="success" class="mb-4">
       <p class="m-0">{done.text}</p>
       {#if done.undo}
-        {@const id = done.undo}
-        <Button variant="outline" class="mt-2 min-h-11" onclick={() => quick(() => api(`/orders/${id}/unpaid`, 'POST'), 'Zurückgenommen, die Bestellung ist wieder offen.')}>
+        <Button variant="outline" class="mt-2 min-h-11" onclick={() => undo(done!.undo!)}>
           Rückgängig
         </Button>
       {/if}
