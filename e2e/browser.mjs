@@ -147,7 +147,8 @@ await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
 
 // The sign-in of assistants is shown on a tablet as well.
-const SIGN_IN_VIEWS = VIEWS;
+// Tablet last: its dark run really takes the connection away.
+const SIGN_IN_VIEWS = [VIEWS[0], PHONE, VIEWS[1]];
 // The standard way to connect one is adding the address: the page's main button copies it, a key is the fallback.
 for (const view of SIGN_IN_VIEWS) {
   for (const scheme of ['light', 'dark']) {
