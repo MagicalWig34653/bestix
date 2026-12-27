@@ -998,6 +998,12 @@ async function checkPayments() {
   await shot(page, 'payments-assign-desktop-light');
   await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
   await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
+  // An assignment has a way back too.
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Die Zuordnung ist zurückgenommen.').waitFor();
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
 
   // By hand: the question names the consequence, then there is a way back.
   const row = region(page, 'Noch nicht bezahlt').filter({ hasText: second.number });
@@ -1010,6 +1016,27 @@ async function checkPayments() {
   await shot(page, 'payments-marked-desktop-light');
   await page.getByRole('button', { name: 'Rückgängig' }).click();
   await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await row.waitFor();
+
+  // Far down on a phone, the message and its way back are on screen at once, without scrolling.
+  await page.setViewportSize({ width: 390, height: 640 });
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).scrollIntoViewIfNeeded();
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: second.number }).waitFor();
+  const wayBack = page.getByRole('button', { name: 'Rückgängig' });
+  await wayBack.waitFor();
+  await page.waitForTimeout(400);
+  const place = await wayBack.boundingBox();
+  assert.ok(place.y >= 0 && place.y + place.height <= 640, `the way back is off screen: ${JSON.stringify(place)}`);
+  // Nothing lies over it, not the floating menu either.
+  await wayBack.click({ trial: true, timeout: 2000 });
+  await shot(page, 'payments-marked-mobile-light');
+  await wayBack.click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await page.getByRole('button', { name: 'Meldung schließen' }).click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor({ state: 'detached' });
+  await page.setViewportSize(VIEWS[0].viewport);
   await row.waitFor();
 
   await row.getByRole('button', { name: 'Erinnern' }).click();

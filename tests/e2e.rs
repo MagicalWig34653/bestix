@@ -3193,3 +3193,110 @@ async fn a_new_password_link_ends_oauth_connections_and_pending_consents() {
     let (status, v) = s.redeem(&client, &pending, VERIFIER).await;
     assert_eq!(status, 400, "{v}");
 }
+
+/// Uploads one booking and returns it as it waits for the person.
+async fn waiting(a: &Session, amount: &str, payer: &str, purpose: &str) -> Value {
+    let (status, v) = upload(a, &csv(&[(amount, payer, purpose)])).await;
+    assert_eq!(status, 200, "{v}");
+    overview(a).await["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["payer"] == payer && t["purpose"] == purpose)
+        .unwrap_or_else(|| panic!("{payer} is not waiting"))
+        .clone()
+}
+
+#[tokio::test]
+async fn only_a_booking_that_fits_nothing_counts_as_without_an_order() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+        ],
+    )
+    .await;
+    let [robin, kim] = [&orders[0], &orders[1]];
+    assert_eq!(act(&a, robin.0, "paid").await.0, 200);
+    assert_eq!(act(&a, kim.0, "cancel").await.0, 200);
+
+    // The name or the amount of an order that is no longer open still points somewhere.
+    for (amount, payer, purpose, order, state) in [
+        ("20,00", "Robin Beispiel", "Nachzahlung", robin, "bezahlt"),
+        ("258,00", "Verein Anders", "Karten", robin, "bezahlt"),
+        ("129,00", "Praxis Anders", "Fachtag", kim, "storniert"),
+        ("5,00", "Kim Muster", "Rest", kim, "storniert"),
+    ] {
+        let t = waiting(&a, amount, payer, purpose).await;
+        assert_eq!(t["kind"], "check", "{t}");
+        assert_eq!(t["suggestions"][0]["number"], order.2.as_str(), "{t}");
+        let reason = t["reason"].as_str().unwrap();
+        assert!(reason.contains(state), "{t}");
+    }
+    let t = waiting(&a, "17,50", "Toni Anders", "Mitgliedsbeitrag").await;
+    assert_eq!(t["kind"], "unmatched", "{t}");
+    assert_eq!(t["suggestions"], json!([]));
+}
+
+#[tokio::test]
+async fn an_assignment_can_be_taken_back_without_touching_earlier_money() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+        ],
+    )
+    .await;
+    let [robin, kim] = [&orders[0], &orders[1]];
+    assert_eq!(act(&a, robin.0, "paid").await.0, 200);
+
+    // A second payment for a paid order: taking the assignment back leaves the first one alone.
+    let second = waiting(&a, "258,00", "Robin Beispiel", "noch einmal").await;
+    let first = waiting(&a, "100,00", "Kim Muster", "Anzahlung").await;
+    for (booking, order) in [(&second, robin), (&first, kim)] {
+        let path = format!("/api/transactions/{}/assign", booking["id"]);
+        let (status, v) = a
+            .call(Method::POST, &path, json!({"order_id": order.0}))
+            .await;
+        assert_eq!(status, 200, "{v}");
+    }
+    let back = format!("/api/transactions/{}/unassign", second["id"]);
+    let (status, v) = a.call(Method::POST, &back, json!({})).await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert!(numbers_of(&v["paid"]).contains(&robin.2.as_str()), "{v}");
+    assert_eq!(v["refunds"], json!([]), "{v}");
+    assert_eq!(v["review"][0]["id"], second["id"], "{v}");
+    assert_eq!(a.call(Method::POST, &back, json!({})).await.0, 400);
+
+    // The assignment that paid an open order: the order is open again. The assistant does it the same way.
+    let (_, made) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "assistant"}))
+        .await;
+    let token = made["token"].as_str().unwrap();
+    let id = &first["id"];
+    let (ok, text) = s
+        .tool(token, "transaction_unassign", json!({"id": id}))
+        .await;
+    assert!(!ok && text.contains("confirm"), "{text}");
+    let (ok, text) = s
+        .tool(
+            token,
+            "transaction_unassign",
+            json!({"id": id, "confirm": true}),
+        )
+        .await;
+    assert!(ok, "{text}");
+    let v = overview(&a).await;
+    assert_eq!(numbers_of(&v["open"]), [kim.2.as_str()], "{v}");
+    assert_eq!(numbers_of(&v["paid"]), [robin.2.as_str()], "{v}");
+    assert_eq!(v["review"].as_array().unwrap().len(), 2, "{v}");
+}
