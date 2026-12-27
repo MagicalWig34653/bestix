@@ -451,6 +451,13 @@ fn euro(cents: u64) -> String {
     format!("{grouped},{:02} €", cents % 100)
 }
 
+/// An IBAN in blocks of four, as people compare it.
+fn grouped(iban: &str) -> String {
+    let characters: Vec<char> = iban.chars().collect();
+    let blocks: Vec<String> = characters.chunks(4).map(|c| c.iter().collect()).collect();
+    blocks.join(" ")
+}
+
 /// "18.09.2027, 19:00 Uhr" from "2027-09-18T19:00".
 fn date_time(value: &str) -> String {
     match (
@@ -521,7 +528,7 @@ async fn compose(
          DATE_FORMAT(o.reserved_until, '%d.%m.%Y'), e.name, DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i'), \
          e.location, e.paper, CAST(e.starts_at > ",
         venue_now!(),
-        " AS SIGNED) FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?"
+        " AS SIGNED), o.buyer_person FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?"
     ))
     .bind(due.order)
     .fetch_one(db)
@@ -545,6 +552,10 @@ async fn compose(
     let total: u64 = order.try_get(1)?;
     let name = key.decrypt(organizer, "buyer_name", &order.try_get::<Vec<u8>, _>(2)?)?;
     let email = key.decrypt(organizer, "buyer_email", &order.try_get::<Vec<u8>, _>(3)?)?;
+    let greeted = match order.try_get::<Option<Vec<u8>>, _>(10)? {
+        Some(sealed) => key.decrypt(organizer, "buyer_person", &sealed)?,
+        None => name.clone(),
+    };
     let payable_until: String = order.try_get(4)?;
     let event: String = order.try_get(5)?;
     let payload = match &due.payload {
@@ -582,7 +593,7 @@ async fn compose(
                 "Bitte überweisen Sie {} bis zum {payable_until}:\nEmpfänger: {}\nIBAN: {}\nVerwendungszweck: {}",
                 euro(total),
                 s.name,
-                s.iban,
+                grouped(&s.iban),
                 i.number
             )
         }
@@ -598,7 +609,7 @@ async fn compose(
     };
     let (subject, body, _) = wording(db, organizer, kind).await?;
     let values = BTreeMap::from([
-        ("name", name.replace(char::is_control, " ")),
+        ("name", greeted.replace(char::is_control, " ")),
         ("veranstaltung", event.clone()),
         ("termin", date_time(&order.try_get::<String, _>(6)?)),
         ("ort", order.try_get::<String, _>(7)?),
@@ -622,7 +633,7 @@ async fn compose(
     let mut message = Message::builder()
         .from(Mailbox::new(Some(sender.name.clone()), from.email.clone()))
         .to(Mailbox::new(
-            Some(values["name"].clone()),
+            Some(name.replace(char::is_control, " ")),
             email.parse().map_err(|_| unusable())?,
         ))
         .subject(mail_text::fill(&subject, &values).replace(char::is_control, " "));
@@ -713,6 +724,10 @@ mod tests {
 
     #[test]
     fn money_and_dates_are_written_the_german_way() {
+        assert_eq!(
+            grouped("DE02120300000000202051"),
+            "DE02 1203 0000 0000 2020 51"
+        );
         assert_eq!(euro(5), "0,05 €");
         assert_eq!(euro(123_456_789), "1.234.567,89 €");
         assert_eq!(date_time("2027-09-18T19:00"), "18.09.2027, 19:00 Uhr");

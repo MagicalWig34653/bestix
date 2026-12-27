@@ -90,11 +90,11 @@ pub async fn place(db: &MySqlPool, key: &DataKey, new: NewOrder) -> Result<Place
 }
 
 async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Placed> {
-    let name = field(&new.name, 100, true, "Bitte geben Sie Ihren Namen an.")?;
+    let person = field(&new.name, 100, true, "Bitte geben Sie Ihren Namen an.")?;
     let company = field(&new.company, 100, false, "Der Firmenname ist zu lang.")?;
     let name = match company {
-        "" => name.to_string(),
-        company => format!("{company} ({name})"),
+        "" => person.to_string(),
+        company => format!("{company} ({person})"),
     };
     let name = name.as_str();
     let email = new.email.trim();
@@ -228,6 +228,13 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     .execute(&mut *tx)
     .await?
     .last_insert_id();
+    if !company.is_empty() {
+        sqlx::query("UPDATE orders SET buyer_person = ? WHERE id = ?")
+            .bind(key.encrypt(organizer, "buyer_person", person)?)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     for ((ticket, quota), line) in ids.iter().zip(&lines) {
         sqlx::query(
             "INSERT INTO order_items (order_id, ticket_type_id, quota_id, name, quantity, unit_price_cents, \
