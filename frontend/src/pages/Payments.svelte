@@ -349,6 +349,8 @@
       {/if}
     {/snippet}
   </Load>
+  <!-- Room to scroll the last buttons out from under the floating message. -->
+  {#if failed || done}<div class="h-40" aria-hidden="true"></div>{/if}
 </Page>
 
 <!-- Floats over the page: whoever acts far down in a list sees what happened, and the way back, right there. -->

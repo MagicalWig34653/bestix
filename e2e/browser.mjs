@@ -147,7 +147,7 @@ await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
 
 // The sign-in of assistants is shown on a tablet as well.
-const SIGN_IN_VIEWS = [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }];
+const SIGN_IN_VIEWS = VIEWS;
 // The standard way to connect one is adding the address: the page's main button copies it, a key is the fallback.
 for (const view of SIGN_IN_VIEWS) {
   for (const scheme of ['light', 'dark']) {
@@ -1292,7 +1292,7 @@ for (const view of VIEWS) {
   const p = await touch.newPage();
   p.on('pageerror', (e) => problems.push(e.message));
   await signIn(p);
-  await go(p, VIEWS[1], 'Gruppen');
+  await go(p, PHONE, 'Gruppen');
   await p.getByRole('button', { name: 'Neue Gruppe' }).click();
   const cross = p.getByRole('dialog').getByRole('button', { name: 'Schließen' });
   await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
@@ -1307,9 +1307,9 @@ for (const view of VIEWS) {
 
 // Nothing is cut off or runs together on a narrow screen, also with very long words and large text.
 {
-  const p = await open(VIEWS[1], 'light');
+  const p = await open(PHONE, 'light');
   await signIn(p);
-  await go(p, VIEWS[1], 'Gruppen');
+  await go(p, PHONE, 'Gruppen');
   await p.route('**/api/groups*', async (r) => {
     if (r.request().method() !== 'GET') return r.continue();
     const answer = await r.fetch();
@@ -1321,7 +1321,7 @@ for (const view of VIEWS) {
   await p.unroute('**/api/groups*');
 
   // With two organizers, the groups they share by name can be told apart.
-  await go(p, VIEWS[1], 'Personen');
+  await go(p, PHONE, 'Team');
   await p.getByRole('button', { name: 'Person einladen' }).click();
   const labels = await p.getByRole('dialog').locator('fieldset label').allTextContents();
   assert.equal(new Set(labels.map((l) => l.trim())).size, labels.length, `groups look alike: ${labels.join(', ')}`);
@@ -1330,7 +1330,7 @@ for (const view of VIEWS) {
   await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
   await p.getByRole('dialog').waitFor({ state: 'detached' });
 
-  await go(p, VIEWS[1], 'Veranstaltungen');
+  await go(p, PHONE, 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Zusammenarbeitsentwicklungsmöglichkeitenkongress');
   await p.getByLabel('Datum und Uhrzeit').fill('2027-06-18T09:00');
@@ -1362,13 +1362,13 @@ for (const view of VIEWS) {
 
 // What was typed for an event is not thrown away without asking; the name of the application stays whole.
 {
-  const p = await open(VIEWS[1], 'light');
+  const p = await open(PHONE, 'light');
   await signIn(p);
   await p.setViewportSize({ width: 320, height: 700 });
   const title = p.locator('header').getByText('Bestix', { exact: true });
   assert.ok(await title.evaluate((e) => e.scrollWidth <= e.clientWidth), 'the name of the application is cut off');
-  await p.setViewportSize(VIEWS[1].viewport);
-  await go(p, VIEWS[1], 'Veranstaltungen');
+  await p.setViewportSize(PHONE.viewport);
+  await go(p, PHONE, 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Nicht gespeichert');
   await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
@@ -1388,7 +1388,7 @@ for (const view of VIEWS) {
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
   await readableLarge(p, 'events-large-text-mobile-light');
   // The settings ask as well, for the general fields and for those of a shop, and not once they are saved.
-  await go(p, VIEWS[1], 'Einstellungen');
+  await go(p, PHONE, 'Einstellungen');
   const city = p.locator('#shop-1-city');
   await city.waitFor();
   const stored = await city.inputValue();
@@ -1409,18 +1409,18 @@ for (const view of VIEWS) {
   await p.getByText('Gespeichert.', { exact: true }).waitFor();
   await overview.click();
   await p.getByText('Alles in Ordnung').waitFor();
-  await go(p, VIEWS[1], 'Einstellungen');
+  await go(p, PHONE, 'Einstellungen');
   await city.waitFor();
   await city.fill(stored);
   await overview.click();
   await ask.getByRole('button', { name: 'Verwerfen' }).click();
   await p.getByText('Alles in Ordnung').waitFor();
   // The assistant page says what its technical words mean.
-  await go(p, VIEWS[1], 'Assistent');
+  await go(p, PHONE, 'Assistent');
   await p.getByText('Zugangsschlüssel').first().waitFor();
   // No page of the administration cuts anything off with large text.
   const cut = {};
-  for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account']) {
+  for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account', 'payments', 'invoices']) {
     await p.goto(`${BASE_URL}/#/${route}`);
     await p.getByRole('heading', { level: 1 }).waitFor();
     await p.waitForLoadState('networkidle');
@@ -1437,7 +1437,7 @@ for (const view of VIEWS) {
 
 // A shop that cannot be loaded keeps its message away from the screen edges.
 {
-  const p = await open(VIEWS[1], 'light');
+  const p = await open(PHONE, 'light');
   await p.route('**/api/shop?*', (r) => r.abort());
   await p.goto(`${BASE_URL}/#/shop/1`);
   const notice = p.getByRole('alert');
@@ -1486,7 +1486,7 @@ for (const view of VIEWS) {
   assert.deepEqual(sent.rights.toSorted(), ['example.later', 'orders.view', 'payments.manage']);
   await p.context().close();
 }
-for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
+for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);

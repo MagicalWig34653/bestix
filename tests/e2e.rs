@@ -2820,7 +2820,11 @@ async fn an_assistant_handles_payments_like_the_interface() {
     let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
     let (id, _, number) = &orders[0];
     let (_, made) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "assistant"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "assistant", "password": PASSWORD}),
+        )
         .await;
     let token = made["token"].as_str().unwrap();
     let parsed = async |name: &str, args: Value| {
@@ -3279,7 +3283,11 @@ async fn an_assignment_can_be_taken_back_without_touching_earlier_money() {
 
     // The assignment that paid an open order: the order is open again. The assistant does it the same way.
     let (_, made) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "assistant"}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "assistant", "password": PASSWORD}),
+        )
         .await;
     let token = made["token"].as_str().unwrap();
     let id = &first["id"];
