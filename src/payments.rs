@@ -222,19 +222,26 @@ fn judge(
                     .split(|ch: char| !ch.is_ascii_digit())
                     .any(|part| part == digits);
             let score = u8::from(amount) * 2 + u8::from(name) * 2 + u8::from(partial);
-            let fits = if c.status == "reserved" {
-                score > 0
-            } else {
-                amount && name
-            };
-            fits.then_some((score, c))
+            (score > 0).then_some((score, c))
         })
         .collect();
-    near.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    // Best fit first; of two equal ones the order still waiting for its money.
+    let settled = |c: &Candidate| c.status != "reserved";
+    near.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(settled(a.1).cmp(&settled(b.1)))
+            .then(a.1.id.cmp(&b.1.id))
+    });
     near.truncate(5);
     if let Some((_, first)) = near.first() {
+        let state = match first.status.as_str() {
+            "paid" => " (schon bezahlt)",
+            "cancelled" => " (storniert)",
+            "expired" => " (abgelaufen)",
+            _ => "",
+        };
         let reason = format!(
-            "Verwendungszweck ohne Rechnungsnummer. Passt vielleicht zu {}.",
+            "Verwendungszweck ohne Rechnungsnummer. Passt vielleicht zu {}{state}.",
             first.number
         );
         return (
@@ -619,6 +626,8 @@ async fn booking_scope(c: &mut MySqlConnection, actor: &Actor, id: u64) -> Resul
     Ok((organizer, cents))
 }
 
+const NOT_ASSIGNED: &str = "Diese Buchung ist keiner Bestellung zugeordnet.";
+
 const GONE: &str = "Diese Buchung ist schon erledigt. Bitte laden Sie die Seite neu.";
 
 /// Gives a booking to an order. An open order is then paid; for any other the money is to be paid back.
@@ -744,14 +753,7 @@ pub async fn take_back(db: &MySqlPool, actor: &Actor, order: u64) -> Result<()> 
         add_payment(&mut tx, actor, order, -received, "reversal", None).await?;
     }
     if paid {
-        sqlx::query(
-            "UPDATE orders SET status = 'reserved', paid_at = NULL, \
-             reserved_until = GREATEST(reserved_until, UTC_TIMESTAMP() + INTERVAL ? DAY) WHERE id = ?",
-        )
-        .bind(GRACE_DAYS)
-        .bind(order)
-        .execute(&mut *tx)
-        .await?;
+        reopen(&mut tx, order).await?;
     }
     sqlx::query(
         "UPDATE bank_transactions SET status = 'open', order_id = NULL WHERE order_id = ? AND status = 'matched'",
@@ -760,6 +762,61 @@ pub async fn take_back(db: &MySqlPool, actor: &Actor, order: u64) -> Result<()> 
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Takes one booking off the order it was given to; it waits for the person again. Money recorded for the order
+/// otherwise stays, and the order is open again only if none is left.
+pub async fn unassign(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
+    // Looked up on its own connection: the first statement would use up "read committed" below.
+    let cents;
+    let order: Option<u64> = {
+        let mut look = db.acquire().await?;
+        cents = booking_scope(&mut look, actor, id).await?.1;
+        sqlx::query_scalar(
+            "SELECT order_id FROM bank_transactions WHERE id = ? AND status = 'matched'",
+        )
+        .bind(id)
+        .fetch_optional(&mut *look)
+        .await?
+        .flatten()
+    };
+    let order = order.ok_or(Error::Invalid(NOT_ASSIGNED))?;
+    let mut c = orders::committed(db).await?;
+    let mut tx = sqlx::Connection::begin(&mut *c).await?;
+    let (status, total, received, refunded) = locked(&mut tx, actor, order).await?;
+    if refunded {
+        return Err(Error::Invalid(SENT_BACK));
+    }
+    let done = sqlx::query(
+        "UPDATE bank_transactions SET status = 'open', order_id = NULL \
+         WHERE id = ? AND order_id = ? AND status = 'matched'",
+    )
+    .bind(id)
+    .bind(order)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::Invalid(NOT_ASSIGNED));
+    }
+    add_payment(&mut tx, actor, order, -cents, "reversal", Some(id)).await?;
+    if status == "paid" && total > 0 && received - cents <= 0 {
+        reopen(&mut tx, order).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A paid order waits for its money again, reserved for a few days at least.
+async fn reopen(tx: &mut MySqlConnection, order: u64) -> Result<()> {
+    sqlx::query(
+        "UPDATE orders SET status = 'reserved', paid_at = NULL, \
+         reserved_until = GREATEST(reserved_until, UTC_TIMESTAMP() + INTERVAL ? DAY) WHERE id = ?",
+    )
+    .bind(GRACE_DAYS)
+    .bind(order)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

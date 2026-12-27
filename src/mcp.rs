@@ -190,6 +190,13 @@ const TOOLS: &[Tool] = &[
         required: &["id", "confirm"],
     },
     Tool {
+        name: "transaction_unassign",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Way back of transaction_assign: take this one booking off its order. Other money recorded for the order stays. Ask the person first.",
+        params: r#"{"id":{"type":"integer"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["id", "confirm"],
+    },
+    Tool {
         name: "transaction_dismiss",
         right: Some(PAYMENTS_MANAGE),
         description: "Set a booking aside that concerns no order. Way back: transaction_restore.",
@@ -472,6 +479,11 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
                 number: optional(a, "number")?,
             };
             payments::assign(db, &app.config.data_key, actor, number(a, "id")?, &target).await?;
+            json!({"ok": true})
+        }
+        "transaction_unassign" => {
+            confirmed(a)?;
+            payments::unassign(db, actor, number(a, "id")?).await?;
             json!({"ok": true})
         }
         "transaction_dismiss" => {

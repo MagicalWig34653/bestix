@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Euro, Upload } from '@lucide/svelte';
+  import { Euro, Upload, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { api, formatDay, formatMoney, type Booking, type Imported, type OrderRow, type Payments } from '$lib/api';
@@ -40,6 +40,7 @@
     reading = true;
     imported = null;
     unreadable = '';
+    failed = '';
     done = null;
     try {
       if (file.size > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB. Bitte wählen Sie einen kürzeren Zeitraum.');
@@ -70,7 +71,7 @@
   let order = $state<OrderRow | null>(null);
   let confirmOpen = $state(false);
   /** What just happened, with the way back where there is one. */
-  let done = $state<{ text: string; undo?: number } | null>(null);
+  let done = $state<{ text: string; undo?: () => void } | null>(null);
   let failed = $state('');
 
   function ask(what: Action, row: OrderRow) {
@@ -119,7 +120,7 @@
     imported = null;
     await api(`/orders/${o.order_id}/${action}`, 'POST');
     done = {
-      paid: { text: `${o.name}: ${formatMoney(o.total_cents)} als bezahlt vermerkt.`, undo: o.order_id },
+      paid: { text: `${o.name}: ${formatMoney(o.total_cents)} als bezahlt vermerkt.`, undo: () => undo(o.order_id) },
       unpaid: { text: `Die Zahlung zu ${o.number} ist zurückgenommen.` },
       cancel: { text: `${o.number} ist storniert.` },
       refunded: { text: `Erstattung an ${o.name} vermerkt.` },
@@ -127,20 +128,19 @@
     await refresh();
   }
 
-  async function quick(call: () => Promise<unknown>, text: string) {
+  async function quick(call: () => Promise<unknown>, text: string, back?: () => void) {
     failed = '';
     done = null;
     imported = null;
     try {
       await call();
-      done = { text };
+      done = { text, undo: back };
     } catch (e) {
       failed = (e as Error).message;
     }
     await refresh();
   }
 
-  // The number is taken at the click: `quick` clears the notice the button stands in.
   const undo = (id: number) => quick(() => api(`/orders/${id}/unpaid`, 'POST'), 'Zurückgenommen, die Bestellung ist wieder offen.');
 
   // ---- Reminder ----
@@ -196,8 +196,12 @@
   async function assignNow() {
     const b = booking!;
     if (!chosen && !typed.trim()) throw new Error('Bitte geben Sie die Rechnungsnummer an.');
+    failed = '';
     await api(`/transactions/${b.id}/assign`, 'POST', chosen ? { order_id: chosen } : { number: typed });
-    done = { text: `${formatMoney(b.amount_cents)} von ${b.payer || 'unbekannt'} zugeordnet.` };
+    done = {
+      text: `${formatMoney(b.amount_cents)} von ${b.payer || 'unbekannt'} zugeordnet.`,
+      undo: () => quick(() => api(`/transactions/${b.id}/unassign`, 'POST'), 'Die Zuordnung ist zurückgenommen.'),
+    };
     await refresh();
   }
 
@@ -216,7 +220,12 @@
       <Button
         variant="outline"
         class="min-h-11"
-        onclick={() => quick(() => api(`/transactions/${b.id}/dismiss`, 'POST'), 'Ausgeblendet. Unten unter „Ausgeblendet“ holen Sie es zurück.')}
+        onclick={() =>
+          quick(
+            () => api(`/transactions/${b.id}/dismiss`, 'POST'),
+            'Ausgeblendet. Unten unter „Ausgeblendet“ holen Sie es zurück.',
+            () => quick(() => api(`/transactions/${b.id}/restore`, 'POST'), 'Zurückgeholt.'),
+          )}
       >
         Gehört nicht hierher
       </Button>
@@ -294,17 +303,6 @@
   {#if reading}<p class="mt-0 mb-4 font-medium" role="status">Der Kontoauszug wird gelesen …</p>{/if}
   {#if unreadable}<Notice kind="error" title="Kontoauszug nicht gelesen" class="mb-4">{unreadable}</Notice>{/if}
   {#if imported}<Notice kind="success" title="Kontoauszug gelesen" class="mb-4">{summary(imported)}</Notice>{/if}
-  {#if failed}<Notice kind="error" class="mb-4">{failed}</Notice>{/if}
-  {#if done}
-    <Notice kind="success" class="mb-4">
-      <p class="m-0">{done.text}</p>
-      {#if done.undo}
-        <Button variant="outline" class="mt-2 min-h-11" onclick={() => undo(done!.undo!)}>
-          Rückgängig
-        </Button>
-      {/if}
-    </Notice>
-  {/if}
   <Load bind:this={loader} {load}>
     {#snippet children(data)}
       {@const checks = data.review.filter((b) => b.kind === 'check')}
@@ -352,6 +350,25 @@
     {/snippet}
   </Load>
 </Page>
+
+<!-- Floats over the page: whoever acts far down in a list sees what happened, and the way back, right there. -->
+{#if failed || done}
+  <div class="fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 md:right-6 md:bottom-6 md:left-auto md:w-96">
+    <Notice kind={failed ? 'error' : 'success'} class="border shadow-lg">
+      <div class="flex items-start gap-2">
+        <div class="min-w-0 flex-1">
+          <p class="m-0 break-words">{failed || done!.text}</p>
+          {#if !failed && done?.undo}
+            <Button variant="outline" class="mt-2 min-h-11" onclick={() => done!.undo!()}>Rückgängig</Button>
+          {/if}
+        </div>
+        <Button variant="ghost" size="icon" class="size-11 shrink-0" aria-label="Meldung schließen" onclick={() => ((failed = ''), (done = null))}>
+          <X size={20} aria-hidden="true" />
+        </Button>
+      </div>
+    </Notice>
+  </div>
+{/if}
 
 <FormDialog bind:open={confirmOpen} title={dialog.title} description={dialog.description} action={dialog.button} destructive={action === 'cancel'} onsubmit={run} />
 

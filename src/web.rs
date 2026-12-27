@@ -686,6 +686,11 @@ async fn transaction_assign(
     ok()
 }
 
+async fn transaction_unassign(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::unassign(&app.db, &s.actor, id).await?;
+    ok()
+}
+
 async fn transaction_dismiss(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
     payments::set_aside(&app.db, &s.actor, id, true).await?;
     ok()
@@ -1022,6 +1027,10 @@ pub fn router(app: Arc<App>) -> Router {
             post(statement_import).layer(DefaultBodyLimit::max(LARGE)),
         )
         .route("/api/transactions/{id}/assign", post(transaction_assign))
+        .route(
+            "/api/transactions/{id}/unassign",
+            post(transaction_unassign),
+        )
         .route("/api/transactions/{id}/dismiss", post(transaction_dismiss))
         .route("/api/transactions/{id}/restore", post(transaction_restore))
         .route("/api/invoices", get(invoice_list))

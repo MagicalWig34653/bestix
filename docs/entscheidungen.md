@@ -352,3 +352,14 @@ und vermerkt das.
 „Bestellungen ansehen“ hat, sieht sie. Geld ändern, Auszug lesen und die Liste als CSV oder PDF mitnehmen braucht
 „Zahlungen, Rechnungen und Storno“. Ein Protokoll gibt es weiter nur für die Suche nach einer Adresse.
 PDF-Dateien gibt es nur in der Oberfläche, die CSV auch per MCP.
+
+## 2026-12-27 · Rückgängig auch beim Zuordnen und Ausblenden, Meldung schwebt über der Seite
+Wer weit unten in einer Liste handelt, sah Meldung und „Rückgängig“ nicht. Die Meldung liegt deshalb fest am unteren
+Rand, bis sie geschlossen oder ersetzt wird. Eine Zuordnung nimmt nur diese eine Buchung zurück
+(`transaction_unassign`): „Zahlung zurücknehmen“ hätte bei einer doppelten Zahlung auch die erste gelöst. Storno
+und Erstattung bleiben ohne Rückweg wie bisher; die Rückfrage sagt das vorher.
+
+## 2026-12-27 · „Ohne passende Bestellung“ gilt auch gegen erledigte Bestellungen
+Löst die engere Regel ab: Passt Betrag oder Name zu einer bezahlten, stornierten oder abgelaufenen Bestellung, steht
+die Buchung unter „Bitte prüfen“ und nennt den Zustand. Grund: Die Karte erlaubt „ohne passende Bestellung“ nur,
+wenn wirklich nichts passt.
