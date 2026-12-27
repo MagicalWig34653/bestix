@@ -676,8 +676,8 @@ async fn people_and_groups_have_a_full_lifecycle_with_rights() {
             .0,
         200
     );
-    // The starting group and the four roles of the first organizer remain.
-    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 5);
+    // The starting group and the five roles of the first organizer remain.
+    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 6);
 }
 
 #[tokio::test]
@@ -2387,7 +2387,8 @@ async fn invoice_ticket_and_certificate_are_designed_in_web_and_assistant() {
 
     // With an event of the organizer the preview shows that one.
     on_sale(&a, "Fachtag Herbst 2027", 0, 5, 4).await;
-    let (words, _) = a.preview("certificate", design(json!({}))).await;
+    let standard = a.get(DOCUMENTS).await.1["designs"]["certificate"].clone();
+    let (words, _) = a.preview("certificate", standard).await;
     assert!(words.contains("Teilnahmebescheinigung"), "{words}");
     assert!(words.contains("Fachtag Herbst 2027"), "{words}");
     assert!(

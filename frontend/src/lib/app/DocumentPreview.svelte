@@ -37,7 +37,7 @@
             font-size={item.size}
             font-family={item.font === 'own' ? ownFont : 'bx-regular'}
             font-weight={item.font === 'bold' ? 700 : 400}
-            style="font-kerning: none; font-variant-ligatures: none; white-space: pre">{item.value}</text>
+            style="text-rendering: geometricPrecision; font-kerning: none; font-variant-ligatures: none; white-space: pre">{item.value}</text>
         {:else if item.type === 'rect'}
           <rect x={item.x} y={item.y} width={item.w} height={item.h} fill={item.color} />
         {:else if item.type === 'line'}

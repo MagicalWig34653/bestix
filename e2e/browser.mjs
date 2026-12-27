@@ -279,6 +279,9 @@ for (const [view, scheme] of [[VIEWS[0], 'dark'], [VIEWS[1], 'light'], [VIEWS[1]
     await p.getByRole('button', { name: label, exact: true }).click();
     await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).waitFor();
     await shot(p, `documents-${kind}-${view.name}-${scheme}`);
+    // On a phone the sample lies below the form.
+    await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await shot(p, `documents-${kind}-sample-${view.name}-${scheme}`);
   }
   await p.context().close();
 }
