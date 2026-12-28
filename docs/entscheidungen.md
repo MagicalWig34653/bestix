@@ -343,3 +343,39 @@ eine je Adresse; die Mail ändert weder Veranstaltung noch Bestellungen.
 ## 2026-12-25 · Noch ohne Auslöser in der Oberfläche
 „Zahlung eingegangen“ und Storno von Hand hängen an `orders::mark_paid` und `orders::cancel`; dafür gibt es noch
 keine Ansicht und kein MCP-Werkzeug. Eintrittskarten gibt es noch nicht, die Zahlungsmail trägt deshalb keine.
+
+## 2026-12-28 · Kundenkonten bauen auf dem Mailversand auf
+Die Anmeldung braucht Mails; der Stand aus „Bau 06: Mails“ ist deshalb hier eingemischt statt ein zweiter Versand
+gebaut. Seine Migrationen heißen wegen `0007_oauth.sql` jetzt 0008 und 0009.
+
+## 2026-12-28 · Konto freiwillig, ohne Passwort, je Veranstalter
+Anmeldung mit Link oder Code aus einer Mail (15 Minuten, einmal gültig, höchstens 5 Versuche je Code) oder mit
+Passkey. Das Konto entsteht mit der ersten Anmeldung; damit ist die Adresse bestätigt, und erst dann erscheinen
+frühere Gastbestellungen. Die Antwort auf „E-Mail senden“ ist mit und ohne Konto dieselbe. Ein Passkey lässt sich
+nur kurz nach der Anmeldung hinzufügen. Sitzungen enden nach 30 Tagen, ohne Nutzung nach 7. Die Adresse ist der
+Schlüssel zu den Bestellungen und lässt sich deshalb noch nicht ändern. Gastkauf und Bestell-Link bleiben.
+
+## 2026-12-28 · Kein MCP-Werkzeug für das Konto der Käufer
+Wie beim Bestellen (2026-12-22): Ein Assistent hat die Rechte seiner Person in der Verwaltung, nicht die eines
+Käufers. Kundengruppen, ihre Preise und die Zuordnung gibt es in Oberfläche und MCP, mit dem neuen Recht
+`customers.manage` („Inhaber“ und volle Verwaltungsgruppen erhalten es).
+
+## 2026-12-28 · Preise je Gruppe und Kartenart, nur angemeldet
+Jede Person hat je Veranstalter höchstens eine Gruppe, zugeordnet über die Adresse, auch vor der ersten Anmeldung.
+Den Preis rechnet der Dienst beim Bestellen; bestehende Bestellungen ändern sich nicht. Ohne Anmeldung gilt der
+normale Preis, sonst verriete eine fremde Adresse ihre Gruppe. Eine Gruppe für ganze Firmen gibt es nicht.
+
+## 2026-12-28 · Firmenkonten
+Eine Firma hat eine Rechnungsadresse und mehrere Personen: „verwaltet“, „Mitglied“ oder „eingeladen“. Firmen-
+bestellungen sehen alle, die angenommen haben; die eigenen privaten Bestellungen sieht nur man selbst. Verwalten
+heißt Adresse ändern, einladen, entfernen. Geht die letzte verwaltende Person, übernimmt die nächste; geht die
+letzte überhaupt, wird die Firma entfernt und die Bestellungen bleiben bei der Adresse, die bestellt hat.
+
+## 2026-12-28 · Konto löschen
+Konto, Passkeys, Sitzungen, Firmenzugehörigkeit und die Zustimmung zu Neuigkeiten sind weg. Bestellungen und
+Rechnungen bleiben für die gesetzliche Frist. Wer sich mit derselben Adresse neu anmeldet, sieht sie wieder.
+Das Entfernen nach Ablauf der Frist ist noch nicht gebaut.
+
+## 2026-12-28 · Eintrittskarten zunächst als PDF im Konto
+Bezahlte (auch kostenlose) Bestellungen lassen sich als PDF laden, je Platz eine Karte mit Nummer (HMAC aus dem
+Datenschlüssel, nicht erratbar). Noch ohne QR-Code, weil es den Einlass nicht gibt; Wallet ist Bau 10.

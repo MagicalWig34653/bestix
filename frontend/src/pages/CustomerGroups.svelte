@@ -108,7 +108,7 @@
   }
 </script>
 
-<Page title="Kundengruppen" intro="Wer in einer Gruppe ist, sieht und zahlt im Shop ihre Preise, sobald er angemeldet ist.">
+<Page title="Kundengruppen" intro="Für die Personen einer Gruppe gelten im Shop ihre Preise, sobald sie angemeldet sind.">
   {#snippet actions()}
     <Button class="min-h-11" onclick={() => edit(null)}><Plus size={18} aria-hidden="true" />Neue Kundengruppe</Button>
   {/snippet}

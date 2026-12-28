@@ -76,42 +76,41 @@ pub fn pdf(key: &DataKey, cards: &Cards<'_>, kinds: &[&str]) -> Result<Vec<u8>> 
         let mut page = document.start_page_with(PageSettings::from_wh(595.0, 842.0).ok_or(FAILED)?);
         let mut surface = page.surface();
         let mut band = PathBuilder::new();
-        band.push_rect(Rect::from_xywh(40.0, 40.0, 515.0, 150.0).ok_or(FAILED)?);
+        band.push_rect(Rect::from_xywh(40.0, 40.0, 515.0, 165.0).ok_or(FAILED)?);
         surface.set_fill(fill(colour(cards.paper)));
         surface.draw_path(&band.finish().ok_or(FAILED)?);
         surface.set_fill(fill(rgb::Color::new(0x1d, 0x1d, 0x1f)));
-        let mut y = 75.0;
-        let mut text = |surface: &mut krilla::surface::Surface<'_>,
-                        value: &str,
-                        font: &(Font, FontRef),
-                        size: f32| {
+        // Top of the next line; its baseline lies one letter size lower, so that large letters stay clear.
+        let mut y = 54.0;
+        let mut text = |y: &mut f32, value: &str, font: &(Font, FontRef), size: f32| {
             // Narrower for large letters.
             for line in wrap(&printable(value, &font.1), (820.0 / size) as usize) {
                 surface.draw_text(
-                    Point::from_xy(60.0, y),
+                    Point::from_xy(60.0, *y + size),
                     font.0.clone(),
                     size,
                     &line,
                     false,
                     TextDirection::Auto,
                 );
-                y += size * 1.35;
+                *y += size * 1.3;
             }
-            y += 4.0;
+            *y += 4.0;
         };
-        text(&mut surface, cards.organizer, &regular, 12.0);
-        text(&mut surface, cards.event, &bold, 24.0);
-        // Below the band, however long the name is.
-        text(&mut surface, cards.when, &bold, 16.0);
+        text(&mut y, cards.organizer, &regular, 12.0);
+        text(&mut y, cards.event, &bold, 24.0);
+        text(&mut y, cards.when, &bold, 16.0);
         for line in cards.place.iter().filter(|l| !l.is_empty()) {
-            text(&mut surface, line, &regular, 14.0);
+            text(&mut y, line, &regular, 14.0);
         }
-        text(&mut surface, kind, &bold, 20.0);
-        text(&mut surface, cards.holder, &regular, 14.0);
+        // What is this person's own stands below the band.
+        y = y.max(220.0);
+        text(&mut y, kind, &bold, 20.0);
+        text(&mut y, cards.holder, &regular, 14.0);
         let count = format!("Karte {} von {}", i + 1, kinds.len());
-        text(&mut surface, &count, &regular, 12.0);
+        text(&mut y, &count, &regular, 12.0);
         let number = format!("Kartennummer {}", number(key, cards.order, i + 1));
-        text(&mut surface, &number, &bold, 16.0);
+        text(&mut y, &number, &bold, 16.0);
         surface.finish();
         page.finish();
     }

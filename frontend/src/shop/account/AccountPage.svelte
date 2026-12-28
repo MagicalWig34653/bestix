@@ -42,7 +42,7 @@
       <div class="min-w-0">
         <h1 class="m-0 text-3xl font-extrabold outline-none" use:pageHeading={`Mein Konto – ${organizer}`}>Mein Konto</h1>
         <p class="m-0 break-words text-muted-foreground">
-          {buyer.account.email}{#if buyer.account.group} · {buyer.account.group}{/if}
+          {buyer.account.email}{#if buyer.account.group}{` · ${buyer.account.group}`}{/if}
         </p>
       </div>
       <Button variant="outline" class="min-h-11" onclick={signOut}>Abmelden</Button>

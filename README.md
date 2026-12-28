@@ -1,10 +1,11 @@
 # Bestix
 
 Selbst betriebener Ticketshop: Rust-Dienst, MariaDB, Svelte-Oberfläche.
-Im Aufbau: Es werden noch keine Eintrittskarten verschickt.
+Im Aufbau: Eintrittskarten werden noch nicht per Mail verschickt und haben noch keinen Code für den Einlass.
 
 Vorhanden: Shop je Veranstalter (auch unter eigener Domain) mit Gastbestellung, Zahlung per Überweisung und
-Rechnung (ZUGFeRD, XRechnung), Mails an Käufer mit eigenen Texten, Veranstaltungen anlegen und veröffentlichen,
+Rechnung (ZUGFeRD, XRechnung), freiwillige Kundenkonten ohne Passwort (auch für Firmen; Bestellungen, Karten als PDF,
+Rechnungen), Kundengruppen mit eigenen Preisen, Mails an Käufer mit eigenen Texten, Veranstaltungen anlegen und veröffentlichen,
 Anmeldung mit Passwort oder Passkey, Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten
 (MCP, mit Anmeldung über OAuth oder mit Schlüssel), helle und dunkle Oberfläche,
 Betrieb mit Docker Compose oder Docker Swarm.
