@@ -3,6 +3,8 @@
   import * as Card from '$lib/components/ui/card';
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Notice from '$lib/app/Notice.svelte';
+  import { tick } from 'svelte';
+  import { ApiError } from '$lib/api';
   import { buyer, type Account, type Address, type Company, type Member } from '$lib/shop/account.svelte';
   import Input from '../Input.svelte';
 
@@ -33,10 +35,37 @@
     form = company
       ? { name: company.name, street: company.street, postal_code: company.postal_code, city: company.city }
       : blank();
+    missing = {};
     formOpen = true;
   }
+
+  const FIELDS = [
+    { field: 'name', id: 'company-name', ask: 'Bitte geben Sie den Namen der Firma an.' },
+    { field: 'street', id: 'company-street', ask: 'Bitte geben Sie Straße und Hausnummer an.' },
+    { field: 'postal_code', id: 'company-postal', ask: 'Bitte geben Sie die Postleitzahl an.' },
+    { field: 'city', id: 'company-city', ask: 'Bitte geben Sie den Ort an.' },
+  ] as const;
+  let missing = $state<Partial<Record<keyof Address, string>>>({});
+  /** Marks the fields and moves to the first of them. */
+  async function point(found: typeof missing) {
+    missing = found;
+    await tick();
+    const first = FIELDS.find((f) => found[f.field]);
+    if (first) document.getElementById(first.id)?.focus();
+  }
   async function save() {
-    await buyer.call(editing ? `/companies/${editing}` : '/companies', editing ? 'PUT' : 'POST', form);
+    const found = Object.fromEntries(FIELDS.filter((f) => !form[f.field].trim()).map((f) => [f.field, f.ask]));
+    if (Object.keys(found).length) {
+      await point(found);
+      throw new Error('Bitte ergänzen Sie die markierten Angaben.');
+    }
+    missing = {};
+    try {
+      await buyer.call(editing ? `/companies/${editing}` : '/companies', editing ? 'PUT' : 'POST', form);
+    } catch (e) {
+      if (e instanceof ApiError && e.field) await point({ [e.field]: e.message });
+      throw e;
+    }
     await buyer.refresh();
   }
 
@@ -57,6 +86,18 @@
 
   let removeOpen = $state(false);
   let removing = $state<{ company: Company; member: Member } | null>(null);
+  // What leaving or removing means. The last person who accepted takes the company with them.
+  const consequence = $derived.by(() => {
+    if (!removing) return '';
+    const { company, member } = removing;
+    if (!member.me)
+      return member.role === 'invited'
+        ? 'Die Einladung gilt dann nicht mehr.'
+        : `${member.email} sieht die Bestellungen der Firma dann nicht mehr.`;
+    if (company.role !== 'invited' && !company.members.some((m) => !m.me && m.role !== 'invited'))
+      return 'Sie sind die letzte Person. Das Firmenkonto wird gelöscht, offene Einladungen verfallen. Was Sie selbst für die Firma bestellt haben, bleibt in Ihrem Konto sichtbar.';
+    return 'Die Bestellungen der Firma sind dann für Sie nicht mehr sichtbar.';
+  });
   async function remove() {
     await buyer.call(`/companies/${removing!.company.id}/members/${removing!.member.id}`, 'DELETE');
     await buyer.refresh();
@@ -130,23 +171,24 @@
   </Card.Content>
 </Card.Root>
 
-<FormDialog bind:open={formOpen} title={editing ? 'Rechnungsadresse ändern' : 'Firmenkonto anlegen'} action="Speichern" onsubmit={save}>
-  <Input id="company-name" label="Name der Firma" autocomplete="organization" bind:value={form.name} />
-  <Input id="company-street" label="Straße und Hausnummer" autocomplete="street-address" bind:value={form.street} />
+<FormDialog bind:open={formOpen} title={editing ? 'Rechnungsadresse ändern' : 'Firmenkonto anlegen'} action="Speichern" answer={false} onsubmit={save}>
+  <Input id="company-name" label="Name der Firma" autocomplete="organization" error={missing.name} bind:value={form.name} />
+  <Input id="company-street" label="Straße und Hausnummer" autocomplete="street-address" error={missing.street} bind:value={form.street} />
   <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3">
-    <Input id="company-postal" label="Postleitzahl" autocomplete="postal-code" bind:value={form.postal_code} />
-    <Input id="company-city" label="Ort" autocomplete="address-level2" bind:value={form.city} />
+    <Input id="company-postal" label="Postleitzahl" autocomplete="postal-code" error={missing.postal_code} bind:value={form.postal_code} />
+    <Input id="company-city" label="Ort" autocomplete="address-level2" error={missing.city} bind:value={form.city} />
   </div>
 </FormDialog>
 
-<FormDialog bind:open={inviteOpen} title="Person einladen" description="Die Person bekommt eine E-Mail und muss die Einladung annehmen." action="Einladung senden" onsubmit={send}>
+<FormDialog bind:open={inviteOpen} title="Person einladen" description="Die Person bekommt eine E-Mail und muss die Einladung annehmen." action="Einladung senden" answer={false} onsubmit={send}>
   <Input id="invite-email" label="E-Mail" type="email" bind:value={inviteEmail} />
 </FormDialog>
 
 <FormDialog
   bind:open={removeOpen}
   title={removing?.member.me ? `„${removing.company.name}“ verlassen?` : `${removing?.member.email} entfernen?`}
-  description="Die Bestellungen der Firma sind dann nicht mehr sichtbar."
+  description={consequence}
+  answer={false}
   action={removing?.member.me ? 'Verlassen' : 'Entfernen'}
   destructive
   onsubmit={remove}

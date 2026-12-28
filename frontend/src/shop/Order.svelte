@@ -108,15 +108,18 @@
               <h2 class="m-0 mb-1 text-lg font-semibold">So geht es weiter</h2>
               <p class="m-0 break-words">
                 {#if order.status === 'reserved'}
-                  Sobald das Geld da ist, bekommen Sie Ihre Karten per E-Mail an {order.email}. Geht es nicht rechtzeitig
+                  Sobald das Geld da ist, können Sie Ihre Karten als PDF in Ihrem Konto laden. Geht es nicht rechtzeitig
                   ein, werden die Plätze wieder frei.
                 {:else}
-                  Ihre Karten bekommen Sie per E-Mail an {order.email}.
+                  Ihre Karten liegen als PDF in Ihrem Konto. Per E-Mail werden sie nicht verschickt.
                 {/if}
               </p>
-              <p class="m-0 mt-2 text-sm text-muted-foreground">
-                Diese Seite finden Sie über ihren Link wieder, zum Beispiel als Lesezeichen, oder in Ihrem
-                <a href="#{base}/account">Konto</a> mit {order.email}.
+              <p class="m-0 mt-2 break-words">
+                Für das Konto melden Sie sich mit {order.email} an. Ein Passwort brauchen Sie nicht.
+              </p>
+              <a class="inline-flex min-h-11 items-center font-medium" href="#{base}/account">Zum Konto</a>
+              <p class="m-0 text-sm text-muted-foreground">
+                Diese Seite finden Sie über ihren Link wieder, zum Beispiel als Lesezeichen.
               </p>
               {#if link}
                 <input class="mt-2 min-h-11 w-full rounded-lg border bg-background px-3" readonly value={link} aria-label="Link zu dieser Seite" onfocus={(e) => e.currentTarget.select()} />

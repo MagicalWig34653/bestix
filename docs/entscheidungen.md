@@ -379,3 +379,13 @@ Das Entfernen nach Ablauf der Frist ist noch nicht gebaut.
 ## 2026-12-28 · Eintrittskarten zunächst als PDF im Konto
 Bezahlte (auch kostenlose) Bestellungen lassen sich als PDF laden, je Platz eine Karte mit Nummer (HMAC aus dem
 Datenschlüssel, nicht erratbar). Noch ohne QR-Code, weil es den Einlass nicht gibt; Wallet ist Bau 10.
+
+## 2026-12-28 · Eine Zustimmung zu Neuigkeiten je Adresse
+Das Konto zeigt sie auch, wenn sie beim Bestellen erteilt wurde; Abschalten im Konto widerruft sie auch an allen
+Bestellungen der Adresse.
+
+## 2026-12-28 · Nachbesserungen aus der Abnahme der Kundenkonten
+Getippte, ungespeicherte Gruppenpreise bleiben beim Hinzufügen oder Entfernen einer Person stehen (nichts geht
+verloren, deshalb ohne Rückfrage); wer die Seite verlässt, wird gefragt. Die Bestätigungsseite verweist für die
+Karten auf das Konto, weil sie noch nicht per Mail kommen. In den Fenstern des Shops sagt der Knopf nach einem
+Fehlschlag nicht „Fehler“; die Verwaltung behält die Antwort aus dem Elementkatalog.

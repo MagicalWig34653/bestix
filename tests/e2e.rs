@@ -3856,7 +3856,8 @@ async fn the_account_shows_and_withdraws_the_consent_given_while_ordering() {
     let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
     assert_eq!(robin.account().await["newsletter"], true);
     // Switching it off withdraws it everywhere.
-    let own = json!({"name": "Robin", "street": "", "postal_code": "", "city": "", "newsletter": false});
+    let own =
+        json!({"name": "Robin", "street": "", "postal_code": "", "city": "", "newsletter": false});
     let (status, v) = robin.call(Method::PUT, "", own).await;
     assert_eq!(status, 200, "{v}");
     assert_eq!(robin.account().await["newsletter"], false);

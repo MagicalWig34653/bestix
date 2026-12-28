@@ -13,6 +13,7 @@
     destructive = false,
     onsubmit,
     onCloseAutoFocus,
+    answer = true,
     children,
   }: {
     open?: boolean;
@@ -23,6 +24,8 @@
     onsubmit: () => Promise<void>;
     /** Where the focus goes when the dialog is gone; by default back to what opened it. */
     onCloseAutoFocus?: (e: Event) => void;
+    /** false: after a failure the button keeps its name; the shop says what is wrong in words only. */
+    answer?: boolean;
     children?: Snippet;
   } = $props();
   let error = $state('');
@@ -60,7 +63,7 @@
       {/if}
       <Dialog.Footer>
         <Button type="button" variant="outline" class="min-h-11" onclick={() => (open = false)}>Abbrechen</Button>
-        <Button type="submit" variant={destructive ? 'destructive' : 'default'} class="min-h-11" disabled={busy} {busy} failed={!!error}>{action}</Button>
+        <Button type="submit" variant={destructive ? 'destructive' : 'default'} class="min-h-11" disabled={busy} {busy} failed={answer && !!error}>{action}</Button>
       </Dialog.Footer>
     </form>
   </Dialog.Content>

@@ -142,5 +142,6 @@
   description="Ihr Konto, Ihre Passkeys und Ihre Neuigkeiten-Einstellung werden entfernt. Ihre Karten bleiben gültig. Bestellungen und Rechnungen bleiben für die gesetzliche Frist gespeichert."
   action="Konto löschen"
   destructive
+  answer={false}
   onsubmit={remove}
 />

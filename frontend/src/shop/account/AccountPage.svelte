@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button';
+  import * as Card from '$lib/components/ui/card';
+  import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import { buyer } from '$lib/shop/account.svelte';
   import { pageHeading } from '$lib/shop/shop.svelte';
@@ -33,7 +35,8 @@
 {#if token}
   <SignIn {token} {base} {organizer} />
 {:else if !buyer.known}
-  <p class="text-muted-foreground" role="status">Wird geladen …</p>
+  <!-- The question who is signed in failed or is still open: a placeholder, or the reason with a second try. -->
+  <div class="mx-auto max-w-2xl"><Load load={() => buyer.load(buyer.organizer)}>{#snippet children()}{/snippet}</Load></div>
 {:else if !buyer.account}
   <SignIn {base} {organizer} />
 {:else}
@@ -58,6 +61,16 @@
         >
       {/each}
     </nav>
+    {#if current.route !== '/account/company'}
+      {#each buyer.account.companies.filter((c) => c.role === 'invited') as company (company.id)}
+        <Card.Root class="mb-4">
+          <Card.Content class="flex flex-col items-start gap-1">
+            <p class="m-0 break-words"><b>{company.name} lädt Sie ein</b>, für die Firma mitzubestellen.</p>
+            <a class="inline-flex min-h-11 items-center font-medium" href="#{base}/account/company">Einladung ansehen</a>
+          </Card.Content>
+        </Card.Root>
+      {/each}
+    {/if}
     {#key current.route}
       {#if current.route === '/account/data'}
         <Data account={buyer.account} {organizer} {base} />

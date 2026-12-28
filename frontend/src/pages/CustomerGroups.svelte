@@ -8,6 +8,7 @@
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import Page from '$lib/app/Page.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
   import { app } from '$lib/app/state.svelte';
 
   interface Group {
@@ -21,8 +22,11 @@
     events: { id: number; name: string; starts_at: string; ticket_types: { id: number; name: string; price_cents: number }[] }[];
   }
 
-  // What is typed into the price fields, by "group:ticket type".
+  // What is typed into the price fields, by "group:ticket type", and what the service has saved.
   let prices = $state<Record<string, string>>({});
+  let saved: Record<string, string> = {};
+  const typed = (key: string) => (prices[key] ?? '').trim();
+  const dirty = () => Object.keys(prices).some((key) => typed(key) !== (saved[key] ?? ''));
   let emails = $state<Record<number, string>>({});
   let failed = $state<Record<number, string>>({});
   let done = $state<Record<number, string>>({});
@@ -30,9 +34,17 @@
   const asText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
   const load = async () => {
     const data = await api<Data>(`/organizers/${app.organizer!.id}/customer-groups`);
-    prices = {};
+    const fresh: Record<string, string> = {};
     for (const group of data.groups)
-      for (const price of group.prices) prices[`${group.id}:${price.ticket_type_id}`] = asText(price.price_cents);
+      for (const price of group.prices) fresh[`${group.id}:${price.ticket_type_id}`] = asText(price.price_cents);
+    // What is typed and not saved stays, as long as its field still exists.
+    const fields = new Set(
+      data.groups.flatMap((g) => data.events.flatMap((e) => e.ticket_types.map((t) => `${g.id}:${t.id}`))),
+    );
+    const next = { ...fresh };
+    for (const key of Object.keys(prices)) if (fields.has(key) && typed(key) !== (saved[key] ?? '')) next[key] = prices[key];
+    saved = fresh;
+    prices = next;
     return data;
   };
   let loader = $state<{ reload: () => Promise<void> }>();
@@ -67,11 +79,11 @@
     const tickets = data.events.flatMap((event) => event.ticket_types);
     const changes: [number, number | null][] = [];
     for (const ticket of tickets) {
-      const typed = (prices[`${group.id}:${ticket.id}`] ?? '').trim();
-      const cents = typed ? parsePrice(typed) : null;
-      if (typed && cents === null) {
+      const value = typed(`${group.id}:${ticket.id}`);
+      const cents = value ? parsePrice(value) : null;
+      if (value && cents === null) {
         done[group.id] = '';
-        failed[group.id] = `„${typed}“ ist kein Preis. Schreiben Sie zum Beispiel 99 oder 99,50.`;
+        failed[group.id] = `„${value}“ ist kein Preis. Schreiben Sie zum Beispiel 99 oder 99,50.`;
         return;
       }
       const before = group.prices.find((p) => p.ticket_type_id === ticket.id)?.price_cents ?? null;
@@ -79,6 +91,8 @@
     }
     act(group.id, async () => {
       for (const [ticket, price_cents] of changes) await api(`/customer-groups/${group.id}/prices/${ticket}`, 'PUT', { price_cents });
+      // Saved now: the fields of this group take what the service says.
+      for (const ticket of tickets) delete prices[`${group.id}:${ticket.id}`];
       return 'Preise gespeichert.';
     });
   }
@@ -107,6 +121,8 @@
     await refresh();
   }
 </script>
+
+<Unsaved {dirty} />
 
 <Page title="Kundengruppen" intro="Für die Personen einer Gruppe gelten im Shop ihre Preise, sobald sie angemeldet sind.">
   {#snippet actions()}

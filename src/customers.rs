@@ -416,7 +416,8 @@ pub async fn login_by_code(
 /// What the account page shows about the person.
 pub async fn view(db: &MySqlPool, key: &DataKey, s: &Session) -> Result<Value> {
     let row = sqlx::query(
-        "SELECT c.profile, c.newsletter, g.name FROM customers c \
+        "SELECT c.profile, c.newsletter OR EXISTS (SELECT 1 FROM orders o WHERE o.organizer_id = c.organizer_id \
+         AND o.email_lookup = c.email_lookup AND o.newsletter), g.name FROM customers c \
          LEFT JOIN customer_groups g ON g.id = c.group_id WHERE c.id = ?",
     )
     .bind(s.id)
@@ -429,7 +430,8 @@ pub async fn view(db: &MySqlPool, key: &DataKey, s: &Session) -> Result<Value> {
         "street": profile.street,
         "postal_code": profile.postal_code,
         "city": profile.city,
-        "newsletter": row.try_get::<bool, _>(1)?,
+        // Given in the account or while ordering with this address.
+        "newsletter": row.try_get::<i64, _>(1)? != 0,
         "group": row.try_get::<Option<String>, _>(2)?,
         "csrf": s.csrf,
         "fresh": s.fresh,
@@ -448,11 +450,26 @@ pub struct Profile {
 
 pub async fn save_profile(db: &MySqlPool, key: &DataKey, s: &Session, new: &Profile) -> Result<()> {
     let address = new.address.clean(false)?;
+    let mut tx = db.begin().await?;
     sqlx::query("UPDATE customers SET profile = ?, newsletter = ? WHERE id = ?")
         .bind(seal(key, s.organizer, PROFILE_FIELD, &address)?)
         .bind(new.newsletter)
         .bind(s.id)
-        .execute(db)
+        .execute(&mut *tx)
+        .await?;
+    if !new.newsletter {
+        withdraw_consent(&mut tx, s.organizer, &key.lookup(s.organizer, &s.email)).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// News are no longer wanted: that holds for the consent of every order of the address as well.
+async fn withdraw_consent(c: &mut MySqlConnection, organizer: u64, lookup: &[u8]) -> Result<()> {
+    sqlx::query("UPDATE orders SET newsletter = FALSE WHERE organizer_id = ? AND email_lookup = ?")
+        .bind(organizer)
+        .bind(lookup)
+        .execute(c)
         .await?;
     Ok(())
 }
@@ -503,11 +520,7 @@ pub async fn delete(db: &MySqlPool, key: &DataKey, s: &Session) -> Result<()> {
     for company in companies {
         hand_over(&mut tx, company, s.id).await?;
     }
-    sqlx::query("UPDATE orders SET newsletter = FALSE WHERE organizer_id = ? AND email_lookup = ?")
-        .bind(s.organizer)
-        .bind(lookup.as_slice())
-        .execute(&mut *tx)
-        .await?;
+    withdraw_consent(&mut tx, s.organizer, &lookup).await?;
     sqlx::query("DELETE FROM customer_logins WHERE organizer_id = ? AND email_lookup = ?")
         .bind(s.organizer)
         .bind(lookup.as_slice())

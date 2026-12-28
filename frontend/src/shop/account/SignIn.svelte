@@ -2,6 +2,7 @@
   import { KeyRound, Mail } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
+  import { ApiError } from '$lib/api';
   import Notice from '$lib/app/Notice.svelte';
   import { passkeysSupported } from '$lib/passkeys';
   import { buyer } from '$lib/shop/account.svelte';
@@ -26,6 +27,8 @@
   let error = $state('');
   let fieldError = $state('');
   let busy = $state(false);
+  // The link no longer works (used or run out): only a new mail helps.
+  let spent = $state(false);
 
   function remember(next: { request: string; email: string }) {
     pending = next;
@@ -44,6 +47,7 @@
       await action();
     } catch (e) {
       error = (e as Error).message;
+      spent = !!token && e instanceof ApiError && e.status === 400;
     } finally {
       busy = false;
     }
@@ -81,8 +85,12 @@
       {#if token}
         <p class="m-0">Mit einem Klick sind Sie in Ihrem Konto.</p>
         {#if error}<Notice kind="error">{error}</Notice>{/if}
-        <Button class="min-h-12 w-full" disabled={busy} {busy} onclick={() => run(async () => { await buyer.signInWithLink(token); done(); })}>Jetzt anmelden</Button>
-        {#if error}<a class="inline-flex min-h-11 items-center font-medium" href="#{base}/account">Neue E-Mail anfordern</a>{/if}
+        {#if spent}
+          <Button class="min-h-12 w-full" href="#{base}/account">Neue E-Mail anfordern</Button>
+        {:else}
+          <Button class="min-h-12 w-full" disabled={busy} {busy} onclick={() => run(async () => { await buyer.signInWithLink(token); done(); })}>Jetzt anmelden</Button>
+          {#if error}<a class="inline-flex min-h-11 items-center font-medium" href="#{base}/account">Neue E-Mail anfordern</a>{/if}
+        {/if}
       {:else if pending.request}
         <p class="m-0 break-words">
           Wir haben eine E-Mail an <b>{pending.email}</b> geschickt. Tippen Sie dort auf den Link oder geben Sie den Code

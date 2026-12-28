@@ -65,9 +65,9 @@
               <a href="#{base || '/'}" class="inline-flex min-h-11 items-center text-sm font-medium text-ink">Alle Veranstaltungen</a>
             {/if}
             <a href="#{base}/account" class="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-sm font-medium text-ink" aria-current={accountPath ? 'page' : undefined}>
-              <CircleUser size={22} aria-hidden="true" />
-              <!-- A phone shows the symbol; its name stays for screen readers. -->
-              <span class="max-sm:sr-only">{buyer.account ? 'Mein Konto' : 'Anmelden'}</span>
+              <!-- A phone has room for one of the two: the word to sign in, afterwards the symbol. -->
+              <CircleUser size={22} aria-hidden="true" class={buyer.account ? '' : 'max-sm:hidden'} />
+              <span class={buyer.account ? 'max-sm:sr-only' : ''}>{buyer.account ? 'Mein Konto' : 'Anmelden'}</span>
             </a>
           </div>
         </div>

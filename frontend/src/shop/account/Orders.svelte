@@ -11,6 +11,7 @@
   const load = () => buyer.call<AccountOrder[]>('/orders');
   const day = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Berlin' });
   const iban = (value: string) => value.replace(/(.{4})/g, '$1 ').trim();
+  const ordered = (order: AccountOrder) => `Bestellung Nr. ${order.id} vom ${day.format(new Date(order.created_at))}`;
   const STATUS = { reserved: 'Zahlung offen', paid: 'Bezahlt', expired: 'Abgelaufen', cancelled: 'Storniert' };
 </script>
 
@@ -38,7 +39,8 @@
                   <Card.Content class="flex flex-wrap items-start gap-4">
                     <div class="min-w-0 flex-1 basis-60">
                       <p class="m-0 text-lg font-semibold">{formatPrice(order.total_cents)} bis zum {day.format(new Date(order.reserved_until))}</p>
-                      <p class="m-0 mb-2 break-words text-muted-foreground">{order.event.name}</p>
+                      <p class="m-0 break-words text-muted-foreground">{order.event.name}</p>
+                      <p class="m-0 mb-2 text-sm text-muted-foreground">{ordered(order)}</p>
                       <dl class="m-0">
                         <dt class="text-sm text-muted-foreground">Empfänger</dt>
                         <dd class="m-0 mb-1 font-semibold break-words">{order.payment!.recipient}</dd>
@@ -73,6 +75,7 @@
                     <h3 class="m-0 min-w-0 text-lg font-semibold break-words">{order.event.name}</h3>
                     <b class="text-sm">{STATUS[order.status]}</b>
                   </div>
+                  <p class="m-0 text-sm font-medium">{ordered(order)}</p>
                   <p class="m-0 text-sm text-muted-foreground">
                     {formatStart(order.event.starts_at)} · {order.event.location}{#if order.company}<br />Für {order.company}{/if}
                   </p>
@@ -82,6 +85,9 @@
                       <span class="whitespace-nowrap tabular-nums">{formatPrice(item.quantity * item.unit_price_cents)}</span>
                     </div>
                   {/each}
+                  {#if order.invoice}
+                    <p class="m-0 text-sm text-muted-foreground">Rechnung {order.invoice}</p>
+                  {/if}
                   {#if order.status === 'paid'}
                     <Button variant="outline" class="min-h-11 self-start" href={buyer.file(order.id, 'tickets')} download>
                       <Download size={18} aria-hidden="true" />Karten als PDF
@@ -106,6 +112,7 @@
                     <div class="min-w-0 flex-1 basis-48">
                       <p class="m-0 font-semibold break-words">{order.invoice}</p>
                       <p class="m-0 text-sm text-muted-foreground break-words">{order.event.name} · {formatPrice(order.total_cents)}</p>
+                      <p class="m-0 text-sm text-muted-foreground">zu {ordered(order)}</p>
                     </div>
                     <div class="flex flex-wrap gap-2">
                       <Button variant="outline" class="min-h-11" href={buyer.file(order.id, 'invoice')} download aria-label="Rechnung {order.invoice} als PDF">
