@@ -16,6 +16,8 @@ export interface ShopTicket {
   id: number;
   name: string;
   price_cents: number;
+  /** What a guest pays; differs for members of a customer group. */
+  regular_cents: number;
   remaining: number | null;
   description: string;
 }
@@ -60,6 +62,8 @@ const blank = () => ({
   postalCode: '',
   city: '',
   newsletter: false,
+  /** 0: ordered privately. */
+  companyId: 0,
 });
 
 const STORE = 'bestix-cart';

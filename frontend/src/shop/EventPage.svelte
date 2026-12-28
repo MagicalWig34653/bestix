@@ -6,6 +6,7 @@
   import { api, eventTime, formatPrice, formatStart } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
+  import { buyer } from '$lib/shop/account.svelte';
   import { cart, chooseEvent, pageHeading, selected, type ShopEvent, type ShopTicket } from '$lib/shop/shop.svelte';
 
   import Punch from '$lib/ticket/Punch.svelte';
@@ -88,7 +89,9 @@
       {/snippet}
     </Ticket>
     {#if event.description}<p class="mt-0 mb-2 break-words whitespace-pre-line">{event.description}</p>{/if}
-    <p class="mt-0 mb-4 text-sm text-muted-foreground">Freie Platzwahl. Sie brauchen kein Konto.</p>
+    <p class="mt-0 mb-4 text-sm text-muted-foreground">
+      Freie Platzwahl. {buyer.account ? 'Sie sind angemeldet.' : 'Sie brauchen kein Konto.'}
+    </p>
     <div class="grid items-start gap-4 md:grid-cols-[1.25fr_1fr]">
       <Card.Root class="min-w-0">
         <Card.Content>
@@ -106,6 +109,9 @@
                   {#if t.description}<p class="m-0 text-sm text-muted-foreground break-words">{t.description}</p>{/if}
                   <p class="m-0 text-sm">
                     <b>{formatPrice(t.price_cents)}</b>
+                    {#if t.price_cents !== t.regular_cents}
+                      <span class="text-muted-foreground">Ihr Preis, sonst {formatPrice(t.regular_cents)}</span>
+                    {/if}
                     <span class="text-muted-foreground">
                       {#if t.remaining === 0}· ausverkauft{:else if t.remaining !== null && t.remaining <= 20}· noch {t.remaining} {t.remaining === 1 ? 'Platz' : 'Plätze'}{/if}
                     </span>

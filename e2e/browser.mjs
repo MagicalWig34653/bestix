@@ -87,7 +87,7 @@ async function readableLarge(page, name) {
 async function go(page, view, title) {
   if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
-  await page.getByRole('navigation').getByRole('link', { name: title }).click();
+  await page.getByRole('navigation').getByRole('link', { name: title, exact: true }).click();
   await page.getByRole('heading', { level: 1, name: title }).waitFor();
 }
 
@@ -120,7 +120,7 @@ await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Mails', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Kundengruppen', 'Mails', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];

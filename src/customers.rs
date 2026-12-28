@@ -617,7 +617,7 @@ async fn companies(db: &MySqlPool, key: &DataKey, s: &Session) -> Result<Vec<Val
             }
         }
         out.push(json!({
-            "id": id, "name": address.name, "street": address.street,
+            "id": id, "me": s.id, "name": address.name, "street": address.street,
             "postal_code": address.postal_code, "city": address.city, "role": role, "members": members,
         }));
     }

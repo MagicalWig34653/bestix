@@ -3455,6 +3455,15 @@ async fn a_company_shares_its_orders_and_billing_address() {
     let account = kim.account().await;
     assert_eq!(account["companies"][0]["role"], "invited");
     assert_eq!(account["companies"][0]["members"], json!([]));
+    // Declining takes the invitation away; a new one can follow.
+    let own = account["companies"][0]["me"].as_u64().unwrap();
+    let decline = format!("{members}/{own}");
+    assert_eq!(kim.call(Method::DELETE, &decline, json!({})).await.0, 200);
+    assert_eq!(kim.account().await["companies"], json!([]));
+    let (status, v) = boss
+        .call(Method::POST, &members, json!({"email": "kim@example.test"}))
+        .await;
+    assert_eq!(status, 200, "{v}");
     let mut body = ordered_by("kim@example.test", event, ticket);
     body["company_id"] = json!(company);
     assert_eq!(kim.order(body.clone()).await.0, 404);

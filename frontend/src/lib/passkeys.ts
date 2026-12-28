@@ -28,16 +28,22 @@ function explain(e: unknown): never {
   throw e;
 }
 
-export async function addPasskey(name: string, password: string) {
-  const o = await api<{
-    challenge: string;
-    rp_id: string;
-    rp_name: string;
-    user_id: string;
-    user_name: string;
-    display_name: string;
-    exclude: string[];
-  }>('/account/passkeys/challenge', 'POST', { password });
+export interface CreationOptions {
+  challenge: string;
+  rp_id: string;
+  rp_name: string;
+  user_id: string;
+  user_name: string;
+  display_name: string;
+  exclude: string[];
+}
+export interface RequestOptions {
+  challenge: string;
+  rp_id: string;
+}
+
+/** Lets the device create a passkey; the answer goes back to the service as it is, with a name added. */
+export async function createPasskey(o: CreationOptions) {
   const credential = await navigator.credentials
     .create({
       publicKey: {
@@ -54,24 +60,33 @@ export async function addPasskey(name: string, password: string) {
   const response = (credential as PublicKeyCredential).response as AuthenticatorAttestationResponse;
   const publicKey = response.getPublicKey();
   if (!publicKey) throw new Error('Dieses Gerät kann hier keinen Passkey anlegen.');
-  await api('/account/passkeys', 'POST', {
-    name,
+  return {
     public_key: text(publicKey),
     authenticator_data: text(response.getAuthenticatorData()),
     client_data_json: text(response.clientDataJSON),
-  });
+  };
 }
 
-export async function signInWithPasskey(): Promise<Me> {
-  const o = await api<{ challenge: string; rp_id: string }>('/login/passkey/challenge', 'POST');
+/** Lets the person pick a passkey and signs the challenge with it. */
+export async function usePasskey(o: RequestOptions) {
   const credential = (await navigator.credentials
     .get({ publicKey: { challenge: bytes(o.challenge), rpId: o.rp_id, userVerification: 'required', timeout: 60_000 } })
     .catch(explain)) as PublicKeyCredential;
   const response = credential.response as AuthenticatorAssertionResponse;
-  return api<Me>('/login/passkey', 'POST', {
+  return {
     credential_id: text(credential.rawId),
     authenticator_data: text(response.authenticatorData),
     client_data_json: text(response.clientDataJSON),
     signature: text(response.signature),
-  });
+  };
+}
+
+export async function addPasskey(name: string, password: string) {
+  const options = await api<CreationOptions>('/account/passkeys/challenge', 'POST', { password });
+  await api('/account/passkeys', 'POST', { name, ...(await createPasskey(options)) });
+}
+
+export async function signInWithPasskey(): Promise<Me> {
+  const options = await api<RequestOptions>('/login/passkey/challenge', 'POST');
+  return api<Me>('/login/passkey', 'POST', await usePasskey(options));
 }

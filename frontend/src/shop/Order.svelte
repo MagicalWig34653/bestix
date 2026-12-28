@@ -115,7 +115,8 @@
                 {/if}
               </p>
               <p class="m-0 mt-2 text-sm text-muted-foreground">
-                Diese Seite finden Sie nur über ihren Link wieder. Speichern Sie ihn, zum Beispiel als Lesezeichen.
+                Diese Seite finden Sie über ihren Link wieder, zum Beispiel als Lesezeichen, oder in Ihrem
+                <a href="#{base}/account">Konto</a> mit {order.email}.
               </p>
               {#if link}
                 <input class="mt-2 min-h-11 w-full rounded-lg border bg-background px-3" readonly value={link} aria-label="Link zu dieser Seite" onfocus={(e) => e.currentTarget.select()} />
