@@ -3,12 +3,13 @@
 //! Protocol handling follows newsletter-rs (MIT, see NOTICE).
 
 use crate::accounts::{
-    self, Actor, EVENTS_MANAGE, EVENTS_VIEW, SETTINGS_MANAGE, USERS_MANAGE, UserChange,
+    self, Actor, CUSTOMERS_MANAGE, EVENTS_MANAGE, EVENTS_VIEW, SETTINGS_MANAGE, USERS_MANAGE,
+    UserChange,
 };
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::web::App;
-use crate::{mails, organizers, settings, shop};
+use crate::{customer_groups, mails, organizers, settings, shop};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -159,6 +160,41 @@ const TOOLS: &[Tool] = &[
         description: "Send a mail to everyone with a reserved or paid place of a published event: kind message, changed or called_off, with your message. It only sends the mail; orders and sale stay as they are. Ask the person first.",
         params: r#"{"id":{"type":"integer"},"kind":{"type":"string","enum":["message","changed","called_off"]},"message":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
         required: &["id", "kind", "message", "confirm"],
+    },
+    Tool {
+        name: "customer_groups_list",
+        right: Some(CUSTOMERS_MANAGE),
+        description: "Customer groups of an organizer with their members and prices, and the upcoming events with ticket types a price can be set for. Prices are in cents.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "customer_group_save",
+        right: Some(CUSTOMERS_MANAGE),
+        description: "Create a customer group (organizer_id), or rename one (id).",
+        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"}}"#,
+        required: &["name"],
+    },
+    Tool {
+        name: "customer_group_delete",
+        right: Some(CUSTOMERS_MANAGE),
+        description: "Delete a customer group; its members pay the regular price again. Ask first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "customer_group_price_set",
+        right: Some(CUSTOMERS_MANAGE),
+        description: "Price in cents, including tax, of a ticket type for a customer group (id). price_cents null takes the group price away.",
+        params: r#"{"id":{"type":"integer"},"ticket_type_id":{"type":"integer"},"price_cents":{"type":["integer","null"]}}"#,
+        required: &["id", "ticket_type_id", "price_cents"],
+    },
+    Tool {
+        name: "customer_group_assign",
+        right: Some(CUSTOMERS_MANAGE),
+        description: "Put the buyer with this email address into a customer group (group_id), or out of any (group_id null). Their prices apply once they have signed in with the address.",
+        params: r#"{"organizer_id":{"type":"integer"},"email":{"type":"string"},"group_id":{"type":["integer","null"]}}"#,
+        required: &["organizer_id", "email", "group_id"],
     },
     Tool {
         name: "settings_read",
@@ -405,6 +441,33 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             )
             .await?;
             json!({"ok": true, "recipients": recipients})
+        }
+        "customer_groups_list" => {
+            let organizer = number(a, "organizer_id")?;
+            customer_groups::list(db, &app.config.data_key, actor, organizer).await?
+        }
+        "customer_group_save" => {
+            let organizer = optional(a, "organizer_id")?.unwrap_or_default();
+            let id = optional(a, "id")?;
+            json!({"id": customer_groups::save(db, actor, organizer, id, text(a, "name")?).await?})
+        }
+        "customer_group_delete" => {
+            confirmed(a)?;
+            customer_groups::delete(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "customer_group_price_set" => {
+            let (group, ticket) = (number(a, "id")?, number(a, "ticket_type_id")?);
+            let price = optional(a, "price_cents")?;
+            customer_groups::set_price(db, actor, group, ticket, price).await?;
+            json!({"ok": true})
+        }
+        "customer_group_assign" => {
+            let organizer = number(a, "organizer_id")?;
+            let group = optional(a, "group_id")?;
+            let key = &app.config.data_key;
+            customer_groups::assign(db, key, actor, organizer, text(a, "email")?, group).await?;
+            json!({"ok": true})
         }
         "settings_read" => json!({"app_name": settings::app_name(db).await?}),
         "settings_save" => {

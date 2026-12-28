@@ -433,7 +433,7 @@ fn rows(invoice: &Invoice) -> Vec<Row> {
 
 /// The text with only what the font can draw, because PDF/A allows no missing glyphs. Anything else becomes a box;
 /// the XML inside the PDF keeps the original.
-fn printable(text: &str, font: &FontRef) -> String {
+pub(crate) fn printable(text: &str, font: &FontRef) -> String {
     let glyphs = font.charmap();
     text.chars()
         // Only choose the look of the character before them.
@@ -447,7 +447,7 @@ fn printable(text: &str, font: &FontRef) -> String {
 }
 
 /// Breaks a long line between words.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         let last = lines.last_mut().expect("never empty");

@@ -349,6 +349,14 @@ pub async fn save(
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            // Prices of customer groups stay with the ticket types that keep their name.
+            let group_prices: Vec<(u64, String, u64)> = sqlx::query_as(
+                "SELECT p.group_id, t.name, p.price_cents FROM group_prices p \
+                 JOIN ticket_types t ON t.id = p.ticket_type_id WHERE t.event_id = ?",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
             // A draft has no orders, so its ticket types are simply written again.
             for sql in [
                 "DELETE FROM ticket_types WHERE event_id = ?",
@@ -357,6 +365,18 @@ pub async fn save(
                 sqlx::query(sql).bind(id).execute(&mut *tx).await?;
             }
             write_ticket_types(&mut tx, id, &event).await?;
+            for (group, name, price) in group_prices {
+                sqlx::query(
+                    "INSERT IGNORE INTO group_prices (group_id, ticket_type_id, price_cents) \
+                     SELECT ?, id, ? FROM ticket_types WHERE event_id = ? AND name = ?",
+                )
+                .bind(group)
+                .bind(price)
+                .bind(id)
+                .bind(name)
+                .execute(&mut *tx)
+                .await?;
+            }
             id
         }
         None => {

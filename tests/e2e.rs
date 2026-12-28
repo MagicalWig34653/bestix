@@ -806,6 +806,7 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
             ("events.manage", true),
             ("orders.view", true),
             ("payments.manage", true),
+            ("customers.manage", true),
         ]
     );
     let (ok, out) = s
@@ -3731,7 +3732,11 @@ async fn deleting_the_account_keeps_the_invoices() {
     let (status, placed) = robin.order(body).await;
     assert_eq!(status, 201, "{placed}");
     let firm = json!({"name": "Beispiel GmbH", "street": "Firmenweg 5", "postal_code": "54321", "city": "Musterdorf"});
-    assert_eq!(robin.call(Method::POST, "/companies", firm).await.0, 201);
+    let (status, v) = robin.call(Method::POST, "/companies", firm).await;
+    assert_eq!(status, 201, "{v}");
+    let members = format!("/companies/{}/members", v["id"].as_u64().unwrap());
+    let invite = json!({"email": "never-signed-in@example.test"});
+    assert_eq!(robin.call(Method::POST, &members, invite).await.0, 200);
     let mut db = database(&s).await;
     let count = async |db: &mut MySqlConnection, sql: &'static str| -> i64 {
         sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
