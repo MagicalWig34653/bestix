@@ -3844,3 +3844,26 @@ async fn a_passkey_signs_a_customer_in_at_this_organizer_only() {
     assert_eq!(me.account().await["passkeys"], json!([]));
     drop(a);
 }
+
+#[tokio::test]
+async fn the_account_shows_and_withdraws_the_consent_given_while_ordering() {
+    let (s, server, _a, event, ticket) = account_shop().await;
+    let mut body = ordered_by("robin@example.test", event, ticket);
+    body["newsletter"] = json!(true);
+    let (status, placed) = order(&s, body).await;
+    assert_eq!(status, 201, "{placed}");
+    // The consent of the guest order is the one the account shows.
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    assert_eq!(robin.account().await["newsletter"], true);
+    // Switching it off withdraws it everywhere.
+    let own = json!({"name": "Robin", "street": "", "postal_code": "", "city": "", "newsletter": false});
+    let (status, v) = robin.call(Method::PUT, "", own).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(robin.account().await["newsletter"], false);
+    let mut db = database(&s).await;
+    let consents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM orders WHERE newsletter")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(consents, 0);
+}
