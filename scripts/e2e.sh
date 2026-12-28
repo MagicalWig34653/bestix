@@ -39,6 +39,9 @@ cargo run --quiet --example create_database -- "$name"
 port="${E2E_PORT:-$((20000 + RANDOM % 20000))}"
 BESTIX_DATA_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export BESTIX_DATA_KEY
+# The mail server of the browser run is played by the test itself.
+SMTP_PORT="${E2E_SMTP_PORT:-$((port + 1))}"
+export SMTP_PORT BESTIX_SMTP_URL="smtp://127.0.0.1:$SMTP_PORT" BESTIX_MAIL_FROM=tickets@example.test
 # Passkeys need a host name, not an address.
 export DATABASE_URL="$TEST_DATABASE_URL/$name" BESTIX_LISTEN="127.0.0.1:$port" BESTIX_PUBLIC_URL="http://localhost:$port"
 RUST_LOG=warn target/debug/bestix &

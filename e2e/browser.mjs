@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { checkMotion } from './motion.mjs';
+import { mailServer } from './mail-server.mjs';
 
 const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`);
 const { chromium } = require('playwright');
-const { BASE_URL, ADMIN_LINK, SHOTS } = process.env;
+const { BASE_URL, ADMIN_LINK, SHOTS, SMTP_PORT } = process.env;
+const mails = mailServer(Number(SMTP_PORT));
 const PASSWORD = 'browser-password-1';
 const VIEWS = [
   { name: 'desktop', viewport: { width: 1280, height: 860 } },
@@ -118,7 +120,7 @@ await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Mails', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
@@ -403,10 +405,11 @@ const toOverview = async () => {
   await guest.getByText('Alles in Ordnung').waitFor();
   await blocked.waitFor({ state: 'detached' });
 };
-for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people']) {
+for (const route of ['events', 'events/new', 'events/1', 'mails', 'groups', 'settings', 'people']) {
   await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();
+  if (route === 'mails') await shot(guest, 'mails-no-rights-mobile-light');
 }
 assert.ok((await guest.getByRole('link', { name: 'Zur Übersicht' }).boundingBox()).height >= 28, 'the way back is too small to tap');
 await shot(guest, 'no-rights-mobile-light');
@@ -949,6 +952,118 @@ for (const width of [320, 390]) {
 await elsewhere.context().close();
 
 await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, shots: SHOTS, problems });
+
+// Mails: the buyer got the order with its invoice; the organizer words them and writes to everyone.
+{
+  const order = await mails.find((m) => m.subject.startsWith('Ihre Bestellung'));
+  assert.match(order.text, /Hallo .+,[\s\S]*Teilnahmekarte/);
+  assert.match(order.text, /#\/(shop\/1\/)?order\/[\w-]+/);
+  assert.match(order.files.join(), /^Rechnung-.*\.pdf$/);
+  const received = await (await browser.newContext({ viewport: VIEWS[1].viewport, locale: 'de-DE' })).newPage();
+  await received.setContent(order.html);
+  await received.screenshot({ path: `${SHOTS}/mail-received-order-mobile.png`, fullPage: true });
+  await received.context().close();
+
+  await go(page, desktop, 'Mails');
+  await page.getByLabel('Welche Mail').selectOption('day_before');
+  await page.getByLabel('Betreff').fill('Bis morgen: {veranstaltung}');
+  await page.getByLabel('Text', { exact: true }).fill('Hallo {nmae}');
+  await page.getByRole('alert').getByText('Den Platzhalter {nmae} gibt es in dieser Mail nicht.').waitFor();
+  await shot(page, 'mails-error-desktop-light');
+  await page.getByLabel('Text', { exact: true }).fill('Hallo {name},\n\nbringen Sie gute Laune mit. Der Einlass beginnt um 8 Uhr.\n\n{veranstalter}');
+  const frame = page.frameLocator('iframe[title="Vorschau der Mail"]');
+  await frame.getByText('bringen Sie gute Laune mit').waitFor();
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await page.getByText('Gespeichert.', { exact: true }).waitFor();
+  await page.getByRole('option', { name: 'Am Vortag (angepasst)' }).waitFor({ state: 'attached' });
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const p = await open(view, scheme);
+      await p.goto(BASE_URL);
+      await signIn(p);
+      await go(p, view, 'Mails');
+      await p.getByLabel('Welche Mail').selectOption('day_before');
+      await p.frameLocator('iframe[title="Vorschau der Mail"]').getByText('gute Laune').waitFor();
+      await shot(p, `mails-${view.name}-${scheme}`);
+      await p.screenshot({ path: `${SHOTS}/mails-${view.name}-${scheme}-full.png`, fullPage: true, animations: 'disabled' });
+      await p.context().close();
+    }
+  }
+  await page.getByRole('button', { name: 'Standardtext wiederherstellen' }).click();
+  await page.getByRole('button', { name: 'Wiederherstellen', exact: true }).click();
+  await page.getByText('Der Standardtext gilt wieder.').waitFor();
+
+  const before = mails.received.length;
+  await go(page, desktop, 'Veranstaltungen');
+  await page.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
+  await page.getByRole('button', { name: 'Nachricht an alle' }).click();
+  await page.getByRole('button', { name: 'Jetzt senden' }).click();
+  await page.getByRole('dialog').getByText('Die Nachricht braucht 1 bis 2000 Zeichen.').waitFor();
+  await shot(page, 'message-dialog-empty-error-desktop-light');
+  await page.getByRole('button', { name: 'Abbrechen' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Nachricht an alle' }).click();
+  await page.getByLabel('Worum geht es?').selectOption('called_off');
+  await page.getByRole('dialog').getByText('der Shop verkauft weiter').waitFor();
+  await page.getByLabel('Worum geht es?').selectOption('changed');
+  await page.getByLabel('Ihre Nachricht').fill('Wir beginnen eine halbe Stunde später.');
+  await shot(page, 'message-dialog-desktop-light');
+  await page.setViewportSize(VIEWS[1].viewport);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot(page, 'message-dialog-mobile-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize(VIEWS[0].viewport);
+  await page.getByRole('button', { name: 'Jetzt senden' }).click();
+  await page.getByText(/Die Mail geht an \d+ Person/).waitFor();
+  await shot(page, 'message-sent-desktop-light');
+  const changed = await mails.find((m) => m.subject.startsWith('Änderung'), before);
+  assert.match(changed.text, /eine halbe Stunde später/);
+  const event = page.url();
+
+  // The other states of both places: loading, a failed load, no mail server, nobody to write to.
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const p = await open(view, scheme);
+      await p.goto(BASE_URL);
+      await signIn(p);
+      const suffix = `${view.name}-${scheme}`;
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      await p.route('**/api/organizers/*/mails', async (r) => {
+        await held;
+        const answer = await r.fetch();
+        await r.fulfill({ response: answer, json: { ...(await answer.json()), configured: false, failed: 2 } });
+      });
+      await go(p, view, 'Mails');
+      await p.locator('main [data-slot="skeleton"]').first().waitFor();
+      await shot(p, `mails-loading-${suffix}`);
+      release();
+      await p.getByText('Es werden noch keine Mails verschickt').waitFor();
+      await p.getByText('2 Mails ließen sich').waitFor();
+      await shot(p, `mails-no-server-${suffix}`);
+      await p.unroute('**/api/organizers/*/mails');
+      await p.route('**/api/organizers/*/mails', (r) => r.abort());
+      await p.reload();
+      await p.getByText('Keine Verbindung zum Server').waitFor();
+      await shot(p, `mails-load-error-${suffix}`);
+      await p.unroute('**/api/organizers/*/mails');
+      for (const [name, info, text] of [
+        ['empty', { configured: true, recipients: 0 }, 'Noch hat niemand bestellt.'],
+        ['no-server', { configured: false, recipients: 3 }, 'kein Mailversand eingerichtet'],
+        ['ready', null, 'mit reservierten oder bezahlten Plätzen'],
+      ]) {
+        if (info) await p.route('**/api/events/*/mails', (r) => r.fulfill({ json: info }));
+        await p.goto(event);
+        await p.reload();
+        await p.getByText(text).waitFor();
+        assert.equal(await p.getByRole('button', { name: 'Nachricht an alle' }).isDisabled(), info !== null);
+        await shot(p, `participants-${name}-${suffix}`);
+        await p.unroute('**/api/events/*/mails');
+      }
+      await p.context().close();
+    }
+  }
+}
 
 // Past events: below the coming ones, marked as over, no longer shown as on sale.
 const addEvent = async (name, start, publish) => {

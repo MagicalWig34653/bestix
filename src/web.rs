@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{mcp, oauth, organizers, settings, shop};
+use crate::{mails, mcp, oauth, organizers, settings, shop};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
@@ -613,6 +613,73 @@ async fn event_publish(State(app): Shared, s: Signed, Path(id): Path<u64>) -> An
     ok()
 }
 
+async fn mail_list(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let configured = app.config.mail.is_some();
+    Ok(Json(mails::read(&app.db, &s.actor, id, configured).await?))
+}
+
+async fn mail_save(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<mails::Wording>,
+) -> Answer {
+    mails::save(&app.db, &s.actor, id, &kind, &b).await?;
+    ok()
+}
+
+async fn mail_reset(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+) -> Answer {
+    mails::reset(&app.db, &s.actor, id, &kind).await?;
+    ok()
+}
+
+async fn mail_preview(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<mails::Wording>,
+) -> Answer {
+    Ok(Json(
+        mails::preview(&app.db, &s.actor, id, &kind, &b).await?,
+    ))
+}
+
+async fn message_audience(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let configured = app.config.mail.is_some();
+    Ok(Json(
+        mails::audience(&app.db, &s.actor, id, configured).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct MessageBody {
+    kind: String,
+    message: String,
+}
+
+async fn message_send(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<MessageBody>,
+) -> Answer {
+    let recipients = mails::send_to_all(
+        &app.db,
+        &app.config.data_key,
+        &s.actor,
+        id,
+        &b.kind,
+        &b.message,
+        app.config.mail.is_some(),
+    )
+    .await?;
+    Ok(Json(json!({ "recipients": recipients })))
+}
+
 async fn tokens(State(app): Shared, s: Signed) -> Answer {
     Ok(Json(json!(
         accounts::tokens(&app.db, s.actor.user_id).await?
@@ -865,6 +932,19 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/organizers", get(organizer_list))
         .route("/api/organizers/all", get(organizer_names))
         .route("/api/organizers/{id}/shop", get(shop_settings))
+        .route("/api/organizers/{id}/mails", get(mail_list))
+        .route(
+            "/api/organizers/{id}/mails/{kind}",
+            put(mail_save).delete(mail_reset),
+        )
+        .route(
+            "/api/organizers/{id}/mails/{kind}/preview",
+            post(mail_preview),
+        )
+        .route(
+            "/api/events/{id}/mails",
+            get(message_audience).post(message_send),
+        )
         .route("/api/organizers/{id}/shop/check", post(shop_check))
         .route(
             "/api/organizers/{id}/publish-warnings",

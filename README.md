@@ -1,11 +1,12 @@
 # Bestix
 
 Selbst betriebener Ticketshop: Rust-Dienst, MariaDB, Svelte-Oberfläche.
-Im Aufbau: Es werden noch keine Mails und keine Eintrittskarten verschickt.
+Im Aufbau: Es werden noch keine Eintrittskarten verschickt.
 
 Vorhanden: Shop je Veranstalter (auch unter eigener Domain) mit Gastbestellung, Zahlung per Überweisung und
-Rechnung (ZUGFeRD, XRechnung), Veranstaltungen anlegen und veröffentlichen, Anmeldung mit Passwort oder Passkey,
-Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten (MCP, mit Anmeldung über OAuth oder mit Schlüssel), helle und dunkle Oberfläche,
+Rechnung (ZUGFeRD, XRechnung), Mails an Käufer mit eigenen Texten, Veranstaltungen anlegen und veröffentlichen,
+Anmeldung mit Passwort oder Passkey, Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten
+(MCP, mit Anmeldung über OAuth oder mit Schlüssel), helle und dunkle Oberfläche,
 Betrieb mit Docker Compose oder Docker Swarm.
 
 - Betreiben: Branch [`deploy`](https://github.com/MagicalWig34653/bestix/tree/deploy), Anleitung in [docs/BETRIEB.md](docs/BETRIEB.md)

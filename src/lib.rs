@@ -10,6 +10,8 @@ pub mod error;
 pub mod events;
 pub mod healthcheck;
 pub mod invoices;
+pub mod mail_text;
+pub mod mails;
 pub mod mcp;
 pub mod oauth;
 pub mod orders;
