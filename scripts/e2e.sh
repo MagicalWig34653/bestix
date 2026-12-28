@@ -42,6 +42,8 @@ export BESTIX_DATA_KEY
 # The mail server of the browser run is played by the test itself.
 SMTP_PORT="${E2E_SMTP_PORT:-$((port + 1))}"
 export SMTP_PORT BESTIX_SMTP_URL="smtp://127.0.0.1:$SMTP_PORT" BESTIX_MAIL_FROM=tickets@example.test
+# The browser run may name the address a buyer comes from (order brake).
+export BESTIX_TRUSTED_PROXIES=127.0.0.1
 # Passkeys need a host name, not an address.
 export DATABASE_URL="$TEST_DATABASE_URL/$name" BESTIX_LISTEN="127.0.0.1:$port" BESTIX_PUBLIC_URL="http://localhost:$port"
 RUST_LOG=warn target/debug/bestix &
