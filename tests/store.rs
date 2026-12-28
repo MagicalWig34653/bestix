@@ -128,6 +128,7 @@ fn order(shop: &Shop, quantity: u32, email: &str) -> NewOrder {
         buyer_reference: String::new(),
         company: String::new(),
         newsletter: false,
+        account: None,
         items: vec![(shop.ticket, quantity)],
     }
 }
