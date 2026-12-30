@@ -7,7 +7,7 @@ use crate::crypto::DataKey;
 use crate::error::{Error, Result};
 use crate::events::venue_now;
 use crate::statement::{self, Incoming};
-use crate::{invoices, orders};
+use crate::{invoices, mails, orders};
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, MySqlPool, Row};
 use std::collections::BTreeSet;
@@ -325,6 +325,8 @@ pub struct Overview {
     pub dismissed: Vec<Booking>,
     pub can_manage: bool,
     pub can_import: bool,
+    /// Whether a mail server is set up: buyers then hear of their payment on their own.
+    pub mails: bool,
 }
 
 /// Seeing needs a right somewhere within the organizer; each row is then filtered by its event.
@@ -348,6 +350,7 @@ pub async fn overview(
     key: &DataKey,
     actor: &Actor,
     organizer: u64,
+    mails: bool,
 ) -> Result<Overview> {
     within(actor, organizer, ORDERS_VIEW)?;
     let can_import = actor.may(organizer, None, PAYMENTS_MANAGE);
@@ -360,6 +363,7 @@ pub async fn overview(
         dismissed: Vec::new(),
         can_manage: actor.rights_within(organizer).contains(&PAYMENTS_MANAGE),
         can_import,
+        mails,
     };
     let rows = sqlx::query(
         "SELECT o.id, o.event_id, i.number, o.buyer_name, e.name, o.status, CAST(o.total_cents AS SIGNED), \
@@ -555,6 +559,7 @@ async fn take_in(
             Some(done.last_insert_id()),
         )
         .await?;
+        mails::queue(&mut tx, order.id, "paid", None).await?;
     }
     tx.commit().await?;
     Ok(Some(matched.is_some()))
@@ -686,6 +691,7 @@ pub async fn assign(
             .bind(order)
             .execute(&mut *tx)
             .await?;
+        mails::queue(&mut tx, order, "paid", None).await?;
     }
     add_payment(&mut tx, actor, order, cents, "payment", Some(id)).await?;
     tx.commit().await?;

@@ -12,6 +12,8 @@ pub mod events;
 pub mod healthcheck;
 pub mod invoices;
 pub mod layout;
+pub mod mail_text;
+pub mod mails;
 pub mod mcp;
 pub mod oauth;
 pub mod orders;

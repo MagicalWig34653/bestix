@@ -373,7 +373,7 @@ ab elf Einträgen mit Suche. Überall heißt es „Team“, auch in Rechten und 
 Grund: Befunde der Abnahme (lange Seite am Handy, irreführende Summe, Zahlen, die zu keiner Liste passten).
 
 ## 2026-12-25 · Ein Designer für Rechnung, Karte und Bescheinigung
-Karte 8FD136BE (SPEC §2.1 Dokumente). Seite „Dokumente“ und MCP, Regeln in `src/documents.rs`. Gestaltet wird je
+Seite „Dokumente“ und MCP, Regeln in `src/documents.rs`. Gestaltet wird je
 Veranstalter, nicht je Veranstaltung: Schrift, Farbe der Überschriften, Texte mit Platzhaltern, bei der Karte „A4 zum
 Falten“ (zweimal gefaltet ergibt A6) oder A6. Freie Anordnung mit der Maus und ein Logo gibt es nicht, weil beides
 nicht vorgegeben ist. Pflichtangaben der Rechnung setzt immer das Programm. Karten und Bescheinigungen werden noch
@@ -399,3 +399,36 @@ lässt. Ob sie eingebettet werden darf, verantwortet, wer sie hochlädt; die Obe
 Wie am 2026-12-22 angekündigt kommt die Rolle mit ihrer Funktion: `design.manage` je Veranstalter, die Rolle
 „Gestaltung“ (dazu „Veranstaltungen ansehen“). Die Migration gibt das Recht allen Gruppen, die Veranstaltungen und
 Zahlungen verwalten (Verwaltung, Inhaber).
+
+## 2026-12-25 · Mails: Warteschlange in der Datenbank, Versand per SMTP
+Grundlage ist die Karte „Bau 06: Mails“; damit ist „Die Basis verschickt keine Mails“ (2026-12-21) und
+„Bestätigung vorerst nur als Seite“ (2026-12-22) für die Käufer-Mails überholt. Einladungen bleiben Links, die
+Bestätigung des Neuigkeiten-Hakens ist nicht Teil davon. Eine Mail wird in derselben Transaktion vorgemerkt wie die
+Änderung, die sie auslöst (`src/mails.rs`), jede Replica sendet; sie geht mindestens einmal raus. Adressen stehen
+nicht in der Warteschlange, sie kommen beim Senden aus der Bestellung. Mailserver nur über `BESTIX_SMTP_URL` und
+`BESTIX_MAIL_FROM` (Betreiber, nicht Oberfläche, wie der Datenschlüssel). Was älter als drei Tage ist, wird nicht
+mehr gesendet.
+
+## 2026-12-25 · Gestaltbar heißt: Betreff und Text je Veranstalter
+Je Mailart mit Platzhaltern, Vorschau und Rückkehr zum Standardtext; Kopf in Papierfarbe der Veranstaltung. Ein
+freier Baukasten (Bilder, Logo, Farben) kommt, wenn es den Gestaltungsbereich gibt. Ändern darf, wer alle
+Veranstaltungen des Veranstalters verwaltet (`events.manage`); ein eigenes Recht „Gestaltung“ gibt es noch nicht.
+
+## 2026-12-25 · Wann die Mails gehen
+Erinnerung: drei Tage bevor die Reservierung abläuft, frühestens zwei Tage nach der Bestellung. Vortag: ab 9 Uhr
+Ortszeit, nur bezahlte (auch kostenlose) Bestellungen. Storno: auch wenn eine Reservierung unbezahlt abläuft.
+Änderung, Absage und Nachricht schickt der Veranstalter selbst an alle mit reservierten oder bezahlten Plätzen,
+eine je Adresse; die Mail ändert weder Veranstaltung noch Bestellungen.
+
+## 2026-12-25 · Noch ohne Auslöser in der Oberfläche
+„Zahlung eingegangen“ und Storno von Hand hängen an `orders::mark_paid` und `orders::cancel`; dafür gibt es noch
+keine Ansicht und kein MCP-Werkzeug. Eintrittskarten gibt es noch nicht, die Zahlungsmail trägt deshalb keine.
+
+## 2026-12-30 · Die Zahlungsmail folgt jedem Weg
+
+„Zahlung eingegangen“ geht nach jedem Weg hinaus, auf dem eine Bestellung bezahlt wird: Abhaken von Hand,
+Kontoauszug und Zuordnen einer Buchung. Vorher hing sie nur am Abhaken. Die Seite „Zahlungen“ sagt das vorher und
+nennt es auch, wenn kein Versand eingerichtet ist (ersetzt den Satz „verschickt noch keine E-Mail“ vom
+2026-12-25). Wird eine Zahlung zurückgenommen, bleibt die verschickte Mail bestehen; sie enthält keine Karten, und
+ein zweites Bezahlen verschickt sie nicht erneut. Damit haben die Mails ihren Auslöser in der Oberfläche.
+Die Erinnerung von Hand bleibt neben der automatischen bestehen; der Dialog nennt beide.

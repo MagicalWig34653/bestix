@@ -5,13 +5,13 @@ version: '3.8'
 # Abweichung VORLAGE-DATEI[deploy/swarm/healthcheck.sh]: the image has no shell; `bestix healthcheck` checks /ready.
 # Abweichung VORLAGE-STACK[source]: belongs to the configs entry of the template (see next line).
 # Abweichung VORLAGE-STACK[configs]: no check script to mount, the program checks itself (see above).
-# Abweichung VORLAGE-DATEI[deploy/swarm/stack.*.yaml]: no mail, push, AI, GitHub, S3, pinned service or rotatable key in Bestix.
+# Abweichung VORLAGE-DATEI[deploy/swarm/stack.*.yaml]: no mail secret yet, push, AI, GitHub, S3, pinned service or rotatable key in Bestix.
 # Abweichung VORLAGE-DATEI[docs/GITHUB-APP-EINRICHTUNG.md]: Bestix has no GitHub App.
 # Abweichung VORLAGE-SECRET[bootstrap_token]: the first account is created by setup.sh with `bestix user create`
 # (one-time link), so there is no start secret.
 # Abweichung VORLAGE-SECRET[*_key]: only the database password and the data key; none of these features exist.
 # Abweichung VORLAGE-SECRET[*_secret]: see above.
-# Abweichung VORLAGE-SECRET[smtp_password]: Bestix sends no mail.
+# Abweichung VORLAGE-SECRET[smtp_password]: the Swarm deployment has no mail server setting yet.
 # Abweichung VORLAGE-SECRET[settings_key_previous]: the data key is never rotated (stored data would be unreadable).
 x-env: &env
   DB_HOST: ${DB_HOST:?Einrichtung unvollständig, DB_HOST fehlt. Zuerst deploy/swarm/setup.sh ausführen}

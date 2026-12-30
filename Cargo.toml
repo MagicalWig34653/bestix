@@ -40,8 +40,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Bot protection for the shop: the core of torwache (public repository), pinned to a fixed state.
 verification = { git = "https://github.com/MagicalWig34653/torwache", rev = "657ea25e8182ad0cc6da2d349391f3439f7a4f3d" }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "hostname"] }
 
 [dev-dependencies]
+mailparse = "0.19.0"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 
 [profile.release]

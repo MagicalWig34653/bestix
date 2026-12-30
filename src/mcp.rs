@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::layout::Item;
 use crate::web::App;
-use crate::{invoices, orders, organizers, payments, settings, shop};
+use crate::{invoices, mails, orders, organizers, payments, settings, shop};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -164,6 +164,13 @@ const TOOLS: &[Tool] = &[
         required: &["id", "confirm"],
     },
     Tool {
+        name: "mails_read",
+        right: Some(EVENTS_MANAGE),
+        description: "The mails of an organizer: when each is sent, subject, text, placeholders, and whether a mail server is set up.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
         name: "payments_read",
         right: Some(ORDERS_VIEW),
         description: "Payments of an organizer: open orders, paid ones, refunds due, and incoming bookings to check (review) or set aside (dismissed). Amounts in cents.",
@@ -171,9 +178,37 @@ const TOOLS: &[Tool] = &[
         required: &["organizer_id"],
     },
     Tool {
+        name: "mail_save",
+        right: Some(EVENTS_MANAGE),
+        description: "Change subject or text of one mail (kind as in mails_read). Omitted parts stay. Placeholders are written in braces.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "mail_reset",
+        right: Some(EVENTS_MANAGE),
+        description: "Go back to the program's wording of one mail.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "mail_preview",
+        right: Some(EVENTS_MANAGE),
+        description: "One mail filled with invented values; subject and body preview a draft without saving it.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "event_mail_send",
+        right: Some(EVENTS_MANAGE),
+        description: "Send a mail to everyone with a reserved or paid place of a published event: kind message, changed or called_off, with your message. It only sends the mail; orders and sale stay as they are. Ask the person first.",
+        params: r#"{"id":{"type":"integer"},"kind":{"type":"string","enum":["message","changed","called_off"]},"message":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["id", "kind", "message", "confirm"],
+    },
+    Tool {
         name: "order_paid",
         right: Some(PAYMENTS_MANAGE),
-        description: "Record that the full amount of an open order arrived. The order page then shows it as paid; no mail is sent. Ask the person first. Way back: order_payment_undo.",
+        description: "Record that the full amount of an open order arrived. The order page then shows it as paid, and the buyer is mailed if a mail server is set up (payments_read: mails). Ask the person first. Way back: order_payment_undo.",
         params: CONFIRM,
         required: &["id", "confirm"],
     },
@@ -215,14 +250,14 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "statement_import",
         right: Some(PAYMENTS_MANAGE),
-        description: "Read a bank statement (content of a CAMT XML or CSV file): orders whose invoice number and amount fit are marked paid, the rest is kept to check. The same booking is never taken twice.",
+        description: "Read a bank statement (content of a CAMT XML or CSV file): orders whose invoice number and amount fit are marked paid, the rest is kept to check. Buyers of orders marked paid are mailed if a mail server is set up. The same booking is never taken twice.",
         params: r#"{"organizer_id":{"type":"integer"},"content":{"type":"string"}}"#,
         required: &["organizer_id", "content"],
     },
     Tool {
         name: "transaction_assign",
         right: Some(PAYMENTS_MANAGE),
-        description: "Give a booking to an order (order_id or invoice number). An open order is then paid, also if the amount is lower (the difference stays visible); for any other the money is due back. Ask the person first.",
+        description: "Give a booking to an order (order_id or invoice number). An open order is then paid, also if the amount is lower (the difference stays visible); for any other the money is due back. The buyer of an order that becomes paid is mailed if a mail server is set up. Ask the person first.",
         params: r#"{"id":{"type":"integer"},"order_id":{"type":"integer"},"number":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
         required: &["id", "confirm"],
     },
@@ -514,9 +549,53 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             events::publish(db, actor, id).await?;
             json!({"ok": true, "warnings": shop::event_warnings(db, actor, id).await?})
         }
+        "mails_read" => {
+            let configured = app.config.mail.is_some();
+            mails::read(db, actor, number(a, "organizer_id")?, configured).await?
+        }
+        "mail_save" => {
+            let new = mails::Wording::deserialize(a)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            let organizer = number(a, "organizer_id")?;
+            mails::save(db, actor, organizer, text(a, "kind")?, &new).await?;
+            json!({"ok": true})
+        }
+        "mail_reset" => {
+            mails::reset(db, actor, number(a, "organizer_id")?, text(a, "kind")?).await?;
+            json!({"ok": true})
+        }
+        "mail_preview" => {
+            let draft = mails::Wording::deserialize(a)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            let organizer = number(a, "organizer_id")?;
+            mails::preview(db, actor, organizer, text(a, "kind")?, &draft).await?
+        }
+        "event_mail_send" => {
+            confirmed(a)?;
+            let recipients = mails::send_to_all(
+                db,
+                &app.config.data_key,
+                actor,
+                number(a, "id")?,
+                text(a, "kind")?,
+                text(a, "message")?,
+                app.config.mail.is_some(),
+            )
+            .await?;
+            json!({"ok": true, "recipients": recipients})
+        }
         "payments_read" => {
             let organizer = number(a, "organizer_id")?;
-            json!(payments::overview(db, &app.config.data_key, actor, organizer).await?)
+            json!(
+                payments::overview(
+                    db,
+                    &app.config.data_key,
+                    actor,
+                    organizer,
+                    app.config.mail.is_some()
+                )
+                .await?
+            )
         }
         "order_paid" => {
             confirmed(a)?;

@@ -44,6 +44,10 @@ async fn start() -> Service {
 
 /// Starts the service with its database reached through `server` (the real one or a proxy to it).
 async fn start_on(server: &str) -> Service {
+    start_with(server, &[]).await
+}
+
+async fn start_with(server: &str, env: &[(&str, String)]) -> Service {
     static N: AtomicU32 = AtomicU32::new(0);
     let db = format!(
         "e2e_{}_{}",
@@ -74,6 +78,7 @@ async fn start_on(server: &str) -> Service {
         .env("BESTIX_LISTEN", format!("127.0.0.1:{port}"))
         .env("BESTIX_PUBLIC_URL", &base)
         .env("BESTIX_DATA_KEY", DATA_KEY)
+        .envs(env.iter().map(|(name, value)| (*name, value)))
         .stdout(Stdio::null())
         .spawn()
         .expect("start bestix");
@@ -2344,6 +2349,354 @@ async fn an_address_that_cannot_receive_mail_is_refused() {
     }
 }
 
+// ---- Mails ----------------------------------------------------------------------------------------------------
+
+/// A mail server that only keeps what it is given.
+#[derive(Clone)]
+struct MailServer {
+    url: String,
+    received: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+struct Mail {
+    to: String,
+    from: String,
+    reply_to: String,
+    subject: String,
+    text: String,
+    html: String,
+    attachments: Vec<String>,
+}
+
+async fn mail_server() -> MailServer {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = MailServer {
+        url: format!("smtp://{}", listener.local_addr().unwrap()),
+        received: Default::default(),
+    };
+    let received = server.received.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let received = received.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut read = BufReader::new(read);
+                let mut data: Option<Vec<u8>> = None;
+                write.write_all(b"220 test\r\n").await.ok()?;
+                loop {
+                    let mut line = Vec::new();
+                    if read.read_until(b'\n', &mut line).await.ok()? == 0 {
+                        return Some(());
+                    }
+                    let answer: &[u8] = match data.as_mut() {
+                        Some(body) if line == b".\r\n" => {
+                            received.lock().unwrap().push(std::mem::take(body));
+                            data = None;
+                            b"250 ok\r\n"
+                        }
+                        Some(body) => {
+                            body.extend_from_slice(line.strip_prefix(b".").unwrap_or(&line));
+                            continue;
+                        }
+                        None if line.starts_with(b"DATA") => {
+                            data = Some(Vec::new());
+                            b"354 go\r\n"
+                        }
+                        None if line.starts_with(b"QUIT") => b"221 bye\r\n",
+                        None => b"250 ok\r\n",
+                    };
+                    write.write_all(answer).await.ok()?;
+                }
+            });
+        }
+        Some(())
+    });
+    server
+}
+
+fn read_mail(raw: &[u8]) -> Mail {
+    use mailparse::{MailHeaderMap, ParsedMail};
+    let parsed = mailparse::parse_mail(raw).unwrap();
+    let header = |name: &str| parsed.headers.get_first_value(name).unwrap_or_default();
+    let mut mail = Mail {
+        to: header("To"),
+        from: header("From"),
+        reply_to: header("Reply-To"),
+        subject: header("Subject"),
+        text: String::new(),
+        html: String::new(),
+        attachments: Vec::new(),
+    };
+    fn walk(part: &ParsedMail, mail: &mut Mail) {
+        let file = part
+            .get_content_disposition()
+            .params
+            .get("filename")
+            .cloned();
+        match (file, part.ctype.mimetype.as_str()) {
+            (Some(file), _) => mail.attachments.push(file),
+            (None, "text/plain") => mail.text = part.get_body().unwrap().replace("\r\n", "\n"),
+            (None, "text/html") => mail.html = part.get_body().unwrap(),
+            _ => part.subparts.iter().for_each(|p| walk(p, mail)),
+        }
+    }
+    walk(&parsed, &mut mail);
+    mail
+}
+
+impl MailServer {
+    /// Waits for the `n`th mail (from 1) and reads it.
+    async fn mail(&self, n: usize) -> Mail {
+        for _ in 0..150 {
+            let raw = self.received.lock().unwrap().get(n - 1).cloned();
+            if let Some(raw) = raw {
+                return read_mail(&raw);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("mail {n} did not arrive");
+    }
+}
+
+async fn start_with_mail() -> (Service, MailServer) {
+    let server = mail_server().await;
+    let s = start_with(
+        &server_url(),
+        &[
+            ("BESTIX_SMTP_URL", server.url.clone()),
+            ("BESTIX_MAIL_FROM", "tickets@example.test".to_string()),
+        ],
+    )
+    .await;
+    (s, server)
+}
+
+#[tokio::test]
+async fn a_buyer_gets_the_order_with_invoice_and_link_in_the_organizers_wording() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    let (event, ticket) = on_sale(&a, "Fachtag", 12900, 10, 5).await;
+    let (status, v) = a.save_shop(organizer_data()).await;
+    assert_eq!(status, 200, "{v}");
+    let (status, mails) = a.get("/api/organizers/1/mails").await;
+    assert_eq!(status, 200, "{mails}");
+    assert_eq!(mails["configured"], true);
+    let kinds: Vec<&str> = mails["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "order",
+            "paid",
+            "reminder",
+            "day_before",
+            "changed",
+            "called_off",
+            "cancelled",
+            "message"
+        ]
+    );
+
+    let wording = json!({"subject": "Ihre Karten für {veranstaltung}",
+        "body": "Hallo {name},\n\n{bestellung}\n\n{zahlung}\n\n{link}\n\n<b>nicht fett</b>"});
+    let (status, answer) = a
+        .call(Method::PUT, "/api/organizers/1/mails/order", wording)
+        .await;
+    assert_eq!(status, 200, "{answer}");
+
+    // Over 250 € the invoice needs the address.
+    let mut body = buyer(event, ticket, 2);
+    body["street"] = json!("Musterstraße 4");
+    body["postal_code"] = json!("12345");
+    body["city"] = json!("Beispielstadt");
+    body["company"] = json!("Praxis Beispiel");
+    let (status, placed) = order(&s, body).await;
+    assert_eq!(status, 201, "{placed}");
+    let mail = server.mail(1).await;
+    assert!(mail.to.contains("robin@example.test"), "{}", mail.to);
+    assert!(mail.from.contains("tickets@example.test"), "{}", mail.from);
+    assert!(mail.reply_to.contains('@'), "{}", mail.reply_to);
+    assert_eq!(mail.subject, "Ihre Karten für Fachtag");
+    for part in [
+        "Hallo Robin Beispiel,",
+        "2 × Teilnahmekarte",
+        "258,00 €",
+        "IBAN: DE02 1203 0000 0000 2020 51",
+        &format!("/order/{}", placed["token"].as_str().unwrap()),
+    ] {
+        assert!(mail.text.contains(part), "{part}: {}", mail.text);
+    }
+    assert!(mail.html.contains("&lt;b&gt;nicht fett"), "{}", mail.html);
+    assert_eq!(mail.attachments.len(), 1, "{:?}", mail.attachments);
+    assert!(mail.attachments[0].starts_with("Rechnung-"));
+
+    // Back to the program's text.
+    let (status, _) = a
+        .call(Method::DELETE, "/api/organizers/1/mails/order", json!({}))
+        .await;
+    assert_eq!(status, 200);
+    let (_, mails) = a.get("/api/organizers/1/mails").await;
+    assert_eq!(mails["templates"][0]["changed"], false);
+}
+
+#[tokio::test]
+async fn wording_is_checked_and_previewed_in_web_and_assistant() {
+    let s = start().await;
+    let a = s.admin().await;
+    let refused = |kind: &'static str, subject: &'static str, body: &'static str| {
+        let a = &a;
+        async move {
+            let (status, answer) = a
+                .call(
+                    Method::PUT,
+                    &format!("/api/organizers/1/mails/{kind}"),
+                    json!({"subject": subject, "body": body}),
+                )
+                .await;
+            assert_eq!(status, 400, "{answer}");
+            (
+                answer["field"].as_str().unwrap().to_string(),
+                answer["error"].as_str().unwrap().to_string(),
+            )
+        }
+    };
+    let (field, message) = refused("order", "Hallo", "Hallo {nmae}").await;
+    assert_eq!(field, "body");
+    assert!(message.contains("{nmae}"), "{message}");
+    let (field, message) = refused("message", "Neuigkeiten", "Hallo {name}").await;
+    assert_eq!(field, "body");
+    assert!(message.contains("{nachricht}"), "{message}");
+    assert_eq!(refused("order", " ", "Hallo").await.0, "subject");
+
+    let (status, preview) = a
+        .call(
+            Method::POST,
+            "/api/organizers/1/mails/day_before/preview",
+            json!({"subject": "Morgen: {veranstaltung}", "body": "Bis morgen, {name}!"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{preview}");
+    assert!(preview["subject"].as_str().unwrap().starts_with("Morgen: "));
+    assert!(preview["html"].as_str().unwrap().contains("Bis morgen, "));
+
+    // Without a mail server nothing can be sent, and the page says so.
+    let (_, mails) = a.get("/api/organizers/1/mails").await;
+    assert_eq!(mails["configured"], false);
+
+    let (status, created) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "Laptop", "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let token = created["token"].as_str().unwrap();
+    let (ok, out) = s
+        .tool(
+            token,
+            "mail_save",
+            json!({"organizer_id": 1, "kind": "paid", "subject": "Danke", "body": "Danke, {name}."}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(token, "mails_read", json!({"organizer_id": 1}))
+        .await;
+    assert!(ok && out.contains("Danke, {name}."), "{out}");
+    let (ok, out) = s
+        .tool(
+            token,
+            "mail_preview",
+            json!({"organizer_id": 1, "kind": "paid"}),
+        )
+        .await;
+    assert!(ok && out.contains("Danke, "), "{out}");
+    let (ok, out) = s
+        .tool(
+            token,
+            "mail_reset",
+            json!({"organizer_id": 1, "kind": "paid"}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(
+            token,
+            "mail_save",
+            json!({"organizer_id": 1, "kind": "paid", "subject": "Danke", "body": "{x}"}),
+        )
+        .await;
+    assert!(!ok && out.contains("{x}"), "{out}");
+}
+
+#[tokio::test]
+async fn a_message_reaches_every_participant_once() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    let (event, ticket) = on_sale(&a, "Fachtag", 0, 20, 5).await;
+    let path = format!("/api/events/{event}/mails");
+    let send = json!({"kind": "message", "message": "Der Einlass beginnt um 8 Uhr."});
+    let (status, answer) = a.call(Method::POST, &path, send.clone()).await;
+    assert_eq!(status, 400, "nobody to write to: {answer}");
+
+    // Two orders of one person and one of another.
+    for email in [
+        "robin@example.test",
+        "Robin@example.test",
+        "kim@example.test",
+    ] {
+        let mut body = buyer(event, ticket, 1);
+        body["email"] = json!(email);
+        assert_eq!(order(&s, body).await.0, 201);
+    }
+    server.mail(3).await;
+    let (_, info) = a.get(&path).await;
+    assert_eq!(info, json!({"configured": true, "recipients": 2}));
+    let (status, answer) = a.call(Method::POST, &path, send).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["recipients"], 2);
+    let mut to = Vec::new();
+    for n in [4, 5] {
+        let mail = server.mail(n).await;
+        assert!(
+            mail.text.contains("Der Einlass beginnt um 8 Uhr."),
+            "{}",
+            mail.text
+        );
+        to.push(mail.to.to_lowercase());
+    }
+    to.sort();
+    assert!(to[0].contains("kim@") && to[1].contains("robin@"), "{to:?}");
+
+    let (status, created) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "Laptop", "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let token = created["token"].as_str().unwrap();
+    let call = json!({"id": event, "kind": "called_off", "message": "Leider fällt der Tag aus."});
+    let (ok, _) = s.tool(token, "event_mail_send", call.clone()).await;
+    assert!(!ok, "needs the person's consent");
+    let mut call = call;
+    call["confirm"] = json!(true);
+    let (ok, out) = s.tool(token, "event_mail_send", call).await;
+    assert!(ok, "{out}");
+    let mail = server.mail(6).await;
+    assert!(mail.subject.contains("Absage"), "{}", mail.subject);
+    assert!(mail.text.contains("Leider fällt der Tag aus."));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(server.received.lock().unwrap().len(), 7, "each mail once");
+}
+
 // ---- Documents: one designer for invoice, ticket and certificate ----
 
 const DOCUMENTS: &str = "/api/organizers/1/documents";
@@ -3752,4 +4105,54 @@ async fn an_assignment_can_be_taken_back_without_touching_earlier_money() {
     assert_eq!(numbers_of(&v["open"]), [kim.2.as_str()], "{v}");
     assert_eq!(numbers_of(&v["paid"]), [robin.2.as_str()], "{v}");
     assert_eq!(v["review"].as_array().unwrap().len(), 2, "{v}");
+}
+
+#[tokio::test]
+async fn the_payment_mail_also_follows_a_bank_statement_and_an_assignment() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+        ],
+    )
+    .await;
+    let [robin, kim] = [&orders[0], &orders[1]];
+    let file = csv(&[
+        ("258,00", "Robin Beispiel", &robin.2),
+        ("129,00", "Kim Muster", "Fachtag"),
+    ]);
+    let (status, v) = upload(&a, &file).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["matched"], 1);
+    let booking = overview(&a).await["review"][0]["id"].as_u64().unwrap();
+    let (status, v) = a
+        .call(
+            Method::POST,
+            &format!("/api/transactions/{booking}/assign"),
+            json!({"order_id": kim.0}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+
+    // Two confirmations of the orders, then one payment mail for each.
+    let mut paid = Vec::new();
+    for n in 1..=4 {
+        let mail = server.mail(n).await;
+        if mail.subject.starts_with("Zahlung") {
+            paid.push(mail.to.to_lowercase());
+        }
+    }
+    paid.sort();
+    assert_eq!(paid.len(), 2, "{paid:?}");
+    assert!(
+        paid[0].contains("kim@") && paid[1].contains("robin@"),
+        "{paid:?}"
+    );
+
+    let v = overview(&a).await;
+    assert_eq!(v["mails"], true, "the page says that the buyer is told");
 }

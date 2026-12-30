@@ -180,6 +180,20 @@ export function eventTime(start: string, end: string): { day: string; hours: str
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 export const formatTime = (value: string) => dateTime.format(new Date(value));
 
+export interface MailTemplate {
+  kind: string;
+  label: string;
+  when: string;
+  subject: string;
+  body: string;
+  changed: boolean;
+  placeholders: string[];
+}
+export interface Mails {
+  configured: boolean;
+  failed: number;
+  templates: MailTemplate[];
+}
 export interface OrderRow {
   order_id: number;
   number: string;
@@ -219,6 +233,7 @@ export interface Payments {
   dismissed: Booking[];
   can_manage: boolean;
   can_import: boolean;
+  mails: boolean;
 }
 export interface Imported {
   matched: number;

@@ -14,9 +14,12 @@
 
   // Whether this person may read statements for the whole organizer; known once the list is there.
   let canImport = $state(false);
+  // Whether buyers hear of their payment by mail.
+  let mails = $state(false);
   const load = async () => {
     const data = await api<Payments>(`/payments?organizer=${app.organizer!.id}`);
     canImport = data.can_import;
+    mails = data.mails;
     return data;
   };
   let loader = $state<{ reload: () => Promise<void> }>();
@@ -95,7 +98,7 @@
     if (action === 'paid')
       return {
         title: `${sum} als bezahlt markieren?`,
-        description: `${o.number} von ${o.name}. Die Karten gelten dann als bezahlt: Die Bestellseite zeigt das sofort und locht sie. Bestix verschickt noch keine E-Mail, geben Sie selbst Bescheid. War es ein Irrtum, holen Sie es unter „Bezahlt“ mit „Zahlung zurücknehmen“ zurück.`,
+        description: `${o.number} von ${o.name}. Die Karten gelten dann als bezahlt: Die Bestellseite zeigt das sofort und locht sie. ${mails ? 'Der Käufer bekommt die E-Mail „Zahlung eingegangen“, sie lässt sich nicht zurückholen.' : 'Es ist kein E-Mail-Versand eingerichtet, geben Sie selbst Bescheid.'} War es ein Irrtum, holen Sie es unter „Bezahlt“ mit „Zahlung zurücknehmen“ zurück.`,
         button: 'Als bezahlt markieren',
       };
     if (action === 'unpaid')
@@ -215,17 +218,18 @@
 
   /** What assigning does with the chosen order, said before it happens. */
   const consequence = $derived.by(() => {
+    const told = mails ? ' Der Käufer bekommt dann die E-Mail „Zahlung eingegangen“.' : '';
     const b = booking;
     const picked = b?.suggestions.find((s) => s.order_id === chosen);
     if (!b) return '';
     if (!picked)
-      return 'Eine offene Bestellung gilt danach als bezahlt, auch wenn der Betrag nicht reicht; der Fehlbetrag steht dann unter „Bezahlt“. Ist sie schon bezahlt oder storniert, steht das Geld unter „Erstattung offen“.';
+      return 'Eine offene Bestellung gilt danach als bezahlt, auch wenn der Betrag nicht reicht; der Fehlbetrag steht dann unter „Bezahlt“. Ist sie schon bezahlt oder storniert, steht das Geld unter „Erstattung offen“.' + told;
     if (picked.status !== 'reserved') return `${picked.number} ist ${statusName[picked.status]}. Das Geld steht danach unter „Erstattung offen“.`;
     const difference = b.amount_cents - picked.total_cents;
     if (difference < 0)
-      return `Es fehlen ${formatMoney(-difference)}. Die Bestellung gilt trotzdem als bezahlt; der Fehlbetrag bleibt unter „Bezahlt“ bei ihr stehen.`;
-    if (difference > 0) return `Die Bestellung gilt danach als bezahlt. ${formatMoney(difference)} zu viel stehen unter „Erstattung offen“.`;
-    return 'Die Bestellung gilt danach als bezahlt.';
+      return `Es fehlen ${formatMoney(-difference)}. Die Bestellung gilt trotzdem als bezahlt; der Fehlbetrag bleibt unter „Bezahlt“ bei ihr stehen.${told}`;
+    if (difference > 0) return `Die Bestellung gilt danach als bezahlt. ${formatMoney(difference)} zu viel stehen unter „Erstattung offen“.${told}`;
+    return 'Die Bestellung gilt danach als bezahlt.' + told;
   });
 
   // ---- Many entries ----
@@ -348,7 +352,7 @@
   </Card.Root>
 {/snippet}
 
-<Page title="Zahlungen" intro={canImport ? 'Kontoauszug hochladen, passende Eingänge werden abgehakt.' : 'Wer bezahlt hat und wer noch nicht.'}>
+<Page title="Zahlungen" intro={canImport ? `Kontoauszug hochladen, passende Eingänge werden abgehakt${mails ? ' und die Käufer per E-Mail benachrichtigt' : ''}.` : 'Wer bezahlt hat und wer noch nicht.'}>
   {#snippet actions()}
     {#if canImport}
       <input bind:this={input} type="file" accept=".xml,.csv,.txt,text/csv,text/xml,application/xml" class="sr-only" tabindex="-1" aria-label="Datei mit dem Kontoauszug" onchange={upload} />
@@ -465,7 +469,9 @@
 <FormDialog
   bind:open={remindOpen}
   title="Erinnerung an {order?.name ?? ''}"
-  description="Bestix verschickt keine E-Mail. Senden Sie den Text aus Ihrem Mailprogramm und vermerken Sie ihn hier."
+  description={mails
+    ? 'Diese Erinnerung senden Sie selbst aus Ihrem Mailprogramm und vermerken sie hier. Drei Tage vor Ablauf der Reservierung schickt Bestix außerdem eine eigene.'
+    : 'Es ist kein E-Mail-Versand eingerichtet. Senden Sie den Text aus Ihrem Mailprogramm und vermerken Sie ihn hier.'}
   action="Als erinnert vermerken"
   onsubmit={noteReminder}
 >
