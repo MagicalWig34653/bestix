@@ -1267,6 +1267,9 @@ async function checkPayments() {
   );
   // Each number names the list it can be counted in.
   await page.getByText('1 Zahlung zugeordnet, 2 neu unter „Bitte prüfen“, 1 neu ohne passende Bestellung.').waitFor();
+  // The counts stand in the notice before the lists are read anew.
+  await region(page, 'Bitte prüfen').nth(1).waitFor();
+  await region(page, 'Zahlungen ohne passende Bestellung').first().waitFor();
   assert.equal(await region(page, 'Bitte prüfen').count(), 2);
   assert.equal(await region(page, 'Zahlungen ohne passende Bestellung').count(), 1);
   await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor({ state: 'detached' });
