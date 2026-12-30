@@ -450,6 +450,10 @@ for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [VIEWS[1]
     await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
     await shot(p, `documents-${kind}-sample-${view.name}-${scheme}`);
   }
+  // Choosing the kind that is already shown keeps its sample.
+  await p.getByRole('button', { name: 'Bescheinigung', exact: true }).click();
+  await p.waitForTimeout(600);
+  assert.equal(await p.getByRole('img', { name: 'Muster Bescheinigung, Seite 1' }).count(), 1);
   // Loading and no connection.
   let release;
   const held = new Promise((resolve) => (release = resolve));
