@@ -4156,3 +4156,318 @@ async fn the_payment_mail_also_follows_a_bank_statement_and_an_assignment() {
     let v = overview(&a).await;
     assert_eq!(v["mails"], true, "the page says that the buyer is told");
 }
+
+// ---- Reports ------------------------------------------------------------------------------------------------
+
+async fn sql(s: &Service, statement: &str) {
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(statement.to_string()))
+        .execute(&mut c)
+        .await
+        .unwrap();
+}
+
+/// An event starting `days` from today, at noon.
+async fn starts_in(s: &Service, event: u64, days: i64) {
+    sql(
+        s,
+        &format!(
+            "UPDATE events SET starts_at = TIMESTAMP(DATE(UTC_TIMESTAMP() + INTERVAL 1 HOUR) \
+             + INTERVAL {days} DAY, '12:00') WHERE id = {event}"
+        ),
+    )
+    .await;
+}
+
+/// An order of `quantity` tickets; returns its id.
+async fn bought(s: &Service, event: u64, ticket: u64, quantity: u32, campaign: &str) -> u64 {
+    let mut body = buyer(event, ticket, quantity);
+    body["street"] = json!("Musterstraße 4");
+    body["postal_code"] = json!("12345");
+    body["city"] = json!("Beispielstadt");
+    body["campaign"] = json!(campaign);
+    let (status, v) = order(s, body).await;
+    assert_eq!(status, 201, "{v}");
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query_scalar("SELECT MAX(id) FROM orders")
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+}
+
+/// Moves an order to the day `before` days ahead of its event.
+async fn ordered_before(s: &Service, order: u64, before: i64) {
+    sql(
+        s,
+        &format!(
+            "UPDATE orders o JOIN events e ON e.id = o.event_id \
+             SET o.created_at = e.starts_at - INTERVAL {before} DAY WHERE o.id = {order}"
+        ),
+    )
+    .await;
+}
+
+fn at(series: &Value, days: i64) -> i64 {
+    series
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["days"] == days)
+        .unwrap_or_else(|| panic!("no day {days} in {series}"))["sold"]
+        .as_i64()
+        .unwrap()
+}
+
+/// An earlier and a coming event with a known history of orders.
+async fn two_events(s: &Service, a: &Session) -> (u64, u64, u64) {
+    let (status, v) = a.save_shop(organizer_data()).await;
+    assert_eq!(status, 200, "{v}");
+    let (earlier, earlier_ticket) = on_sale(a, "Fachtag 2026", 12_900, 100, 10).await;
+    let (now, ticket) = on_sale(a, "Fachtag 2027", 12_900, 120, 10).await;
+    // Earlier event: 2 tickets 100 days ahead, 4 more at 90 days that are cancelled at 60, 3 at 10 days.
+    let first = bought(s, earlier, earlier_ticket, 2, "").await;
+    let dropped = bought(s, earlier, earlier_ticket, 4, "").await;
+    let late = bought(s, earlier, earlier_ticket, 3, "").await;
+    let (status, v) = act(a, dropped, "cancel").await;
+    assert_eq!(status, 200, "{v}");
+    starts_in(s, earlier, -200).await;
+    ordered_before(s, first, 100).await;
+    ordered_before(s, dropped, 90).await;
+    ordered_before(s, late, 10).await;
+    sql(
+        s,
+        &format!(
+            "UPDATE orders o JOIN events e ON e.id = o.event_id \
+             SET o.closed_at = e.starts_at - INTERVAL 60 DAY WHERE o.id = {dropped}"
+        ),
+    )
+    .await;
+    starts_in(s, now, 40).await;
+    (earlier, now, ticket)
+}
+
+#[tokio::test]
+async fn sales_numbers_agree_with_each_other_and_compare_with_an_earlier_event() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (status, empty) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(status, 200, "{empty}");
+    assert!(empty["event"].is_null() && empty["events"] == json!([]));
+
+    let (earlier, now, ticket) = two_events(&s, &a).await;
+    let early = bought(&s, now, ticket, 2, "").await;
+    let recent = bought(&s, now, ticket, 1, "").await;
+    let gone = bought(&s, now, ticket, 3, "").await;
+    let (status, v) = act(&a, gone, "cancel").await;
+    assert_eq!(status, 200, "{v}");
+    ordered_before(&s, early, 60).await;
+    ordered_before(&s, recent, 42).await;
+    ordered_before(&s, gone, 42).await;
+    let (status, v) = act(&a, early, "paid").await;
+    assert_eq!(status, 200, "{v}");
+
+    let (status, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(status, 200, "{r}");
+    let event = &r["event"];
+    assert_eq!(event["id"], now, "the next event is shown by default");
+    let left = event["days_left"].as_i64().unwrap();
+    assert!((39..=41).contains(&left), "{left}");
+    // The cancelled order counted while it existed and no longer does.
+    let series = &event["series"];
+    assert_eq!(at(series, 60), 2);
+    assert_eq!(at(series, 43), 2);
+    assert_eq!(at(series, 42), 6);
+    assert_eq!(at(series, left), 3);
+    // The curve ends today, at exactly the number that is sold everywhere else.
+    let last = series.as_array().unwrap().last().unwrap();
+    assert_eq!(last["days"], left);
+    assert_eq!(last["sold"], event["sold"]);
+    let (_, list) = a.get("/api/events?organizer=1").await;
+    let listed = list.as_array().unwrap().iter().find(|e| e["id"] == now);
+    assert_eq!(event["sold"], listed.unwrap()["sold"]);
+    assert_eq!(event["capacity"], 120);
+    assert_eq!(event["week"], 1);
+    assert_eq!(event["money"], json!({
+        "open_cents": 12_900, "open_orders": 1, "paid_cents": 25_800, "paid_orders": 1,
+    }));
+
+    let other = &r["comparison"];
+    assert_eq!(other["id"], earlier);
+    assert_eq!(at(&other["series"], 90), 6);
+    assert_eq!(other["sold_same_time"], 2);
+    assert_eq!(other["sold_same_time"], at(&other["series"], left));
+    assert_eq!(other["sold"], 5);
+    assert_eq!(at(&other["series"], 0), 5);
+    assert_eq!(r["earlier"][0]["id"], earlier);
+    assert_eq!(r["earlier"][0]["sold_same_time"], 2);
+    assert_eq!(r["earlier"][0]["sold"], 5);
+
+    // Without a comparison, and only with an event from before.
+    let (_, r) = a.get(&format!("/api/reports?organizer=1&event={now}&compare=0")).await;
+    assert!(r["comparison"].is_null());
+    let (status, v) = a.get(&format!("/api/reports?organizer=1&event={earlier}&compare={now}")).await;
+    assert_eq!(status, 400, "{v}");
+    let (status, r) = a.get(&format!("/api/reports?organizer=1&event={earlier}")).await;
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(r["event"]["sold"], 5);
+    assert_eq!(r["event"]["series"].as_array().unwrap().last().unwrap()["days"], 0);
+    assert!(r["comparison"].is_null());
+}
+
+#[tokio::test]
+async fn campaign_links_count_orders_without_cookies() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (earlier, now, ticket) = two_events(&s, &a).await;
+    let links = format!("/api/events/{now}/links");
+    let (status, link) = a.call(Method::POST, &links, json!({"name": "Newsletter März"})).await;
+    assert_eq!(status, 201, "{link}");
+    let code = link["code"].as_str().unwrap().to_string();
+    assert!(link["url"].as_str().unwrap().ends_with(&format!("/event/{now}?k={code}")), "{link}");
+    let (status, v) = a.call(Method::POST, &links, json!({"name": "newsletter märz"})).await;
+    assert_eq!(status, 400, "{v}");
+    let (_, foreign) = a
+        .call(Method::POST, &format!("/api/events/{earlier}/links"), json!({"name": "Aushang"}))
+        .await;
+
+    bought(&s, now, ticket, 2, &code).await;
+    bought(&s, now, ticket, 1, "unknown1").await;
+    bought(&s, now, ticket, 3, foreign["code"].as_str().unwrap()).await;
+    let r = Client::new()
+        .get(format!("{}/api/shop/events/{now}", s.base))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.headers().get("set-cookie").is_none());
+
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["links"].as_array().unwrap().len(), 1, "{r}");
+    let shown = &r["links"][0];
+    assert_eq!((&shown["tickets"], &shown["orders"], &shown["cents"]), (&json!(2), &json!(1), &json!(25_800)));
+    assert_eq!(r["event"]["sold"], 6);
+
+    // Someone who only looks sees the tickets, no money, and cannot create or delete links.
+    let reading = invited(&s, &a, "kim@example.test", &[group_id(&a, 1, "Nur Lesen").await]).await;
+    let (status, seen) = reading.get("/api/reports?organizer=1").await;
+    assert_eq!(status, 200, "{seen}");
+    assert!(seen["event"]["money"].is_null() && seen["links"][0]["cents"].is_null(), "{seen}");
+    assert_eq!(seen["manage"], false);
+    let (status, _) = reading.call(Method::POST, &links, json!({"name": "Plakat"})).await;
+    assert_eq!(status, 403);
+    let one = format!("/api/links/{}", link["id"]);
+    let (status, _) = reading.call(Method::DELETE, &one, json!({})).await;
+    assert_eq!(status, 403);
+    let (status, v) = a.call(Method::DELETE, &one, json!({})).await;
+    assert_eq!(status, 200, "{v}");
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["links"], json!([]));
+    assert_eq!(r["event"]["sold"], 6, "deleting a link keeps the orders");
+}
+
+#[tokio::test]
+async fn every_person_chooses_their_own_tiles() {
+    let s = start().await;
+    let a = s.admin().await;
+    let all = json!(["sold", "remaining", "comparison", "free", "open", "paid"]);
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["tiles"], all);
+    assert_eq!(r["available"], all);
+    let tiles = "/api/reports/tiles";
+    for wrong in [json!([]), json!(["sold", "cookies"])] {
+        let (status, v) = a.call(Method::PUT, tiles, json!({"tiles": wrong})).await;
+        assert_eq!(status, 400, "{v}");
+    }
+    let (status, v) = a.call(Method::PUT, tiles, json!({"tiles": ["open", "sold"]})).await;
+    assert_eq!(status, 200, "{v}");
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["tiles"], json!(["sold", "open"]));
+
+    let kim = invited(&s, &a, "kim@example.test", &[group_id(&a, 1, "Nur Lesen").await]).await;
+    let (_, r) = kim.get("/api/reports?organizer=1").await;
+    // No money for who may not see orders; another person's choice does not apply.
+    assert_eq!(r["available"], json!(["sold", "remaining", "comparison", "free"]));
+    assert_eq!(r["tiles"], r["available"]);
+}
+
+/// The subjects of everything received so far that is a weekly report.
+fn reports(server: &MailServer) -> Vec<Mail> {
+    let raw = server.received.lock().unwrap().clone();
+    raw.iter()
+        .map(|m| read_mail(m))
+        .filter(|m| m.subject.starts_with("Wochenbericht"))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_weekly_report_is_off_until_switched_on_and_is_sent_once_a_week() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    let (_, now, ticket) = two_events(&s, &a).await;
+    bought(&s, now, ticket, 2, "").await;
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["weekly"], json!({"enabled": false, "configured": true}));
+    let weekly = "/api/reports/weekly";
+    let (status, v) = a.call(Method::PUT, weekly, json!({"organizer_id": 1, "enabled": true})).await;
+    assert_eq!(status, 200, "{v}");
+    // Nothing for the week in which it was switched on.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(reports(&server).len(), 0);
+    sql(&s, "UPDATE report_subscriptions SET week = 0").await;
+    for _ in 0..150 {
+        if !reports(&server).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let sent = reports(&server);
+    assert_eq!(sent.len(), 1);
+    let mail = &sent[0];
+    assert!(mail.to.contains("admin@example.test"), "{}", mail.to);
+    assert!(mail.subject.contains("Mein Veranstalter"), "{}", mail.subject);
+    for text in [
+        "Fachtag 2027",
+        "2 von 120 Karten",
+        "Fachtag 2026 hatte zur gleichen Zeit 2 Karten",
+        "258,00 €",
+        "/#/reports",
+    ] {
+        assert!(mail.text.contains(text), "{text}: {}", mail.text);
+    }
+    assert!(!mail.text.contains("Robin"), "no buyer data: {}", mail.text);
+
+    let (status, v) = a.call(Method::PUT, weekly, json!({"organizer_id": 1, "enabled": false})).await;
+    assert_eq!(status, 200, "{v}");
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["weekly"]["enabled"], false);
+}
+
+#[tokio::test]
+async fn an_assistant_reads_the_reports_like_the_interface() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (earlier, now, _) = two_events(&s, &a).await;
+    let (_, made) = a
+        .call(Method::POST, "/api/tokens", json!({"name": "assistant", "password": PASSWORD}))
+        .await;
+    let token = made["token"].as_str().unwrap();
+    let parsed = async |name: &str, args: Value| {
+        let (ok, text) = s.tool(token, name, args).await;
+        assert!(ok, "{name}: {text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let (_, web) = a.get("/api/reports?organizer=1").await;
+    let v = parsed("report_read", json!({"organizer_id": 1})).await;
+    assert_eq!(v, web);
+    let v = parsed("report_read", json!({"organizer_id": 1, "event_id": earlier})).await;
+    assert_eq!(v["event"]["id"], earlier);
+    let link = parsed("campaign_link_create", json!({"event_id": now, "name": "Aushang"})).await;
+    assert!(!s.tool(token, "campaign_link_delete", json!({"id": link["id"]})).await.0);
+    parsed("campaign_link_delete", json!({"id": link["id"], "confirm": true})).await;
+    parsed("report_tiles_save", json!({"tiles": ["sold"]})).await;
+    parsed("report_weekly_set", json!({"organizer_id": 1, "enabled": true})).await;
+    let v = parsed("report_read", json!({"organizer_id": 1})).await;
+    assert_eq!(v["tiles"], json!(["sold"]));
+    assert_eq!(v["weekly"], json!({"enabled": true, "configured": false}));
+    assert_eq!(v["links"], json!([]));
+}
