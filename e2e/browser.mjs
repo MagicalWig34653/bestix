@@ -1088,6 +1088,7 @@ await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, sho
       await p.frameLocator('iframe[title="Vorschau der Mail"]').getByText('gute Laune').waitFor();
       await shot(p, `mails-${view.name}-${scheme}`);
       await p.screenshot({ path: `${SHOTS}/mails-${view.name}-${scheme}-full.png`, fullPage: true, animations: 'disabled' });
+      if (view === PHONE) await readableLarge(p, `mails-large-text-${view.name}-${scheme}`);
       await p.context().close();
     }
   }
