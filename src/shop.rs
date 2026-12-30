@@ -677,6 +677,9 @@ pub struct Purchase {
     pub city: String,
     #[serde(default)]
     pub newsletter: bool,
+    /// From a campaign link.
+    #[serde(default)]
+    pub campaign: String,
     #[serde(default)]
     pub challenge: String,
     #[serde(default)]
@@ -729,6 +732,7 @@ pub async fn order(
                 city: p.city,
                 buyer_reference: String::new(),
                 newsletter: p.newsletter,
+                campaign: p.campaign,
                 items: p
                     .items
                     .iter()

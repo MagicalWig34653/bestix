@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::layout::Item;
 use crate::web::App;
-use crate::{invoices, mails, orders, organizers, payments, settings, shop};
+use crate::{invoices, mails, orders, organizers, payments, reports, settings, shop};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -160,6 +160,41 @@ const TOOLS: &[Tool] = &[
         name: "event_publish",
         right: Some(EVENTS_MANAGE),
         description: "Publish a draft, which puts it on sale. Ask the person first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "report_read",
+        right: Some(EVENTS_VIEW),
+        description: "Figures of an organizer's events: sold places, days left, the sales curve by days before the event, the comparison with earlier events, money (if allowed), campaign links, the own tiles and weekly report. Without event_id the next event; compare_id 0 for no comparison. Amounts in cents.",
+        params: r#"{"organizer_id":{"type":"integer"},"event_id":{"type":"integer"},"compare_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "report_tiles_save",
+        right: Some(EVENTS_VIEW),
+        description: "Choose the own tiles of the overview and the reports.",
+        params: r#"{"tiles":{"type":"array","items":{"type":"string","enum":["sold","remaining","comparison","free","open","paid"]}}}"#,
+        required: &["tiles"],
+    },
+    Tool {
+        name: "report_weekly_set",
+        right: Some(EVENTS_VIEW),
+        description: "Switch the own weekly report by mail for one organizer on or off (off by default, sent on Mondays).",
+        params: r#"{"organizer_id":{"type":"integer"},"enabled":{"type":"boolean"}}"#,
+        required: &["organizer_id", "enabled"],
+    },
+    Tool {
+        name: "campaign_link_create",
+        right: Some(EVENTS_MANAGE),
+        description: "A link to a published event that counts the tickets ordered through it, without cookies.",
+        params: r#"{"event_id":{"type":"integer"},"name":{"type":"string"}}"#,
+        required: &["event_id", "name"],
+    },
+    Tool {
+        name: "campaign_link_delete",
+        right: Some(EVENTS_MANAGE),
+        description: "Remove a campaign link and its count; the orders stay. Ask the person first.",
         params: CONFIRM,
         required: &["id", "confirm"],
     },
@@ -548,6 +583,32 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             let id = number(a, "id")?;
             events::publish(db, actor, id).await?;
             json!({"ok": true, "warnings": shop::event_warnings(db, actor, id).await?})
+        }
+        "report_read" => {
+            let organizer = number(a, "organizer_id")?;
+            let event = optional(a, "event_id")?;
+            let compare = optional(a, "compare_id")?;
+            reports::read(db, &app.config, actor, organizer, event, compare).await?
+        }
+        "report_tiles_save" => {
+            let tiles: Vec<String> = optional(a, "tiles")?.unwrap_or_default();
+            reports::save_tiles(db, actor, &tiles).await?;
+            json!({"ok": true})
+        }
+        "report_weekly_set" => {
+            let enabled: bool =
+                optional(a, "enabled")?.ok_or(Error::Invalid("Eine Angabe fehlt."))?;
+            reports::set_weekly(db, actor, number(a, "organizer_id")?, enabled).await?;
+            json!({"ok": true})
+        }
+        "campaign_link_create" => {
+            let event = number(a, "event_id")?;
+            reports::create_link(db, url, actor, event, text(a, "name")?).await?
+        }
+        "campaign_link_delete" => {
+            confirmed(a)?;
+            reports::delete_link(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
         }
         "mails_read" => {
             let configured = app.config.mail.is_some();

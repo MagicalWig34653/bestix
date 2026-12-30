@@ -4287,9 +4287,12 @@ async fn sales_numbers_agree_with_each_other_and_compare_with_an_earlier_event()
     assert_eq!(event["sold"], listed.unwrap()["sold"]);
     assert_eq!(event["capacity"], 120);
     assert_eq!(event["week"], 1);
-    assert_eq!(event["money"], json!({
-        "open_cents": 12_900, "open_orders": 1, "paid_cents": 25_800, "paid_orders": 1,
-    }));
+    assert_eq!(
+        event["money"],
+        json!({
+            "open_cents": 12_900, "open_orders": 1, "paid_cents": 25_800, "paid_orders": 1,
+        })
+    );
 
     let other = &r["comparison"];
     assert_eq!(other["id"], earlier);
@@ -4303,14 +4306,25 @@ async fn sales_numbers_agree_with_each_other_and_compare_with_an_earlier_event()
     assert_eq!(r["earlier"][0]["sold"], 5);
 
     // Without a comparison, and only with an event from before.
-    let (_, r) = a.get(&format!("/api/reports?organizer=1&event={now}&compare=0")).await;
+    let (_, r) = a
+        .get(&format!("/api/reports?organizer=1&event={now}&compare=0"))
+        .await;
     assert!(r["comparison"].is_null());
-    let (status, v) = a.get(&format!("/api/reports?organizer=1&event={earlier}&compare={now}")).await;
+    let (status, v) = a
+        .get(&format!(
+            "/api/reports?organizer=1&event={earlier}&compare={now}"
+        ))
+        .await;
     assert_eq!(status, 400, "{v}");
-    let (status, r) = a.get(&format!("/api/reports?organizer=1&event={earlier}")).await;
+    let (status, r) = a
+        .get(&format!("/api/reports?organizer=1&event={earlier}"))
+        .await;
     assert_eq!(status, 200, "{r}");
     assert_eq!(r["event"]["sold"], 5);
-    assert_eq!(r["event"]["series"].as_array().unwrap().last().unwrap()["days"], 0);
+    assert_eq!(
+        r["event"]["series"].as_array().unwrap().last().unwrap()["days"],
+        0
+    );
     assert!(r["comparison"].is_null());
 }
 
@@ -4320,14 +4334,28 @@ async fn campaign_links_count_orders_without_cookies() {
     let a = s.admin().await;
     let (earlier, now, ticket) = two_events(&s, &a).await;
     let links = format!("/api/events/{now}/links");
-    let (status, link) = a.call(Method::POST, &links, json!({"name": "Newsletter März"})).await;
+    let (status, link) = a
+        .call(Method::POST, &links, json!({"name": "Newsletter März"}))
+        .await;
     assert_eq!(status, 201, "{link}");
     let code = link["code"].as_str().unwrap().to_string();
-    assert!(link["url"].as_str().unwrap().ends_with(&format!("/event/{now}?k={code}")), "{link}");
-    let (status, v) = a.call(Method::POST, &links, json!({"name": "newsletter märz"})).await;
+    assert!(
+        link["url"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/event/{now}?k={code}")),
+        "{link}"
+    );
+    let (status, v) = a
+        .call(Method::POST, &links, json!({"name": "newsletter märz"}))
+        .await;
     assert_eq!(status, 400, "{v}");
     let (_, foreign) = a
-        .call(Method::POST, &format!("/api/events/{earlier}/links"), json!({"name": "Aushang"}))
+        .call(
+            Method::POST,
+            &format!("/api/events/{earlier}/links"),
+            json!({"name": "Aushang"}),
+        )
         .await;
 
     bought(&s, now, ticket, 2, &code).await;
@@ -4343,16 +4371,30 @@ async fn campaign_links_count_orders_without_cookies() {
     let (_, r) = a.get("/api/reports?organizer=1").await;
     assert_eq!(r["links"].as_array().unwrap().len(), 1, "{r}");
     let shown = &r["links"][0];
-    assert_eq!((&shown["tickets"], &shown["orders"], &shown["cents"]), (&json!(2), &json!(1), &json!(25_800)));
+    assert_eq!(
+        (&shown["tickets"], &shown["orders"], &shown["cents"]),
+        (&json!(2), &json!(1), &json!(25_800))
+    );
     assert_eq!(r["event"]["sold"], 6);
 
     // Someone who only looks sees the tickets, no money, and cannot create or delete links.
-    let reading = invited(&s, &a, "kim@example.test", &[group_id(&a, 1, "Nur Lesen").await]).await;
+    let reading = invited(
+        &s,
+        &a,
+        "kim@example.test",
+        &[group_id(&a, 1, "Nur Lesen").await],
+    )
+    .await;
     let (status, seen) = reading.get("/api/reports?organizer=1").await;
     assert_eq!(status, 200, "{seen}");
-    assert!(seen["event"]["money"].is_null() && seen["links"][0]["cents"].is_null(), "{seen}");
+    assert!(
+        seen["event"]["money"].is_null() && seen["links"][0]["cents"].is_null(),
+        "{seen}"
+    );
     assert_eq!(seen["manage"], false);
-    let (status, _) = reading.call(Method::POST, &links, json!({"name": "Plakat"})).await;
+    let (status, _) = reading
+        .call(Method::POST, &links, json!({"name": "Plakat"}))
+        .await;
     assert_eq!(status, 403);
     let one = format!("/api/links/{}", link["id"]);
     let (status, _) = reading.call(Method::DELETE, &one, json!({})).await;
@@ -4377,15 +4419,26 @@ async fn every_person_chooses_their_own_tiles() {
         let (status, v) = a.call(Method::PUT, tiles, json!({"tiles": wrong})).await;
         assert_eq!(status, 400, "{v}");
     }
-    let (status, v) = a.call(Method::PUT, tiles, json!({"tiles": ["open", "sold"]})).await;
+    let (status, v) = a
+        .call(Method::PUT, tiles, json!({"tiles": ["open", "sold"]}))
+        .await;
     assert_eq!(status, 200, "{v}");
     let (_, r) = a.get("/api/reports?organizer=1").await;
     assert_eq!(r["tiles"], json!(["sold", "open"]));
 
-    let kim = invited(&s, &a, "kim@example.test", &[group_id(&a, 1, "Nur Lesen").await]).await;
+    let kim = invited(
+        &s,
+        &a,
+        "kim@example.test",
+        &[group_id(&a, 1, "Nur Lesen").await],
+    )
+    .await;
     let (_, r) = kim.get("/api/reports?organizer=1").await;
     // No money for who may not see orders; another person's choice does not apply.
-    assert_eq!(r["available"], json!(["sold", "remaining", "comparison", "free"]));
+    assert_eq!(
+        r["available"],
+        json!(["sold", "remaining", "comparison", "free"])
+    );
     assert_eq!(r["tiles"], r["available"]);
 }
 
@@ -4407,7 +4460,13 @@ async fn the_weekly_report_is_off_until_switched_on_and_is_sent_once_a_week() {
     let (_, r) = a.get("/api/reports?organizer=1").await;
     assert_eq!(r["weekly"], json!({"enabled": false, "configured": true}));
     let weekly = "/api/reports/weekly";
-    let (status, v) = a.call(Method::PUT, weekly, json!({"organizer_id": 1, "enabled": true})).await;
+    let (status, v) = a
+        .call(
+            Method::PUT,
+            weekly,
+            json!({"organizer_id": 1, "enabled": true}),
+        )
+        .await;
     assert_eq!(status, 200, "{v}");
     // Nothing for the week in which it was switched on.
     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -4424,7 +4483,11 @@ async fn the_weekly_report_is_off_until_switched_on_and_is_sent_once_a_week() {
     assert_eq!(sent.len(), 1);
     let mail = &sent[0];
     assert!(mail.to.contains("admin@example.test"), "{}", mail.to);
-    assert!(mail.subject.contains("Mein Veranstalter"), "{}", mail.subject);
+    assert!(
+        mail.subject.contains("Mein Veranstalter"),
+        "{}",
+        mail.subject
+    );
     for text in [
         "Fachtag 2027",
         "2 von 120 Karten",
@@ -4436,7 +4499,13 @@ async fn the_weekly_report_is_off_until_switched_on_and_is_sent_once_a_week() {
     }
     assert!(!mail.text.contains("Robin"), "no buyer data: {}", mail.text);
 
-    let (status, v) = a.call(Method::PUT, weekly, json!({"organizer_id": 1, "enabled": false})).await;
+    let (status, v) = a
+        .call(
+            Method::PUT,
+            weekly,
+            json!({"organizer_id": 1, "enabled": false}),
+        )
+        .await;
     assert_eq!(status, 200, "{v}");
     let (_, r) = a.get("/api/reports?organizer=1").await;
     assert_eq!(r["weekly"]["enabled"], false);
@@ -4448,7 +4517,11 @@ async fn an_assistant_reads_the_reports_like_the_interface() {
     let a = s.admin().await;
     let (earlier, now, _) = two_events(&s, &a).await;
     let (_, made) = a
-        .call(Method::POST, "/api/tokens", json!({"name": "assistant", "password": PASSWORD}))
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "assistant", "password": PASSWORD}),
+        )
         .await;
     let token = made["token"].as_str().unwrap();
     let parsed = async |name: &str, args: Value| {
@@ -4459,13 +4532,33 @@ async fn an_assistant_reads_the_reports_like_the_interface() {
     let (_, web) = a.get("/api/reports?organizer=1").await;
     let v = parsed("report_read", json!({"organizer_id": 1})).await;
     assert_eq!(v, web);
-    let v = parsed("report_read", json!({"organizer_id": 1, "event_id": earlier})).await;
+    let v = parsed(
+        "report_read",
+        json!({"organizer_id": 1, "event_id": earlier}),
+    )
+    .await;
     assert_eq!(v["event"]["id"], earlier);
-    let link = parsed("campaign_link_create", json!({"event_id": now, "name": "Aushang"})).await;
-    assert!(!s.tool(token, "campaign_link_delete", json!({"id": link["id"]})).await.0);
-    parsed("campaign_link_delete", json!({"id": link["id"], "confirm": true})).await;
+    let link = parsed(
+        "campaign_link_create",
+        json!({"event_id": now, "name": "Aushang"}),
+    )
+    .await;
+    assert!(
+        !s.tool(token, "campaign_link_delete", json!({"id": link["id"]}))
+            .await
+            .0
+    );
+    parsed(
+        "campaign_link_delete",
+        json!({"id": link["id"], "confirm": true}),
+    )
+    .await;
     parsed("report_tiles_save", json!({"tiles": ["sold"]})).await;
-    parsed("report_weekly_set", json!({"organizer_id": 1, "enabled": true})).await;
+    parsed(
+        "report_weekly_set",
+        json!({"organizer_id": 1, "enabled": true}),
+    )
+    .await;
     let v = parsed("report_read", json!({"organizer_id": 1})).await;
     assert_eq!(v["tiles"], json!(["sold"]));
     assert_eq!(v["weekly"], json!({"enabled": true, "configured": false}));

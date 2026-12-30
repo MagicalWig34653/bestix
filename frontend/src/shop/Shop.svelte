@@ -2,7 +2,7 @@
   import { api } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import { app } from '$lib/app/state.svelte';
-  import type { Front } from '$lib/shop/shop.svelte';
+  import { cameThrough, type Front } from '$lib/shop/shop.svelte';
   import CheckoutPage from './Checkout.svelte';
   import EventPage from './EventPage.svelte';
   import TicketSkeleton from '$lib/ticket/TicketSkeleton.svelte';
@@ -10,13 +10,20 @@
   import OrderPage from './Order.svelte';
 
   // On the organizer's own domain the routes start at "/", on the system address at "/shop/<organizer>".
-  const match = $derived(app.route.match(/^\/shop\/(\d+)(\/.*)?$/));
+  // A campaign link carries its code behind "?k=".
+  const address = $derived(app.route.split('?')[0]);
+  const match = $derived(address.match(/^\/shop\/(\d+)(\/.*)?$/));
   const organizerId = $derived(app.shop ?? Number(match?.[1] ?? 0));
   const base = $derived(app.shop ? '' : `/shop/${organizerId}`);
-  const path = $derived((app.shop ? app.route : (match?.[2] ?? '/')) || '/');
+  const path = $derived((app.shop ? address : (match?.[2] ?? '/')) || '/');
   const eventId = $derived(Number(path.match(/^\/event\/(\d+)$/)?.[1] ?? 0));
   const checkoutId = $derived(Number(path.match(/^\/event\/(\d+)\/checkout$/)?.[1] ?? 0));
   const orderToken = $derived(path.match(/^\/order\/([\w-]+)$/)?.[1] ?? '');
+
+  $effect.pre(() => {
+    const code = new URLSearchParams(app.route.split('?')[1] ?? '').get('k');
+    if (code && eventId) cameThrough(eventId, code);
+  });
 
   const load = () => api<Front>(`/shop?organizer=${organizerId}`);
 

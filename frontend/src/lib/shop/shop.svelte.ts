@@ -101,6 +101,15 @@ export function pageHeading(node: HTMLElement, title: string) {
   firstHeading = false;
 }
 
+// Which campaign link led here. Only held in memory: no cookie and nothing stored on the device.
+let link = { event: 0, code: '' };
+export function cameThrough(event: number, code: string) {
+  link = { event, code };
+}
+export function campaignFor(event: number) {
+  return link.event === event ? link.code : '';
+}
+
 export function chooseEvent(id: number) {
   if (cart.event !== id) {
     cart.event = id;

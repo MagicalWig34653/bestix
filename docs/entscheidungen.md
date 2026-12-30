@@ -440,3 +440,25 @@ nennen jeden ungespeicherten Entwurf, auch den gerade nicht gezeigten. Die Storn
 Käufer. Bei zu kleinem Betrag sagt das Zuordnen, dass die Zahlungsmail den Fehlbetrag nicht nennt; ihr Wortlaut
 bleibt, weil ihn der Veranstalter selbst festlegt. Auf der Rechnung steht die IBAN in Viererblöcken, eine fehlende BIC
 entfällt.
+
+## 2026-12-30 · Auswertungen: eine Zählung für Kacheln, Kurve und Vergleich
+Regeln in `src/reports.rs` für Oberfläche, MCP und Wochenbericht. „Verkauft“ sind reservierte und bezahlte Karten,
+wie in der Liste der Veranstaltungen. Die Kurve zählt je Tag vor der Veranstaltung (Ortszeit), was an diesem Tag
+belegt war: Stornierte und abgelaufene Bestellungen zählen bis zu ihrem Ende, danach nicht mehr. So endet die Kurve
+heute genau bei „Verkauft“, und der Vergleich „zur gleichen Zeit“ stellt Gleiches gegenüber. Verglichen wird mit
+veröffentlichten Veranstaltungen desselben Veranstalters, die früher beginnen; vorgewählt ist die jüngste mit
+Bestellungen. Geld sieht nur, wer Bestellungen ansehen darf. Die Auswertungen ändern nichts, was der Shop tut.
+
+## 2026-12-30 · Kacheln je Person heißt: jede Person wählt ihre Kacheln
+Gleiche Kacheln auf „Übersicht“ (nächste Veranstaltung) und „Auswertungen“, gespeichert je Person, nicht je
+Veranstalter. Ohne Wahl sieht man alle, die das eigene Recht zulässt. Die Reihenfolge ist fest.
+
+## 2026-12-30 · Kampagnen-Links ohne Cookies
+Die Kennung steht in der Adresse (`…/event/<Nummer>?k=<Code>`) und bleibt nur im Arbeitsspeicher der Seite, auch
+nicht im sessionStorage. Wer vor dem Bestellen neu lädt, ohne dass die Adresse die Kennung noch trägt, wird nicht
+mitgezählt. Gezählt werden bestellte Karten, keine Aufrufe: Dafür müsste jeder Besuch etwas an den Dienst melden.
+
+## 2026-12-30 · Wochenbericht: je Person und Veranstalter, Standard aus
+Montags ab 8 Uhr Ortszeit, erstmals am Montag nach dem Einschalten; nur kommende Veranstaltungen, ohne Angaben zu
+Käufern, mit den Rechten der Person zum Zeitpunkt des Versands. Ein eigener Weg neben der Warteschlange der
+Käufer-Mails, weil jene an einer Bestellung hängt; jede Replica darf senden, mindestens einmal.

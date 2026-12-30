@@ -258,3 +258,54 @@ const money = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR
 export const formatMoney = (cents: number) => money.format(cents / 100);
 const shortDay = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Berlin' });
 export const formatDay = (value: string) => shortDay.format(new Date(value));
+
+export interface Point {
+  /** Days before the event. */
+  days: number;
+  sold: number;
+}
+export interface ReportEvent {
+  id: number;
+  name: string;
+  starts_at: string;
+  past: boolean;
+}
+export interface Earlier {
+  id: number;
+  name: string;
+  starts_at: string;
+  capacity: number | null;
+  sold: number;
+  sold_same_time: number;
+}
+export type Tile = 'sold' | 'remaining' | 'comparison' | 'free' | 'open' | 'paid';
+export interface CampaignLink {
+  id: number;
+  name: string;
+  code: string;
+  url: string;
+  orders: number;
+  tickets: number;
+  /** Missing for who may not see orders. */
+  cents: number | null;
+}
+export interface Report {
+  events: ReportEvent[];
+  event:
+    | (ReportEvent & {
+        days_left: number;
+        sold: number;
+        capacity: number | null;
+        week: number | null;
+        series: Point[];
+        money: { open_cents: number; open_orders: number; paid_cents: number; paid_orders: number } | null;
+      })
+    | null;
+  comparison: (Earlier & { series: Point[] }) | null;
+  earlier: Earlier[];
+  tiles: Tile[];
+  available: Tile[];
+  links: CampaignLink[];
+  manage: boolean;
+  weekly: { enabled: boolean; configured: boolean };
+}
