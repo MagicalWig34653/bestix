@@ -222,7 +222,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "order_cancel",
         right: Some(PAYMENTS_MANAGE),
-        description: "Cancel an open or paid order: places become free and a cancellation invoice is issued. Cannot be undone. Ask the person first.",
+        description: "Cancel an open or paid order: places become free and a cancellation invoice is issued and mailed to the buyer if a mail server is set up. Cannot be undone. Ask the person first.",
         params: CONFIRM,
         required: &["id", "confirm"],
     },

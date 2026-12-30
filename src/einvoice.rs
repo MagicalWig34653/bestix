@@ -441,11 +441,11 @@ fn rows(invoice: &Invoice, design: &Design) -> Vec<Row> {
             String::new(),
             false,
         );
-        add(
-            format!("IBAN {}  BIC {}", s.iban, s.bic),
-            String::new(),
-            false,
-        );
+        let mut account = format!("IBAN {}", crate::mails::grouped(&s.iban));
+        if !s.bic.is_empty() {
+            account = format!("{account}  BIC {}", s.bic);
+        }
+        add(account, String::new(), false);
     }
     let kind = if s.tax_number.starts_with("DE") {
         "USt-IdNr."
@@ -787,5 +787,24 @@ mod tests {
                 .collect();
             assert!(pdf(&invoice(&name)).is_ok(), "from {:?}", part[0]);
         }
+    }
+
+    #[test]
+    fn the_account_is_printed_in_blocks_and_a_missing_bic_is_left_out() {
+        let mut i = invoice("Kim Muster");
+        i.details.seller.iban = "DE02120300000000202051".into();
+        let account = |i: &Invoice| {
+            rows(i, &Design::plain())
+                .into_iter()
+                .find(|row| row.left.starts_with("IBAN "))
+                .unwrap()
+                .left
+        };
+        assert_eq!(account(&i), "IBAN DE02 1203 0000 0000 2020 51");
+        i.details.seller.bic = "BYLADEM1001".into();
+        assert_eq!(
+            account(&i),
+            "IBAN DE02 1203 0000 0000 2020 51  BIC BYLADEM1001"
+        );
     }
 }

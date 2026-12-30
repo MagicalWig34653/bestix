@@ -11,7 +11,10 @@
   import Field from '$lib/app/Field.svelte';
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Load from '$lib/app/Load.svelte';
+  import Loading from '$lib/app/Loading.svelte';
   import Notice from '$lib/app/Notice.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
+  import { Skeleton } from '$lib/components/ui/skeleton';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
 
@@ -50,7 +53,9 @@
   let previewError = $state('');
 
   const design = $derived(designs?.[kind]);
-  const changed = $derived(!!design && JSON.stringify(design) !== saved[kind]);
+  // Also the ones that are not shown.
+  const open = $derived(designs ? (Object.keys(KINDS) as Kind[]).filter((k) => JSON.stringify(designs![k]) !== saved[k]) : []);
+  const changed = $derived(open.includes(kind));
   const chosen = $derived(fonts.find((f) => f.id === design?.font_id));
 
   async function face(family: string, path: string, weight = '400') {
@@ -190,6 +195,12 @@
   const help = $derived(`Platzhalter: ${placeholders?.[kind].map((p) => `{${p}}`).join(', ')}`);
 </script>
 
+<Unsaved dirty={() => open.length > 0} />
+
+{#snippet blank()}
+  <Skeleton class="mx-auto aspect-[210/297] w-full max-w-[34rem] motion-reduce:animate-none" />
+{/snippet}
+
 {#snippet problem(field: string)}
   {#if at(field)}<p id="document-{field}-error" class="m-0 text-sm text-destructive">{at(field)}</p>{/if}
 {/snippet}
@@ -273,6 +284,9 @@
                   {:else if message}
                     <Notice kind="success" class="py-2">{message}</Notice>
                   {/if}
+                  {#each open.filter((k) => k !== kind) as k (k)}
+                    <span class="text-sm text-muted-foreground">{KINDS[k]} ist noch nicht gespeichert.</span>
+                  {/each}
                 </div>
               </Card.Content>
             </Card.Root>
@@ -284,7 +298,7 @@
             {#if sheets.length && (!design.font_id || ready.includes(design.font_id))}
               <DocumentPreview pages={sheets} ownFont="bx-own-{design.font_id}" label="Muster {KINDS[kind]}" />
             {:else if !previewError}
-              <p role="status" class="m-0 text-muted-foreground">Muster wird gezeichnet …</p>
+              <Loading shape={blank} />
             {/if}
           </section>
         </div>

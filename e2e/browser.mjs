@@ -86,6 +86,25 @@ async function readableLarge(page, name) {
   await largeText(page, false);
 }
 
+/** Leaving by the menu with unsaved input asks first; the input is still there after „Abbrechen“. */
+async function asksBeforeLeaving(page, field, name) {
+  const written = await page.getByLabel(field, { exact: true }).inputValue();
+  await page.getByRole('navigation').getByRole('link', { name: 'Übersicht' }).click();
+  const question = page.getByRole('dialog').getByText('Eingaben verwerfen?');
+  await question.waitFor();
+  for (const [view, scheme] of [[VIEWS[0], 'light'], [PHONE, 'light'], [PHONE, 'dark']]) {
+    await page.setViewportSize(view.viewport);
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(400);
+    await shot(page, `${name}-leave-${view.name}-${scheme}`);
+  }
+  await page.setViewportSize(VIEWS[0].viewport);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+  await question.waitFor({ state: 'detached' });
+  assert.equal(await page.getByLabel(field, { exact: true }).inputValue(), written);
+}
+
 async function go(page, view, title) {
   if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen', 'Zahlungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
@@ -439,6 +458,13 @@ await sheet.getByText('Kim Muster, Veranstaltungsleitung').waitFor();
 await page.getByRole('button', { name: 'Speichern', exact: true }).click();
 await page.getByText('Bescheinigung gespeichert.').waitFor();
 await shot(page, 'documents-certificate-desktop-light');
+await page.getByLabel('Unter der Unterschriftslinie').fill('Robin Muster');
+// Also while another document is shown.
+await page.getByRole('button', { name: 'Rechnung', exact: true }).click();
+await page.getByText('Bescheinigung ist noch nicht gespeichert.').waitFor();
+await page.getByRole('button', { name: 'Bescheinigung', exact: true }).click();
+await asksBeforeLeaving(page, 'Unter der Unterschriftslinie', 'documents');
+await page.getByLabel('Unter der Unterschriftslinie').fill('Kim Muster, Veranstaltungsleitung');
 for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [VIEWS[1], 'light'], [VIEWS[1], 'dark'], [PHONE, 'light'], [PHONE, 'dark']]) {
   const p = await open(view, scheme);
   await signIn(p);
@@ -455,6 +481,22 @@ for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [VIEWS[1]
   await p.getByRole('button', { name: 'Bescheinigung', exact: true }).click();
   await p.waitForTimeout(600);
   assert.equal(await p.getByRole('img', { name: 'Muster Bescheinigung, Seite 1' }).count(), 1);
+  // While the sample is drawn, a sheet stands in for it.
+  let drawn;
+  const drawing = new Promise((resolve) => (drawn = resolve));
+  await go(p, view, 'Übersicht');
+  await p.route('**/documents/*/preview', async (r) => {
+    await drawing;
+    await r.continue();
+  });
+  await go(p, view, 'Dokumente');
+  const waiting = p.getByRole('region', { name: 'Muster' }).locator('[data-slot="skeleton"]').first();
+  await waiting.waitFor();
+  await waiting.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await shot(p, `documents-preview-loading-${view.name}-${scheme}`);
+  drawn();
+  await p.getByRole('img', { name: 'Muster Rechnung, Seite 1' }).waitFor();
+  await p.unroute('**/documents/*/preview');
   // Loading and no connection.
   let release;
   const held = new Promise((resolve) => (release = resolve));
@@ -1092,6 +1134,15 @@ await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, sho
       await p.context().close();
     }
   }
+  const subject = await page.getByLabel('Betreff').inputValue();
+  await page.getByLabel('Betreff').fill('Noch ein Entwurf');
+  await page.getByText('„Am Vortag“ ist noch nicht gespeichert.').waitFor();
+  // The notice of the earlier save leaves with a motion.
+  await page.getByText('Gespeichert.', { exact: true }).waitFor({ state: 'detached' });
+  await shot(page, 'mails-unsaved-desktop-light');
+  await asksBeforeLeaving(page, 'Betreff', 'mails');
+  await page.getByLabel('Betreff').fill(subject);
+  await page.getByText('noch nicht gespeichert').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Standardtext wiederherstellen' }).click();
   await page.getByRole('button', { name: 'Wiederherstellen', exact: true }).click();
   await page.getByText('Der Standardtext gilt wieder.').waitFor();
@@ -1145,6 +1196,20 @@ await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, sho
       await p.getByText('2 Mails ließen sich').waitFor();
       await shot(p, `mails-no-server-${suffix}`);
       await p.unroute('**/api/organizers/*/mails');
+      let built;
+      const building = new Promise((resolve) => (built = resolve));
+      await p.route('**/mails/*/preview', async (r) => {
+        await building;
+        await r.continue();
+      });
+      await p.reload();
+      const blank = p.getByRole('region', { name: 'Vorschau mit Beispieldaten' }).locator('[data-slot="skeleton"]').first();
+      await blank.waitFor();
+      await blank.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await shot(p, `mails-preview-loading-${suffix}`);
+      built();
+      await p.locator('iframe[title="Vorschau der Mail"]').waitFor();
+      await p.unroute('**/mails/*/preview');
       await p.route('**/api/organizers/*/mails', (r) => r.abort());
       await p.reload();
       await p.getByText('Keine Verbindung zum Server').waitFor();
@@ -1217,6 +1282,7 @@ async function checkPayments() {
   await region(page, 'Bitte prüfen').filter({ hasText: 'Praxis Beispiel' }).getByRole('button', { name: 'Zuordnen' }).click();
   const short = `Es fehlen ${euro(second.total_cents - 20000)} €. Die Bestellung gilt trotzdem als bezahlt`;
   await page.getByRole('dialog').getByText(short).waitFor();
+  await page.getByRole('dialog').getByText('Die E-Mail nennt den Fehlbetrag nicht.').waitFor();
   await shot(page, 'payments-assign-too-little-desktop-light');
   await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
   // The sum under „Bezahlt“ counts what came in, and names what is missing.
@@ -1291,7 +1357,14 @@ async function checkPayments() {
   await more(region(page, 'Bezahlt').filter({ hasText: first.number }));
   await region(page, 'Bezahlt').filter({ hasText: first.number }).getByRole('button', { name: 'Stornieren' }).click();
   await page.getByRole('dialog').getByText('lässt sich nicht zurücknehmen').waitFor();
+  await page.getByRole('dialog').getByText('E-Mail „Storno“ mit der Stornorechnung').waitFor();
   await shot(page, 'payments-storno-desktop-light');
+  await page.setViewportSize(PHONE.viewport);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot(page, 'payments-storno-mobile-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await shot(page, 'payments-storno-mobile-light');
+  await page.setViewportSize(VIEWS[0].viewport);
   await page.getByRole('dialog').getByRole('button', { name: 'Stornieren' }).click();
   await region(page, 'Erstattung offen').filter({ hasText: first.number }).waitFor();
 

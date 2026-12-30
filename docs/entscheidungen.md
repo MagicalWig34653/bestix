@@ -432,3 +432,11 @@ nennt es auch, wenn kein Versand eingerichtet ist (ersetzt den Satz „verschick
 2026-12-25). Wird eine Zahlung zurückgenommen, bleibt die verschickte Mail bestehen; sie enthält keine Karten, und
 ein zweites Bezahlen verschickt sie nicht erneut. Damit haben die Mails ihren Auslöser in der Oberfläche.
 Die Erinnerung von Hand bleibt neben der automatischen bestehen; der Dialog nennt beide.
+
+## 2026-12-30 · Vor dem Verlassen fragen, vor der Mail warnen
+
+„Mails“ und „Dokumente“ fragen wie Veranstaltung und Einstellungen, bevor ungespeicherte Eingaben verloren gehen, und
+nennen jeden ungespeicherten Entwurf, auch den gerade nicht gezeigten. Die Storno-Rückfrage nennt die Mail an den
+Käufer. Bei zu kleinem Betrag sagt das Zuordnen, dass die Zahlungsmail den Fehlbetrag nicht nennt; ihr Wortlaut
+bleibt, weil ihn der Veranstalter selbst festlegt. Auf der Rechnung steht die IBAN in Viererblöcken, eine fehlende BIC
+entfällt.

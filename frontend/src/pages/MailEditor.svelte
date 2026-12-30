@@ -7,7 +7,10 @@
   import Field from '$lib/app/Field.svelte';
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Load from '$lib/app/Load.svelte';
+  import Loading from '$lib/app/Loading.svelte';
   import Notice from '$lib/app/Notice.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
+  import { Skeleton } from '$lib/components/ui/skeleton';
 
   // The wording of one organizer's mails: choose one, write, see it, save.
   let { organizer }: { organizer: number } = $props();
@@ -26,7 +29,11 @@
 
   const current = $derived(mails?.templates.find((t) => t.kind === kind));
   const draft = $derived(drafts[kind]);
-  const unsaved = $derived(!!current && !!draft && (draft.subject !== current.subject || draft.body !== current.body));
+  // Every mail with a draft of its own, not only the shown one.
+  const open = $derived(
+    (mails?.templates ?? []).filter((t) => drafts[t.kind] && (drafts[t.kind].subject !== t.subject || drafts[t.kind].body !== t.body)),
+  );
+  const unsaved = $derived(open.some((t) => t.kind === kind));
 
   /** `stored`: the mail whose draft gives way to what is stored now. */
   async function load(stored = '') {
@@ -94,6 +101,14 @@
   }
 </script>
 
+<Unsaved dirty={() => open.length > 0} />
+
+{#snippet blank()}
+  <Skeleton class="h-5 w-2/3 motion-reduce:animate-none" />
+  <Skeleton class="h-24 w-full motion-reduce:animate-none" />
+  <Skeleton class="h-48 w-full motion-reduce:animate-none" />
+{/snippet}
+
 <Load load={() => load()}>
   {#snippet children()}
     {#if mails && current && draft}
@@ -136,6 +151,9 @@
               </div>
               {#if error}<Notice kind="error">{error}</Notice>{/if}
               {#if saved && !unsaved}<Notice kind="success">{saved}</Notice>{/if}
+              {#each open as t (t.kind)}
+                <p class="m-0 text-sm font-medium">„{t.label}“ ist noch nicht gespeichert.</p>
+              {/each}
               <div class="flex flex-wrap gap-3">
                 <Button type="submit" class="min-h-11" disabled={busy} {busy}>Speichern</Button>
                 {#if current.changed}
@@ -146,7 +164,7 @@
           </Card.Content>
         </Card.Root>
         <Card.Root>
-          <Card.Content class="flex flex-col gap-3">
+          <Card.Content class="flex flex-col gap-3" role="region" aria-label="Vorschau mit Beispieldaten">
             <h2 class="m-0 text-lg font-semibold">Vorschau mit Beispieldaten</h2>
             {#if preview}
               <p class="m-0 break-words"><span class="text-muted-foreground">Betreff:</span> <b>{preview.subject}</b></p>
@@ -159,8 +177,12 @@
                 srcdoc={preview.html}
                 onload={(e) => (height = (e.currentTarget as HTMLIFrameElement).contentDocument!.documentElement.offsetHeight + 2)}
               ></iframe>
+            {:else if rejected}
+              <p class="m-0 text-muted-foreground">Bitte erst den Hinweis am Text beheben.</p>
+            {:else if error}
+              <p class="m-0 text-muted-foreground">Die Vorschau ließ sich nicht zeigen.</p>
             {:else}
-              <p class="m-0 text-muted-foreground">{rejected ? 'Bitte erst den Hinweis am Text beheben.' : 'Wird gebaut …'}</p>
+              <Loading shape={blank} />
             {/if}
           </Card.Content>
         </Card.Root>
