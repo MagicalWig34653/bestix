@@ -373,7 +373,7 @@ ab elf Einträgen mit Suche. Überall heißt es „Team“, auch in Rechten und 
 Grund: Befunde der Abnahme (lange Seite am Handy, irreführende Summe, Zahlen, die zu keiner Liste passten).
 
 ## 2026-12-25 · Ein Designer für Rechnung, Karte und Bescheinigung
-Karte 8FD136BE (SPEC §2.1 Dokumente). Seite „Dokumente“ und MCP, Regeln in `src/documents.rs`. Gestaltet wird je
+Seite „Dokumente“ und MCP, Regeln in `src/documents.rs`. Gestaltet wird je
 Veranstalter, nicht je Veranstaltung: Schrift, Farbe der Überschriften, Texte mit Platzhaltern, bei der Karte „A4 zum
 Falten“ (zweimal gefaltet ergibt A6) oder A6. Freie Anordnung mit der Maus und ein Logo gibt es nicht, weil beides
 nicht vorgegeben ist. Pflichtangaben der Rechnung setzt immer das Programm. Karten und Bescheinigungen werden noch
