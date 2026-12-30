@@ -2521,7 +2521,7 @@ async fn a_bank_statement_ticks_off_what_fits_and_lists_the_rest() {
     assert_eq!(status, 200, "{v}");
     assert_eq!(
         v,
-        json!({"matched": 1, "review": 3, "duplicates": 0, "ignored": 1})
+        json!({"matched": 1, "review": 2, "unmatched": 1, "duplicates": 0, "ignored": 1})
     );
     let v = overview(&a).await;
     assert_eq!(numbers_of(&v["paid"]), [robin.2.as_str()]);
@@ -2559,7 +2559,7 @@ async fn a_bank_statement_ticks_off_what_fits_and_lists_the_rest() {
     assert_eq!(status, 200, "{v}");
     assert_eq!(
         v,
-        json!({"matched": 0, "review": 0, "duplicates": 4, "ignored": 1})
+        json!({"matched": 0, "review": 0, "unmatched": 0, "duplicates": 4, "ignored": 1})
     );
     assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 3);
 
@@ -2611,7 +2611,7 @@ async fn a_bank_statement_ticks_off_what_fits_and_lists_the_rest() {
     assert_eq!(status, 200, "{v}");
     assert_eq!(
         v,
-        json!({"matched": 0, "review": 1, "duplicates": 0, "ignored": 1})
+        json!({"matched": 0, "review": 1, "unmatched": 0, "duplicates": 0, "ignored": 1})
     );
     let v = overview(&a).await;
     let t = v["review"]

@@ -3,11 +3,18 @@
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { api, formatDay, formatMoney, type InvoiceEntry } from '$lib/api';
+  import Field from '$lib/app/Field.svelte';
   import Load from '$lib/app/Load.svelte';
+  import Longlist from '$lib/app/Longlist.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
 
   const load = () => api<InvoiceEntry[]>(`/invoices?organizer=${app.organizer!.id}`);
+  let search = $state('');
+  const matching = (all: InvoiceEntry[]) => {
+    const wanted = search.trim().toLocaleLowerCase('de');
+    return all.filter((i) => `${i.number} ${i.buyer_name} ${i.event}`.toLocaleLowerCase('de').includes(wanted));
+  };
   const exported = (kind: 'csv' | 'pdf') => `/api/invoices/export.${kind}?organizer=${app.organizer!.id}`;
 </script>
 
@@ -33,10 +40,11 @@
             </Button>
           </div>
         {/if}
-        <Card.Root>
-          <Card.Content>
-            <ul class="m-0 list-none divide-y p-0" aria-label="Rechnungen">
-              {#each invoices as invoice (invoice.id)}
+        {#if invoices.length > 10}
+          <div class="mb-4"><Field id="invoice-search" label="Suchen" help="Name, Rechnungsnummer oder Veranstaltung" autocomplete="off" bind:value={search} /></div>
+        {/if}
+        {@const rows = matching(invoices)}
+            {#snippet row(invoice: InvoiceEntry)}
                 <li class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
                   <div class="min-w-0 flex-1 basis-56">
                     <p class="m-0 font-semibold break-words">{invoice.number} · {invoice.buyer_name}</p>
@@ -49,8 +57,14 @@
                     <Download size={18} aria-hidden="true" />PDF
                   </Button>
                 </li>
-              {/each}
-            </ul>
+            {/snippet}
+        <Card.Root>
+          <Card.Content>
+            {#if rows.length}
+              <Longlist items={rows} key={(i) => i.id} label="Rechnungen" {row} />
+            {:else}
+              <p class="m-0 text-muted-foreground">Nichts passt zur Suche.</p>
+            {/if}
           </Card.Content>
         </Card.Root>
       {/if}

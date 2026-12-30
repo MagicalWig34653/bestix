@@ -57,7 +57,7 @@
       <Button type="button" variant="outline" class="min-h-11" disabled={busy || passkeyBusy} busy={passkeyBusy} failed={!!error} onclick={passkey}>Mit Passkey anmelden</Button>
     {/if}
     <p class="m-0 text-sm text-muted-foreground">
-      Passwort vergessen? Wer Personen verwaltet, kann Ihnen einen neuen Link geben.
+      Passwort vergessen? Wer das Team verwaltet, kann Ihnen einen neuen Link geben.
     </p>
   </form>
 </AuthFrame>

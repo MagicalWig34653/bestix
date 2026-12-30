@@ -450,8 +450,10 @@ pub async fn overview(
 pub struct Imported {
     /// Orders ticked off.
     pub matched: u32,
-    /// Bookings for the person to look at.
+    /// Bookings to check: something points to an order.
     pub review: u32,
+    /// Bookings that fit no order.
+    pub unmatched: u32,
     /// Bookings read before.
     pub duplicates: u32,
     /// Money going out, pending bookings and other currencies.
@@ -591,7 +593,10 @@ pub async fn import(
         let fingerprint = key.lookup(organizer, &format!("{text}\u{1}{n}"));
         match take_in(db, key, actor, organizer, booking, fingerprint, &all).await? {
             None => out.duplicates += 1,
-            Some(false) => out.review += 1,
+            Some(false) => match judge(&booking.payer, &booking.purpose, booking.cents, &all).0 {
+                "check" => out.review += 1,
+                _ => out.unmatched += 1,
+            },
             Some(true) => {
                 out.matched += 1;
                 for c in &mut all {

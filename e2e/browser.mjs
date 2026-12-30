@@ -115,6 +115,7 @@ await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
 await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
 await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
 await page.getByText('stimmen nicht').waitFor();
+await page.getByText('Wer das Team verwaltet, kann Ihnen einen neuen Link geben.').waitFor();
 await shot(page, 'login-error-desktop-light');
 await signIn(page);
 
@@ -963,6 +964,7 @@ async function checkPayments() {
   const choose = (p, content) =>
     p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
   const region = (p, name) => p.getByRole('list', { name, exact: true }).getByRole('listitem');
+  const more = (row) => row.locator('summary').click();
   await go(page, desktop, 'Zahlungen');
   await region(page, 'Noch nicht bezahlt').first().waitFor();
   const reserved = (await overview()).open;
@@ -986,12 +988,31 @@ async function checkPayments() {
       line('17,50', 'Toni Anders', 'Mitgliedsbeitrag') +
       line('-40,00', 'Stadtwerke', 'Abschlag'),
   );
-  await page.getByText('1 Zahlung zugeordnet, 3 bitte prüfen.').waitFor();
+  // Each number names the list it can be counted in.
+  await page.getByText('1 Zahlung zugeordnet, 2 neu unter „Bitte prüfen“, 1 neu ohne passende Bestellung.').waitFor();
   assert.equal(await region(page, 'Bitte prüfen').count(), 2);
   assert.equal(await region(page, 'Zahlungen ohne passende Bestellung').count(), 1);
   await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor({ state: 'detached' });
   await shot(page, 'payments-statement-desktop-light');
   await page.screenshot({ path: `${SHOTS}/payments-statement-full-desktop-light.png`, fullPage: true, animations: 'disabled' });
+
+  // One filled button on the page, the upload; the rows stay calm.
+  const filled = await page.locator('main [data-slot="button"].bg-primary').allInnerTexts();
+  assert.deepEqual(filled.map((t) => t.trim()), ['Kontoauszug hochladen']);
+  await assert.rejects(region(page, 'Noch nicht bezahlt').first().getByRole('button', { name: 'Stornieren' }).click({ timeout: 500 }));
+
+  // Too little money: the question says so before the order counts as paid.
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Praxis Beispiel' }).getByRole('button', { name: 'Zuordnen' }).click();
+  const short = `Es fehlen ${euro(second.total_cents - 20000)} €. Die Bestellung gilt trotzdem als bezahlt`;
+  await page.getByRole('dialog').getByText(short).waitFor();
+  await shot(page, 'payments-assign-too-little-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  // The sum under „Bezahlt“ counts what came in, and names what is missing.
+  const paidCard = page.locator('main [data-slot="card"]').filter({ has: page.getByRole('heading', { name: 'Bezahlt', exact: true }) });
+  await paidCard.getByText(`${euro(first.total_cents + 20000)} € eingegangen, ${euro(second.total_cents - 20000)} € fehlen`).waitFor();
+  await shot(page, 'payments-too-little-desktop-light');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Die Zuordnung ist zurückgenommen.').waitFor();
 
   // Assigning with the suggested order.
   await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
@@ -1040,6 +1061,7 @@ async function checkPayments() {
   await page.setViewportSize(VIEWS[0].viewport);
   await row.waitFor();
 
+  await more(row);
   await row.getByRole('button', { name: 'Erinnern' }).click();
   await page.getByRole('dialog').getByText(second.number).first().waitFor();
   assert.match(await page.getByRole('link', { name: 'Im Mailprogramm öffnen' }).getAttribute('href'), /^mailto:.*example\.test\?subject=/);
@@ -1054,6 +1076,7 @@ async function checkPayments() {
   await region(page, 'Zahlungen ohne passende Bestellung').first().waitFor();
 
   // Storno of a paid order: the refund stays listed until it is done.
+  await more(region(page, 'Bezahlt').filter({ hasText: first.number }));
   await region(page, 'Bezahlt').filter({ hasText: first.number }).getByRole('button', { name: 'Stornieren' }).click();
   await page.getByRole('dialog').getByText('lässt sich nicht zurücknehmen').waitFor();
   await shot(page, 'payments-storno-desktop-light');
@@ -1079,6 +1102,7 @@ async function checkPayments() {
       await go(p, view, 'Team');
       await p.getByText('Sam Beispiel').waitFor();
       await shot(p, `team-${view.name}-${scheme}`);
+      await checkStates(p, view, `${view.name}-${scheme}`);
       await p.context().close();
     }
   }
@@ -1094,27 +1118,84 @@ async function checkPayments() {
     assert.match(download.suggestedFilename(), pattern);
   }
 
-  // Loading and no connection.
-  let release;
-  const held = new Promise((resolve) => (release = resolve));
-  await page.route('**/api/payments?*', async (r) => {
-    await held;
-    await r.continue();
-  });
-  await go(page, desktop, 'Zahlungen');
-  await page.locator('main [data-slot="skeleton"]').first().waitFor();
-  await shot(page, 'payments-loading-desktop-light');
-  release();
-  await region(page, 'Bezahlt').first().waitFor();
-  await page.unroute('**/api/payments?*');
-  await page.route('**/api/payments?*', (r) => r.abort());
-  await go(page, desktop, 'Übersicht');
-  await go(page, desktop, 'Zahlungen');
-  await page.getByText('Keine Verbindung zum Server').waitFor();
-  await shot(page, 'payments-load-error-desktop-light');
-  await page.unroute('**/api/payments?*');
-  await page.getByRole('button', { name: 'Erneut versuchen' }).click();
-  await region(page, 'Bezahlt').first().waitFor();
+}
+
+// Loading, no connection, a statement that cannot be read, nothing yet, and very many long entries: at every
+// size and in both looks.
+async function checkStates(p, view, suffix) {
+  const lists = { Zahlungen: ['**/api/payments?*', 'payments'], Rechnungen: ['**/api/invoices?*', 'invoices'] };
+  const leave = () => go(p, view, 'Übersicht');
+  const answer = (pattern, json) => p.route(pattern, (r) => r.fulfill({ json }));
+  for (const [title, [pattern, file]] of Object.entries(lists)) {
+    await leave();
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await p.route(pattern, async (r) => {
+      await held;
+      await r.continue();
+    });
+    await go(p, view, title);
+    await p.locator('main [data-slot="skeleton"]').first().waitFor();
+    await shot(p, `${file}-loading-${suffix}`);
+    release();
+    await p.locator('main [data-slot="skeleton"]').first().waitFor({ state: 'detached' });
+    await p.unroute(pattern);
+
+    await leave();
+    await p.route(pattern, (r) => r.abort());
+    await go(p, view, title);
+    await p.getByText('Keine Verbindung zum Server').waitFor();
+    await shot(p, `${file}-load-error-${suffix}`);
+    await p.unroute(pattern);
+    await p.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await p.locator('main ul li').first().waitFor();
+
+    await leave();
+    const nothing = { open: [], paid: [], refunds: [], review: [], dismissed: [], can_manage: true, can_import: true };
+    await answer(pattern, file === 'payments' ? nothing : []);
+    await go(p, view, title);
+    await p.getByRole('heading', { name: title === 'Zahlungen' ? 'Noch keine Zahlungen' : 'Noch keine Rechnung' }).waitFor();
+    await shot(p, `${file}-empty-${suffix}`);
+    await p.unroute(pattern);
+  }
+
+  await leave();
+  await go(p, view, 'Zahlungen');
+  await p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.pdf', mimeType: 'text/csv', buffer: Buffer.from('%PDF-1.7') });
+  await p.getByText('Der Kontoauszug ist nicht lesbar').waitFor();
+  await shot(p, `payments-unreadable-${suffix}`);
+
+  // Many entries with long names: the first ten, the rest on request, and a search.
+  const name = (i) => `Maximiliane-Friederike Beispielhausen-Mustermann ${i} (Gemeinschaftspraxis für Beispielmedizin)`;
+  const orders = Array.from({ length: 34 }, (_, i) => ({
+    order_id: 1000 + i, number: `RE-2026-${String(i + 100).padStart(4, '0')}`, name: name(i + 1),
+    event: 'Jahrestagung der Beispielregion mit sehr langem Veranstaltungsnamen', status: 'reserved', total_cents: 25800,
+    received_cents: 0, due_cents: 0, reserved_until: '2027-01-15T12:00:00Z', paid_at: null, reminded_at: null, manage: true,
+  }));
+  const bills = orders.map((o) => ({ id: o.order_id, number: o.number, kind: 'invoice', cancels: null, issued_at: '2026-12-22T10:00:00Z', buyer_name: o.name, event: o.event, total_cents: o.total_cents }));
+  for (const [title, list, data] of [
+    ['Zahlungen', 'Noch nicht bezahlt', { open: orders, paid: [], refunds: [], review: [], dismissed: [], can_manage: true, can_import: true }],
+    ['Rechnungen', 'Rechnungen', bills],
+  ]) {
+    const [pattern, file] = lists[title];
+    await leave();
+    await answer(pattern, data);
+    await go(p, view, title);
+    const rows = p.getByRole('list', { name: list, exact: true }).getByRole('listitem');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 10);
+    await shot(p, `${file}-many-${suffix}`);
+    await p.getByRole('button', { name: '10 weitere anzeigen' }).click();
+    assert.equal(await rows.count(), 20);
+    await p.getByLabel('Suchen').fill('RE-2026-0133');
+    assert.equal(await rows.count(), 1);
+    await shot(p, `${file}-search-${suffix}`);
+    await p.getByLabel('Suchen').fill('gibt es nicht');
+    await p.getByText('Nichts passt zur Suche.').first().waitFor();
+    await p.getByLabel('Suchen').fill('');
+    if (view.name === 'mobile') await readableLarge(p, `${file}-many-large-text-${suffix}`);
+    await p.unroute(pattern);
+  }
 }
 
 // Past events: below the coming ones, marked as over, no longer shown as on sale.
@@ -1458,7 +1539,7 @@ for (const view of VIEWS) {
   await p.getByRole('button', { name: 'Neue Gruppe' }).click();
   await p.getByLabel('Name').fill('Kasse Beispielhausen');
   // Ticked while the group still applies everywhere: the system right has to drop out with the choice below.
-  for (const label of ['Personen und Gruppen verwalten', 'Veranstaltungen ansehen', 'Zahlungen, Rechnungen und Storno']) await tick(label);
+  for (const label of ['Team und Gruppen verwalten', 'Veranstaltungen ansehen', 'Zahlungen, Rechnungen und Storno']) await tick(label);
   await p.getByLabel('Gilt für').selectOption({ label: 'nur Verein Beispielhausen' });
   await p.getByRole('button', { name: 'Speichern', exact: true }).click();
   await card.waitFor();

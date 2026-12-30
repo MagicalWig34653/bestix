@@ -20,7 +20,7 @@ pub const PAYMENTS_MANAGE: &str = "payments.manage";
 
 /// All rights with their label for people.
 pub const RIGHTS: &[(&str, &str)] = &[
-    (USERS_MANAGE, "Personen und Gruppen verwalten"),
+    (USERS_MANAGE, "Team und Gruppen verwalten"),
     (SETTINGS_MANAGE, "Einstellungen ändern"),
     (EVENTS_VIEW, "Veranstaltungen ansehen"),
     (EVENTS_MANAGE, "Veranstaltungen und Karten verwalten"),
@@ -39,13 +39,13 @@ pub fn right_list() -> Value {
 /// The rights a role of one organizer may carry; the others concern the whole system.
 pub const ORGANIZER_RIGHTS: &[&str] = &[EVENTS_VIEW, EVENTS_MANAGE, ORDERS_VIEW, PAYMENTS_MANAGE];
 
-const NO_RIGHT: &str = "Dafür fehlt Ihnen das Recht. Wer Personen verwaltet, kann es vergeben.";
+const NO_RIGHT: &str = "Dafür fehlt Ihnen das Recht. Wer das Team verwaltet, kann es vergeben.";
 
 const TOO_MUCH: &str = "Dafür brauchen Sie selbst mindestens dieselben Rechte.";
 const OWN_RIGHT: &str =
-    "Das geht nicht: Sie würden sich selbst das Recht nehmen, Personen zu verwalten.";
+    "Das geht nicht: Sie würden sich selbst das Recht nehmen, das Team zu verwalten.";
 const LAST_MANAGER: &str =
-    "Das geht nicht: Mindestens eine aktive Person muss Personen verwalten können.";
+    "Das geht nicht: Mindestens eine aktive Person muss das Team verwalten können.";
 
 /// The person on whose behalf something happens.
 #[derive(Debug, Clone)]

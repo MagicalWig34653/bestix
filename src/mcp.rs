@@ -185,7 +185,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "transaction_assign",
         right: Some(PAYMENTS_MANAGE),
-        description: "Give a booking to an order (order_id or invoice number). An open order is then paid; for any other the money is due back. Ask the person first.",
+        description: "Give a booking to an order (order_id or invoice number). An open order is then paid, also if the amount is lower (the difference stays visible); for any other the money is due back. Ask the person first.",
         params: r#"{"id":{"type":"integer"},"order_id":{"type":"integer"},"number":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
         required: &["id", "confirm"],
     },

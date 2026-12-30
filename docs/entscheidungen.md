@@ -363,3 +363,11 @@ und Erstattung bleiben ohne Rückweg wie bisher; die Rückfrage sagt das vorher.
 Löst die engere Regel ab: Passt Betrag oder Name zu einer bezahlten, stornierten oder abgelaufenen Bestellung, steht
 die Buchung unter „Bitte prüfen“ und nennt den Zustand. Grund: Die Karte erlaubt „ohne passende Bestellung“ nur,
 wenn wirklich nichts passt.
+
+## 2026-12-30 · Zahlungen: ruhige Zeilen, ehrliche Summen
+Einziger gefüllter Knopf der Seite ist „Kontoauszug hochladen“. Seltene Aktionen einer Zeile (Erinnern, Stornieren,
+Zahlung zurücknehmen) liegen unter „Weitere Aktionen“. Reicht eine zugeordnete Zahlung nicht, gilt die Bestellung
+weiter als bezahlt (der Mensch entscheidet); der Dialog sagt das vorher, und die Summe unter „Bezahlt“ nennt nur
+das Eingegangene und daneben den Fehlbetrag. Zahlungen und Rechnungen zeigen zehn Einträge, weitere auf Wunsch,
+ab elf Einträgen mit Suche. Überall heißt es „Team“, auch in Rechten und Hinweisen.
+Grund: Befunde der Abnahme (lange Seite am Handy, irreführende Summe, Zahlen, die zu keiner Liste passten).

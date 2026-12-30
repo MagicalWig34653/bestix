@@ -202,6 +202,7 @@ export interface Payments {
 export interface Imported {
   matched: number;
   review: number;
+  unmatched: number;
   duplicates: number;
   ignored: number;
 }
