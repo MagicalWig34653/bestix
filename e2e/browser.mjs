@@ -283,7 +283,8 @@ await page.getByText('Gespeichert.', { exact: true }).waitFor();
 assert.equal(await page.title(), 'Kartenbüro');
 await page.getByLabel('Name des Systems').fill('Bestix');
 await page.getByRole('button', { name: 'Speichern', exact: true }).click();
-await page.getByText('Gespeichert.', { exact: true }).waitFor();
+// The notice of the first save is still there; the title shows that this one is through.
+await page.waitForFunction(() => document.title === 'Bestix');
 
 // Passkeys: the browser's own virtual authenticator stands for the fingerprint sensor.
 const cdp = await page.context().newCDPSession(page);
