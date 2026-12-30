@@ -371,3 +371,31 @@ weiter als bezahlt (der Mensch entscheidet); der Dialog sagt das vorher, und die
 das Eingegangene und daneben den Fehlbetrag. Zahlungen und Rechnungen zeigen zehn Einträge, weitere auf Wunsch,
 ab elf Einträgen mit Suche. Überall heißt es „Team“, auch in Rechten und Hinweisen.
 Grund: Befunde der Abnahme (lange Seite am Handy, irreführende Summe, Zahlen, die zu keiner Liste passten).
+
+## 2026-12-25 · Ein Designer für Rechnung, Karte und Bescheinigung
+Karte 8FD136BE (SPEC §2.1 Dokumente). Seite „Dokumente“ und MCP, Regeln in `src/documents.rs`. Gestaltet wird je
+Veranstalter, nicht je Veranstaltung: Schrift, Farbe der Überschriften, Texte mit Platzhaltern, bei der Karte „A4 zum
+Falten“ (zweimal gefaltet ergibt A6) oder A6. Freie Anordnung mit der Maus und ein Logo gibt es nicht, weil beides
+nicht vorgegeben ist. Pflichtangaben der Rechnung setzt immer das Programm. Karten und Bescheinigungen werden noch
+nicht ausgestellt (kein Versand, kein Einlass); der Designer zeigt sie als Muster, der Code darauf ist keiner.
+
+## 2026-12-25 · Eine Anordnung für Muster und PDF
+`src/layout.rs` legt jede Seite als Liste von Elementen an; `src/render.rs` macht daraus das PDF, die Oberfläche
+zeichnet dieselbe Liste als SVG mit denselben Schriften. So braucht es keinen PDF-Betrachter im Browser (auf Handys
+zeigt er nichts) und keine zweite Anordnung. Kann eine eigene Schrift ein Zeichen nicht, steht die Zeile in der
+Standardschrift.
+
+## 2026-12-25 · Eine Rechnung behält ihre Gestaltung
+Beim Ausstellen wird die Gestaltung in `invoices.design` abgelegt, Storno übernimmt sie. Spätere Änderungen gelten
+für spätere Rechnungen; eine entfernte Schrift bleibt für die Rechnungen gespeichert, die sie drucken. Ältere
+Rechnungen sehen aus wie bisher. Neue tragen von Haus aus grüne Überschriften und den Zahlcode (GiroCode).
+
+## 2026-12-25 · Eigene Schriften in der Datenbank
+TTF oder OTF bis 2 MB, höchstens 10 je Veranstalter, in der Datenbank wie alles Gemeinsame (so sichert `backup.sh`
+sie mit). Angenommen wird nur, was die deutschen Zeichen und das Euro-Zeichen kann und sich in PDF/A einbetten
+lässt. Ob sie eingebettet werden darf, verantwortet, wer sie hochlädt; die Oberfläche sagt das.
+
+## 2026-12-25 · Recht „Dokumente gestalten“ und Rolle „Gestaltung“
+Wie am 2026-12-22 angekündigt kommt die Rolle mit ihrer Funktion: `design.manage` je Veranstalter, die Rolle
+„Gestaltung“ (dazu „Veranstaltungen ansehen“). Die Migration gibt das Recht allen Gruppen, die Veranstaltungen und
+Zahlungen verwalten (Verwaltung, Inhaber).

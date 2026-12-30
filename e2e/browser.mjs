@@ -121,7 +121,7 @@ await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Zahlungen', 'Rechnungen', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Zahlungen', 'Rechnungen', 'Dokumente', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
@@ -383,6 +383,101 @@ await page.keyboard.press('Shift+Tab');
 await page.keyboard.press('Tab');
 assert.equal(await page.locator('.nav-notch[aria-current="page"]').evaluate((e) => getComputedStyle(e).maskImage), 'none');
 
+// One designer for invoice, ticket and certificate: the drawn sample follows what is typed.
+await go(page, desktop, 'Dokumente');
+const sheet = page.getByRole('img', { name: /^Muster/ });
+await sheet.getByText('Fachtag Herbst 2027').first().waitFor();
+await sheet.getByText('Mit der Banking-App scannen').waitFor();
+await page.getByLabel('Text über den Positionen').fill('Danke, {name}, für Ihre Bestellung.');
+await sheet.getByText('Danke, Robin Muster, für Ihre Bestellung.').waitFor();
+await page.getByText('Noch nicht gespeichert.').waitFor();
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Rechnung gespeichert.').waitFor();
+await shot(page, 'documents-invoice-desktop-light');
+await page.getByRole('button', { name: 'Karte', exact: true }).click();
+await page.getByLabel('A4 zum Falten').waitFor();
+await sheet.getByText('Gut zu wissen').waitFor();
+assert.equal(await sheet.getAttribute('viewBox'), '0 0 595 842');
+await shot(page, 'documents-ticket-fold-desktop-light');
+await page.getByLabel('Kleines Format (A6)').check();
+await page.locator('svg[viewBox="0 0 297.5 420"]').waitFor();
+// An own font is uploaded, chosen and drawn.
+await page.locator('input[type="file"]').setInputFiles({ name: 'kaputt.ttf', mimeType: 'font/ttf', buffer: Buffer.from('no font') });
+await page.getByText('im Format TTF oder OTF').waitFor();
+await page.locator('input[type="file"]').setInputFiles('src/fonts/LiberationSans-Bold.ttf');
+await page.locator('svg[aria-label^="Muster"] text[font-family^="bx-own-"]').first().waitFor();
+assert.equal(await page.getByLabel('Schrift', { exact: true }).locator('option:checked').innerText(), 'LiberationSans-Bold');
+// A colour that would not be seen on paper is refused at its field; the last good sample stays.
+await page.getByLabel('Farbe der Überschriften').fill('#ffffee');
+await page.getByText('auf weißem Papier zu hell').waitFor();
+assert.ok(await sheet.isVisible());
+await page.getByLabel('Farbe der Überschriften').fill('#8a2b52');
+await page.getByText('auf weißem Papier zu hell').waitFor({ state: 'detached' });
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Karte gespeichert.').waitFor();
+await shot(page, 'documents-ticket-desktop-light');
+const loading = page.waitForEvent('download');
+await page.getByRole('button', { name: 'Muster als PDF' }).click();
+const file = await loading;
+assert.equal(file.suggestedFilename(), 'Muster-Karte.pdf');
+await file.saveAs(`${SHOTS}/Muster-Karte.pdf`);
+// Saved means still there after loading again; a font in use is not removed.
+await page.reload();
+await page.getByRole('button', { name: 'Karte', exact: true }).click();
+assert.ok(await page.getByLabel('Kleines Format (A6)').isChecked());
+await page.getByRole('button', { name: 'Schrift entfernen' }).click();
+await page.getByRole('dialog').getByRole('button', { name: 'Schrift entfernen' }).click();
+await page.getByRole('dialog').getByText('wird noch verwendet für: Karte').waitFor();
+await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+await page.getByRole('button', { name: 'Bescheinigung', exact: true }).click();
+await sheet.getByText('Teilnahmebescheinigung').waitFor();
+await page.getByLabel('Unter der Unterschriftslinie').fill('Kim Muster, Veranstaltungsleitung');
+await sheet.getByText('Kim Muster, Veranstaltungsleitung').waitFor();
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Bescheinigung gespeichert.').waitFor();
+await shot(page, 'documents-certificate-desktop-light');
+for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [VIEWS[1], 'light'], [VIEWS[1], 'dark'], [PHONE, 'light'], [PHONE, 'dark']]) {
+  const p = await open(view, scheme);
+  await signIn(p);
+  await go(p, view, 'Dokumente');
+  for (const [kind, label] of [['invoice', 'Rechnung'], ['ticket', 'Karte'], ['certificate', 'Bescheinigung']]) {
+    await p.getByRole('button', { name: label, exact: true }).click();
+    await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).waitFor();
+    await shot(p, `documents-${kind}-${view.name}-${scheme}`);
+    // On a phone the sample lies below the form.
+    await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await shot(p, `documents-${kind}-sample-${view.name}-${scheme}`);
+  }
+  // Choosing the kind that is already shown keeps its sample.
+  await p.getByRole('button', { name: 'Bescheinigung', exact: true }).click();
+  await p.waitForTimeout(600);
+  assert.equal(await p.getByRole('img', { name: 'Muster Bescheinigung, Seite 1' }).count(), 1);
+  // Loading and no connection.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await go(p, view, 'Übersicht');
+  await p.route('**/api/organizers/1/documents', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await go(p, view, 'Dokumente');
+  await p.locator('main [data-slot="skeleton"]').first().waitFor();
+  await shot(p, `documents-loading-${view.name}-${scheme}`);
+  release();
+  await p.getByRole('img', { name: 'Muster Rechnung, Seite 1' }).waitFor();
+  await p.unroute('**/api/organizers/1/documents');
+  await go(p, view, 'Übersicht');
+  await p.route('**/api/organizers/1/documents', (r) => r.abort());
+  await go(p, view, 'Dokumente');
+  await p.getByText('Keine Verbindung zum Server').waitFor();
+  await shot(p, `documents-load-error-${view.name}-${scheme}`);
+  await p.unroute('**/api/organizers/1/documents');
+  await p.getByRole('button', { name: 'Erneut versuchen' }).click();
+  await p.getByRole('img', { name: 'Muster Rechnung, Seite 1' }).waitFor();
+  if (view === PHONE) await readableLarge(p, `documents-large-text-${view.name}-${scheme}`);
+  await p.context().close();
+}
+
 // Someone without rights sees no management and gets an explanation on a direct link.
 const guest = await open(PHONE, 'light');
 await guest.goto(link);
@@ -407,7 +502,7 @@ const toOverview = async () => {
   await guest.getByText('Alles in Ordnung').waitFor();
   await blocked.waitFor({ state: 'detached' });
 };
-for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people', 'payments', 'invoices']) {
+for (const route of ['events', 'events/new', 'events/1', 'documents', 'groups', 'settings', 'people', 'payments', 'invoices']) {
   await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();

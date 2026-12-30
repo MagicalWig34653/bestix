@@ -3,10 +3,11 @@
 use crate::accounts::{self, Actor, UserChange};
 use crate::auth::{self, brake};
 use crate::config::Config;
+use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{invoices, mcp, oauth, orders, organizers, payments, settings, shop};
+use crate::{invoices, layout, mcp, oauth, orders, organizers, payments, settings, shop};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
@@ -52,6 +53,8 @@ type Shared = State<Arc<App>>;
 type Answer = Result<Json<Value>>;
 
 const COOKIE: &str = "bestix_session";
+/// A font file in base64 with room for the rest of the request.
+const FONT_BODY: usize = documents::MAX_FONT_BYTES * 4 / 3 + 64 * 1024;
 
 /// Room for a bank statement; everything else stays small.
 const LARGE: usize = 3 * 1024 * 1024;
@@ -188,17 +191,7 @@ async fn shop_confirmation(State(app): Shared, Path(token): Path<String>) -> Ans
 
 async fn shop_invoice(State(app): Shared, Path(token): Path<String>) -> Result<Response> {
     let (name, pdf) = shop::invoice_pdf(&app.db, &app.config.data_key, &token).await?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/pdf".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{name}\""),
-            ),
-        ],
-        pdf,
-    )
-        .into_response())
+    Ok(download(&name, pdf))
 }
 
 async fn shop_settings(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
@@ -211,6 +204,95 @@ async fn shop_check(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answe
     Ok(Json(
         shop::check_domain(&app.db, &s.actor, id, &app.config.public_url).await?,
     ))
+}
+
+async fn documents_read(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    Ok(Json(documents::read(&app.db, &s.actor, id).await?))
+}
+
+async fn document_save(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<Design>,
+) -> Answer {
+    documents::save(&app.db, &s.actor, id, &kind, &b).await?;
+    ok()
+}
+
+async fn document_preview(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<Design>,
+) -> Answer {
+    let pages = documents::preview(&app.db, &s.actor, id, &kind, &b).await?;
+    Ok(Json(json!({"pages": pages})))
+}
+
+async fn document_pdf(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<Design>,
+) -> Result<Response> {
+    let (name, pdf) = documents::preview_pdf(&app.db, &s.actor, id, &kind, &b).await?;
+    Ok(download(&name, pdf))
+}
+
+#[derive(Deserialize)]
+struct NewFont {
+    name: String,
+    /// The file in base64.
+    data: String,
+}
+
+async fn font_add(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<NewFont>,
+) -> Result<Response> {
+    let font = documents::add_font(&app.db, &s.actor, id, &b.name, &b.data).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": font}))).into_response())
+}
+
+async fn font_file(
+    State(app): Shared,
+    s: Signed,
+    Path((id, font)): Path<(u64, u64)>,
+) -> Result<Response> {
+    let data = documents::font_file(&app.db, &s.actor, id, font).await?;
+    Ok(([(header::CONTENT_TYPE, "font/ttf")], data).into_response())
+}
+
+async fn font_remove(State(app): Shared, s: Signed, Path((id, font)): Path<(u64, u64)>) -> Answer {
+    documents::remove_font(&app.db, &s.actor, id, font).await?;
+    ok()
+}
+
+/// The built-in fonts, so the preview in the browser is set like the PDF.
+async fn builtin_font(Path(style): Path<String>) -> Result<Response> {
+    let data = match style.as_str() {
+        "regular" => layout::REGULAR,
+        "bold" => layout::BOLD,
+        _ => return Err(Error::NotFound),
+    };
+    Ok(([(header::CONTENT_TYPE, "font/ttf")], data).into_response())
+}
+
+fn download(name: &str, pdf: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        pdf,
+    )
+        .into_response()
 }
 
 fn session_cookie(app: &App, value: &str, max_age: u32) -> (header::HeaderName, String) {
@@ -958,7 +1040,10 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ready", get(ready))
-        .route("/mcp", post(assistant).layer(DefaultBodyLimit::max(LARGE)))
+        .route(
+            "/mcp",
+            post(assistant).layer(DefaultBodyLimit::max(FONT_BODY.max(LARGE))),
+        )
         .route(
             "/.well-known/oauth-protected-resource",
             get(resource_metadata),
@@ -1012,6 +1097,25 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/shop/orders", post(shop_order))
         .route("/api/shop/orders/{token}", get(shop_confirmation))
         .route("/api/shop/orders/{token}/invoice", get(shop_invoice))
+        .route("/api/organizers/{id}/documents", get(documents_read))
+        .route("/api/organizers/{id}/documents/{kind}", put(document_save))
+        .route(
+            "/api/organizers/{id}/documents/{kind}/preview",
+            post(document_preview),
+        )
+        .route(
+            "/api/organizers/{id}/documents/{kind}/pdf",
+            post(document_pdf),
+        )
+        .route(
+            "/api/organizers/{id}/fonts",
+            post(font_add).layer(DefaultBodyLimit::max(FONT_BODY)),
+        )
+        .route(
+            "/api/organizers/{id}/fonts/{font}",
+            get(font_file).delete(font_remove),
+        )
+        .route("/api/fonts/{style}", get(builtin_font))
         .route("/api/events", get(event_list).post(event_create))
         .route("/api/events/{id}", get(event_read).put(event_update))
         .route("/api/events/{id}/publish", post(event_publish))

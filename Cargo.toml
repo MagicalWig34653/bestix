@@ -17,7 +17,7 @@ axum = "0.8.9"
 base64 = "0.22"
 hmac = { version = "0.13", default-features = false }
 krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
-# Which characters the invoice font has; the version krilla uses.
+# Characters and glyph widths of the fonts; the parser krilla uses.
 skrifa = { version = "0.42", default-features = false, features = ["std"] }
 lopdf = { version = "0.48", default-features = false }
 mime_guess = "2"
