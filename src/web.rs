@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{mcp, oauth, organizers, settings, shop};
+use crate::{invoices, mcp, oauth, orders, organizers, payments, settings, shop};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
@@ -52,6 +52,9 @@ type Shared = State<Arc<App>>;
 type Answer = Result<Json<Value>>;
 
 const COOKIE: &str = "bestix_session";
+
+/// Room for a bank statement; everything else stays small.
+const LARGE: usize = 3 * 1024 * 1024;
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -613,6 +616,139 @@ async fn event_publish(State(app): Shared, s: Signed, Path(id): Path<u64>) -> An
     ok()
 }
 
+// ---- Payments and invoices ---------------------------------------------------------------------------------
+
+async fn payment_overview(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::overview(&app.db, key, &s.actor, q.organizer).await?
+    )))
+}
+
+async fn order_paid(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    orders::mark_paid(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_unpaid(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::take_back(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_cancel(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    orders::cancel(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_refunded(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::refunded(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_reminder(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::reminder(&app.db, key, &s.actor, id).await?
+    )))
+}
+
+async fn order_reminded(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::reminded(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct StatementBody {
+    organizer_id: u64,
+    content_base64: String,
+}
+
+async fn statement_import(State(app): Shared, s: Signed, Json(b): Json<StatementBody>) -> Answer {
+    use base64::Engine;
+    let file = base64::engine::general_purpose::STANDARD
+        .decode(&b.content_base64)
+        .map_err(|_| {
+            Error::Invalid("Die Datei ist nicht angekommen. Bitte wählen Sie sie noch einmal.")
+        })?;
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::import(&app.db, key, &s.actor, b.organizer_id, &file).await?
+    )))
+}
+
+async fn transaction_assign(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<payments::Target>,
+) -> Answer {
+    payments::assign(&app.db, &app.config.data_key, &s.actor, id, &b).await?;
+    ok()
+}
+
+async fn transaction_unassign(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::unassign(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn transaction_dismiss(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::set_aside(&app.db, &s.actor, id, true).await?;
+    ok()
+}
+
+async fn transaction_restore(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::set_aside(&app.db, &s.actor, id, false).await?;
+    ok()
+}
+
+fn file(kind: &'static str, name: &str, content: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        content,
+    )
+        .into_response()
+}
+
+async fn invoice_list(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        invoices::list(&app.db, key, &s.actor, q.organizer).await?
+    )))
+}
+
+async fn invoice_download(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Result<Response> {
+    let (name, pdf) = invoices::download(&app.db, &app.config.data_key, &s.actor, id).await?;
+    Ok(file("application/pdf", &name, pdf))
+}
+
+async fn invoice_csv(
+    State(app): Shared,
+    s: Signed,
+    Query(q): Query<OfOrganizer>,
+) -> Result<Response> {
+    let csv = invoices::export_csv(&app.db, &app.config.data_key, &s.actor, q.organizer).await?;
+    Ok(file(
+        "text/csv; charset=utf-8",
+        "Rechnungen.csv",
+        csv.into_bytes(),
+    ))
+}
+
+async fn invoice_list_pdf(
+    State(app): Shared,
+    s: Signed,
+    Query(q): Query<OfOrganizer>,
+) -> Result<Response> {
+    let pdf = invoices::export_pdf(&app.db, &app.config.data_key, &s.actor, q.organizer).await?;
+    Ok(file("application/pdf", "Rechnungen.pdf", pdf))
+}
+
 async fn tokens(State(app): Shared, s: Signed) -> Answer {
     Ok(Json(json!(
         accounts::tokens(&app.db, s.actor.user_id).await?
@@ -822,7 +958,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ready", get(ready))
-        .route("/mcp", post(assistant))
+        .route("/mcp", post(assistant).layer(DefaultBodyLimit::max(LARGE)))
         .route(
             "/.well-known/oauth-protected-resource",
             get(resource_metadata),
@@ -879,6 +1015,28 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/events", get(event_list).post(event_create))
         .route("/api/events/{id}", get(event_read).put(event_update))
         .route("/api/events/{id}/publish", post(event_publish))
+        .route("/api/payments", get(payment_overview))
+        .route("/api/orders/{id}/paid", post(order_paid))
+        .route("/api/orders/{id}/unpaid", post(order_unpaid))
+        .route("/api/orders/{id}/cancel", post(order_cancel))
+        .route("/api/orders/{id}/refunded", post(order_refunded))
+        .route("/api/orders/{id}/reminder", get(order_reminder))
+        .route("/api/orders/{id}/reminded", post(order_reminded))
+        .route(
+            "/api/statements",
+            post(statement_import).layer(DefaultBodyLimit::max(LARGE)),
+        )
+        .route("/api/transactions/{id}/assign", post(transaction_assign))
+        .route(
+            "/api/transactions/{id}/unassign",
+            post(transaction_unassign),
+        )
+        .route("/api/transactions/{id}/dismiss", post(transaction_dismiss))
+        .route("/api/transactions/{id}/restore", post(transaction_restore))
+        .route("/api/invoices", get(invoice_list))
+        .route("/api/invoices/{id}/pdf", get(invoice_download))
+        .route("/api/invoices/export.csv", get(invoice_csv))
+        .route("/api/invoices/export.pdf", get(invoice_list_pdf))
         .route("/api/users", get(users).post(user_create))
         .route("/api/users/{id}", put(user_update).delete(user_delete))
         .route("/api/users/{id}/password-link", post(user_link))

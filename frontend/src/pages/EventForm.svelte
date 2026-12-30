@@ -256,7 +256,7 @@
   </div>
 {/snippet}
 
-<Page {title} intro={id === null ? 'Vier Angaben genügen. Alles andere kann warten.' : ''}>
+<Page {title} intro={id === null ? 'Name, Datum, Ort und eine Kartenart mit Preis genügen. Alles andere kann warten.' : ''}>
   <Load {load}>
     {#snippet children()}
       {#if past}

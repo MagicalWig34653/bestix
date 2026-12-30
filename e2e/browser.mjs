@@ -12,8 +12,10 @@ const { BASE_URL, ADMIN_LINK, SHOTS } = process.env;
 const PASSWORD = 'browser-password-1';
 const VIEWS = [
   { name: 'desktop', viewport: { width: 1280, height: 860 } },
+  { name: 'tablet', viewport: { width: 820, height: 1180 } },
   { name: 'mobile', viewport: { width: 390, height: 844 } },
 ];
+const PHONE = VIEWS[2];
 mkdirSync(SHOTS, { recursive: true });
 
 // German date fields, as people see them.
@@ -83,7 +85,7 @@ async function readableLarge(page, name) {
 }
 
 async function go(page, view, title) {
-  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
+  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen', 'Zahlungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
   await page.getByRole('navigation').getByRole('link', { name: title }).click();
   await page.getByRole('heading', { level: 1, name: title }).waitFor();
@@ -113,12 +115,13 @@ await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
 await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
 await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
 await page.getByText('stimmen nicht').waitFor();
+await page.getByText('Wer das Team verwaltet, kann Ihnen einen neuen Link geben.').waitFor();
 await shot(page, 'login-error-desktop-light');
 await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Zahlungen', 'Rechnungen', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
@@ -127,7 +130,7 @@ await page.getByRole('button', { name: 'Neue Gruppe' }).click();
 await page.getByLabel('Name').fill('Einlass');
 await page.getByRole('button', { name: 'Speichern' }).click();
 await page.getByRole('heading', { name: 'Einlass' }).waitFor();
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByRole('button', { name: 'Person einladen' }).click();
 await page.getByRole('button', { name: 'Einladen', exact: true }).click();
 await page.getByRole('dialog').getByText('E-Mail-Adresse sieht nicht richtig aus').waitFor();
@@ -145,7 +148,8 @@ await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
 
 // The sign-in of assistants is shown on a tablet as well.
-const SIGN_IN_VIEWS = [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }];
+// Tablet last: its dark run really takes the connection away.
+const SIGN_IN_VIEWS = [VIEWS[0], PHONE, VIEWS[1]];
 // The standard way to connect one is adding the address: the page's main button copies it, a key is the fallback.
 for (const view of SIGN_IN_VIEWS) {
   for (const scheme of ['light', 'dark']) {
@@ -380,7 +384,7 @@ await page.keyboard.press('Tab');
 assert.equal(await page.locator('.nav-notch[aria-current="page"]').evaluate((e) => getComputedStyle(e).maskImage), 'none');
 
 // Someone without rights sees no management and gets an explanation on a direct link.
-const guest = await open(VIEWS[1], 'light');
+const guest = await open(PHONE, 'light');
 await guest.goto(link);
 await guest.getByLabel('Neues Passwort').fill(PASSWORD);
 await guest.getByLabel('Noch einmal').fill(PASSWORD);
@@ -403,7 +407,7 @@ const toOverview = async () => {
   await guest.getByText('Alles in Ordnung').waitFor();
   await blocked.waitFor({ state: 'detached' });
 };
-for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people']) {
+for (const route of ['events', 'events/new', 'events/1', 'groups', 'settings', 'people', 'payments', 'invoices']) {
   await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();
@@ -475,7 +479,7 @@ await page.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
 // Loading errors are explained and can be retried.
 await signIn(page);
 await page.route('**/api/users', (r) => r.abort());
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByText('Keine Verbindung zum Server').waitFor();
 await shot(page, 'load-error-desktop-light');
 await page.unroute('**/api/users');
@@ -490,7 +494,7 @@ await page.route('**/api/users', async (r) => {
   await held;
   await r.continue();
 });
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.locator('[data-slot="skeleton"]').first().waitFor();
 await shot(page, 'loading-desktop-light');
 release();
@@ -529,7 +533,9 @@ for (const view of VIEWS) {
     await p.getByRole('button', { name: 'Verwerfen' }).click();
     await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
     for (const [title, file, ready] of [
-      ['Personen', 'people', 'Sam Beispiel'],
+      ['Zahlungen', 'payments-empty', 'Noch keine Zahlungen'],
+      ['Rechnungen', 'invoices-empty', 'Noch keine Rechnung'],
+      ['Team', 'people', 'Sam Beispiel'],
       ['Gruppen', 'groups', 'Einlass'],
       ['Assistent', 'assistant', 'Noch nie benutzt'],
       ['Einstellungen', 'settings', 'Name des Systems'],
@@ -950,6 +956,248 @@ await elsewhere.context().close();
 
 await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, shots: SHOTS, problems });
 
+await checkPayments();
+
+// Payments and invoices: a bank statement, ticking off by hand with its way back, reminder, storno and refund.
+async function checkPayments() {
+  const overview = () => page.evaluate(() => fetch('/api/payments?organizer=1').then((r) => r.json()));
+  const choose = (p, content) =>
+    p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
+  const region = (p, name) => p.getByRole('list', { name, exact: true }).getByRole('listitem');
+  const more = (row) => row.locator('summary').click();
+  await go(page, desktop, 'Zahlungen');
+  await region(page, 'Noch nicht bezahlt').first().waitFor();
+  const reserved = (await overview()).open;
+  const full = reserved.filter((o) => o.total_cents === 25800);
+  const [first, second] = full;
+  const other = reserved.find((o) => o.name === 'Kim Muster');
+  const euro = (cents) => (cents / 100).toFixed(2).replace('.', ',');
+  await shot(page, 'payments-open-desktop-light');
+
+  await choose(page, '%PDF-1.7 not a statement');
+  await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor();
+  await shot(page, 'payments-unreadable-desktop-light');
+
+  const line = (amount, payer, purpose) => `"22.12.2026";"${payer}";"${purpose}";"${amount}";"EUR"\n`;
+  await choose(
+    page,
+    '"Buchungstag";"Name Zahlungsbeteiligter";"Verwendungszweck";"Betrag";"Waehrung"\n' +
+      line(euro(first.total_cents), 'Robin Beispiel', `Karten ${first.number}`) +
+      line('200,00', 'Praxis Beispiel', `Rechnung ${second.number}`) +
+      line(euro(other.total_cents), 'Kim Muster', 'Fachtag') +
+      line('17,50', 'Toni Anders', 'Mitgliedsbeitrag') +
+      line('-40,00', 'Stadtwerke', 'Abschlag'),
+  );
+  // Each number names the list it can be counted in.
+  await page.getByText('1 Zahlung zugeordnet, 2 neu unter „Bitte prüfen“, 1 neu ohne passende Bestellung.').waitFor();
+  assert.equal(await region(page, 'Bitte prüfen').count(), 2);
+  assert.equal(await region(page, 'Zahlungen ohne passende Bestellung').count(), 1);
+  await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor({ state: 'detached' });
+  await shot(page, 'payments-statement-desktop-light');
+  await page.screenshot({ path: `${SHOTS}/payments-statement-full-desktop-light.png`, fullPage: true, animations: 'disabled' });
+
+  // One filled button on the page, the upload; the rows stay calm.
+  const filled = await page.locator('main [data-slot="button"].bg-primary').allInnerTexts();
+  assert.deepEqual(filled.map((t) => t.trim()), ['Kontoauszug hochladen']);
+  await assert.rejects(region(page, 'Noch nicht bezahlt').first().getByRole('button', { name: 'Stornieren' }).click({ timeout: 500 }));
+
+  // Too little money: the question says so before the order counts as paid.
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Praxis Beispiel' }).getByRole('button', { name: 'Zuordnen' }).click();
+  const short = `Es fehlen ${euro(second.total_cents - 20000)} €. Die Bestellung gilt trotzdem als bezahlt`;
+  await page.getByRole('dialog').getByText(short).waitFor();
+  await shot(page, 'payments-assign-too-little-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  // The sum under „Bezahlt“ counts what came in, and names what is missing.
+  const paidCard = page.locator('main [data-slot="card"]').filter({ has: page.getByRole('heading', { name: 'Bezahlt', exact: true }) });
+  await paidCard.getByText(`${euro(first.total_cents + 20000)} € eingegangen, ${euro(second.total_cents - 20000)} € fehlen`).waitFor();
+  await shot(page, 'payments-too-little-desktop-light');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Die Zuordnung ist zurückgenommen.').waitFor();
+
+  // Assigning with the suggested order.
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
+  await page.getByRole('dialog').getByText(other.number).waitFor();
+  await shot(page, 'payments-assign-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
+  // An assignment has a way back too.
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Die Zuordnung ist zurückgenommen.').waitFor();
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
+
+  // By hand: the question names the consequence, then there is a way back.
+  const row = region(page, 'Noch nicht bezahlt').filter({ hasText: second.number });
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('dialog').getByText('Die Bestellseite zeigt das sofort').waitFor();
+  await shot(page, 'payments-confirm-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('button', { name: 'Rückgängig' }).waitFor();
+  await region(page, 'Bezahlt').filter({ hasText: second.number }).waitFor();
+  await shot(page, 'payments-marked-desktop-light');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await row.waitFor();
+
+  // Far down on a phone, the message and its way back are on screen at once, without scrolling.
+  await page.setViewportSize({ width: 390, height: 640 });
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).scrollIntoViewIfNeeded();
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: second.number }).waitFor();
+  const wayBack = page.getByRole('button', { name: 'Rückgängig' });
+  await wayBack.waitFor();
+  await page.waitForTimeout(400);
+  const place = await wayBack.boundingBox();
+  assert.ok(place.y >= 0 && place.y + place.height <= 640, `the way back is off screen: ${JSON.stringify(place)}`);
+  // Nothing lies over it, not the floating menu either.
+  await wayBack.click({ trial: true, timeout: 2000 });
+  await shot(page, 'payments-marked-mobile-light');
+  await wayBack.click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await page.getByRole('button', { name: 'Meldung schließen' }).click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor({ state: 'detached' });
+  await page.setViewportSize(VIEWS[0].viewport);
+  await row.waitFor();
+
+  await more(row);
+  await row.getByRole('button', { name: 'Erinnern' }).click();
+  await page.getByRole('dialog').getByText(second.number).first().waitFor();
+  assert.match(await page.getByRole('link', { name: 'Im Mailprogramm öffnen' }).getAttribute('href'), /^mailto:.*example\.test\?subject=/);
+  await shot(page, 'payments-reminder-desktop-light');
+  await page.getByRole('button', { name: 'Als erinnert vermerken' }).click();
+  await row.getByText('erinnert am').waitFor();
+
+  // Put aside and fetch back.
+  await region(page, 'Zahlungen ohne passende Bestellung').getByRole('button', { name: 'Gehört nicht hierher' }).click();
+  await page.getByText('Ausgeblendet (1)').click();
+  await page.getByRole('button', { name: 'Zurückholen' }).click();
+  await region(page, 'Zahlungen ohne passende Bestellung').first().waitFor();
+
+  // Storno of a paid order: the refund stays listed until it is done.
+  await more(region(page, 'Bezahlt').filter({ hasText: first.number }));
+  await region(page, 'Bezahlt').filter({ hasText: first.number }).getByRole('button', { name: 'Stornieren' }).click();
+  await page.getByRole('dialog').getByText('lässt sich nicht zurücknehmen').waitFor();
+  await shot(page, 'payments-storno-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stornieren' }).click();
+  await region(page, 'Erstattung offen').filter({ hasText: first.number }).waitFor();
+
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const p = await open(view, scheme);
+      await signIn(p);
+      await go(p, view, 'Zahlungen');
+      await region(p, 'Erstattung offen').first().waitFor();
+      await shot(p, `payments-${view.name}-${scheme}`);
+      await p.screenshot({ path: `${SHOTS}/payments-full-${view.name}-${scheme}.png`, fullPage: true, animations: 'disabled' });
+      await region(p, 'Noch nicht bezahlt').first().getByRole('button', { name: 'Als bezahlt markieren' }).click();
+      await p.getByRole('dialog').waitFor();
+      await shot(p, `payments-question-${view.name}-${scheme}`);
+      await p.getByRole('button', { name: 'Abbrechen' }).click();
+      await p.getByRole('dialog').waitFor({ state: 'detached' });
+      await go(p, view, 'Rechnungen');
+      await p.getByRole('list', { name: 'Rechnungen' }).getByRole('listitem').first().waitFor();
+      await shot(p, `invoices-${view.name}-${scheme}`);
+      await go(p, view, 'Team');
+      await p.getByText('Sam Beispiel').waitFor();
+      await shot(p, `team-${view.name}-${scheme}`);
+      await checkStates(p, view, `${view.name}-${scheme}`);
+      await p.context().close();
+    }
+  }
+
+  await region(page, 'Erstattung offen').filter({ hasText: first.number }).getByRole('button', { name: 'Als erstattet vermerken' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ist erstattet' }).click();
+  await page.getByRole('list', { name: 'Erstattung offen' }).waitFor({ state: 'detached' });
+
+  await go(page, desktop, 'Rechnungen');
+  await page.getByText(`Storno zu ${first.number}`).waitFor();
+  for (const [name, pattern] of [['Liste als CSV', /^Rechnungen\.csv$/], ['Liste als PDF', /^Rechnungen\.pdf$/], [`${first.number} als PDF`, /^Rechnung-.*\.pdf$/]]) {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name }).click()]);
+    assert.match(download.suggestedFilename(), pattern);
+  }
+
+}
+
+// Loading, no connection, a statement that cannot be read, nothing yet, and very many long entries: at every
+// size and in both looks.
+async function checkStates(p, view, suffix) {
+  const lists = { Zahlungen: ['**/api/payments?*', 'payments'], Rechnungen: ['**/api/invoices?*', 'invoices'] };
+  const leave = () => go(p, view, 'Übersicht');
+  const answer = (pattern, json) => p.route(pattern, (r) => r.fulfill({ json }));
+  for (const [title, [pattern, file]] of Object.entries(lists)) {
+    await leave();
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await p.route(pattern, async (r) => {
+      await held;
+      await r.continue();
+    });
+    await go(p, view, title);
+    await p.locator('main [data-slot="skeleton"]').first().waitFor();
+    await shot(p, `${file}-loading-${suffix}`);
+    release();
+    await p.locator('main [data-slot="skeleton"]').first().waitFor({ state: 'detached' });
+    await p.unroute(pattern);
+
+    await leave();
+    await p.route(pattern, (r) => r.abort());
+    await go(p, view, title);
+    await p.getByText('Keine Verbindung zum Server').waitFor();
+    await shot(p, `${file}-load-error-${suffix}`);
+    await p.unroute(pattern);
+    await p.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await p.locator('main ul li').first().waitFor();
+
+    await leave();
+    const nothing = { open: [], paid: [], refunds: [], review: [], dismissed: [], can_manage: true, can_import: true };
+    await answer(pattern, file === 'payments' ? nothing : []);
+    await go(p, view, title);
+    await p.getByRole('heading', { name: title === 'Zahlungen' ? 'Noch keine Zahlungen' : 'Noch keine Rechnung' }).waitFor();
+    await shot(p, `${file}-empty-${suffix}`);
+    await p.unroute(pattern);
+  }
+
+  await leave();
+  await go(p, view, 'Zahlungen');
+  await p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.pdf', mimeType: 'text/csv', buffer: Buffer.from('%PDF-1.7') });
+  await p.getByText('Der Kontoauszug ist nicht lesbar').waitFor();
+  await shot(p, `payments-unreadable-${suffix}`);
+
+  // Many entries with long names: the first ten, the rest on request, and a search.
+  const name = (i) => `Maximiliane-Friederike Beispielhausen-Mustermann ${i} (Gemeinschaftspraxis für Beispielmedizin)`;
+  const orders = Array.from({ length: 34 }, (_, i) => ({
+    order_id: 1000 + i, number: `RE-2026-${String(i + 100).padStart(4, '0')}`, name: name(i + 1),
+    event: 'Jahrestagung der Beispielregion mit sehr langem Veranstaltungsnamen', status: 'reserved', total_cents: 25800,
+    received_cents: 0, due_cents: 0, reserved_until: '2027-01-15T12:00:00Z', paid_at: null, reminded_at: null, manage: true,
+  }));
+  const bills = orders.map((o) => ({ id: o.order_id, number: o.number, kind: 'invoice', cancels: null, issued_at: '2026-12-22T10:00:00Z', buyer_name: o.name, event: o.event, total_cents: o.total_cents }));
+  for (const [title, list, data] of [
+    ['Zahlungen', 'Noch nicht bezahlt', { open: orders, paid: [], refunds: [], review: [], dismissed: [], can_manage: true, can_import: true }],
+    ['Rechnungen', 'Rechnungen', bills],
+  ]) {
+    const [pattern, file] = lists[title];
+    await leave();
+    await answer(pattern, data);
+    await go(p, view, title);
+    const rows = p.getByRole('list', { name: list, exact: true }).getByRole('listitem');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 10);
+    await shot(p, `${file}-many-${suffix}`);
+    await p.getByRole('button', { name: '10 weitere anzeigen' }).click();
+    assert.equal(await rows.count(), 20);
+    await p.getByLabel('Suchen').fill('RE-2026-0133');
+    assert.equal(await rows.count(), 1);
+    await shot(p, `${file}-search-${suffix}`);
+    await p.getByLabel('Suchen').fill('gibt es nicht');
+    await p.getByText('Nichts passt zur Suche.').first().waitFor();
+    await p.getByLabel('Suchen').fill('');
+    if (view.name === 'mobile') await readableLarge(p, `${file}-many-large-text-${suffix}`);
+    await p.unroute(pattern);
+  }
+}
+
 // Past events: below the coming ones, marked as over, no longer shown as on sale.
 const addEvent = async (name, start, publish) => {
   await go(page, desktop, 'Veranstaltungen');
@@ -1046,7 +1294,7 @@ await page.locator('main [data-notice]').getByText('Vorbei', { exact: true }).wa
 
 // Delete again: the full lifecycle is reachable in the interface.
 await go(page, desktop, 'Gruppen');
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByRole('button', { name: 'Löschen' }).click();
 await page.getByRole('dialog', { name: 'Sam Beispiel löschen?' }).waitFor();
 await shot(page, 'delete-confirm-desktop-light');
@@ -1076,7 +1324,7 @@ const inSight = (element) => {
   const r = element.getBoundingClientRect();
   return [r.top + 2, r.bottom - 2].every((y) => element.contains(document.elementFromPoint(r.left + 4, y)));
 };
-for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
+for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);
@@ -1126,7 +1374,7 @@ for (const view of VIEWS) {
   const p = await touch.newPage();
   p.on('pageerror', (e) => problems.push(e.message));
   await signIn(p);
-  await go(p, VIEWS[1], 'Gruppen');
+  await go(p, PHONE, 'Gruppen');
   await p.getByRole('button', { name: 'Neue Gruppe' }).click();
   const cross = p.getByRole('dialog').getByRole('button', { name: 'Schließen' });
   await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
@@ -1141,9 +1389,9 @@ for (const view of VIEWS) {
 
 // Nothing is cut off or runs together on a narrow screen, also with very long words and large text.
 {
-  const p = await open(VIEWS[1], 'light');
+  const p = await open(PHONE, 'light');
   await signIn(p);
-  await go(p, VIEWS[1], 'Gruppen');
+  await go(p, PHONE, 'Gruppen');
   await p.route('**/api/groups*', async (r) => {
     if (r.request().method() !== 'GET') return r.continue();
     const answer = await r.fetch();
@@ -1155,7 +1403,7 @@ for (const view of VIEWS) {
   await p.unroute('**/api/groups*');
 
   // With two organizers, the groups they share by name can be told apart.
-  await go(p, VIEWS[1], 'Personen');
+  await go(p, PHONE, 'Team');
   await p.getByRole('button', { name: 'Person einladen' }).click();
   const labels = await p.getByRole('dialog').locator('fieldset label').allTextContents();
   assert.equal(new Set(labels.map((l) => l.trim())).size, labels.length, `groups look alike: ${labels.join(', ')}`);
@@ -1164,7 +1412,7 @@ for (const view of VIEWS) {
   await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
   await p.getByRole('dialog').waitFor({ state: 'detached' });
 
-  await go(p, VIEWS[1], 'Veranstaltungen');
+  await go(p, PHONE, 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Zusammenarbeitsentwicklungsmöglichkeitenkongress');
   await p.getByLabel('Datum und Uhrzeit').fill('2027-06-18T09:00');
@@ -1196,13 +1444,13 @@ for (const view of VIEWS) {
 
 // What was typed for an event is not thrown away without asking; the name of the application stays whole.
 {
-  const p = await open(VIEWS[1], 'light');
+  const p = await open(PHONE, 'light');
   await signIn(p);
   await p.setViewportSize({ width: 320, height: 700 });
   const title = p.locator('header').getByText('Bestix', { exact: true });
   assert.ok(await title.evaluate((e) => e.scrollWidth <= e.clientWidth), 'the name of the application is cut off');
-  await p.setViewportSize(VIEWS[1].viewport);
-  await go(p, VIEWS[1], 'Veranstaltungen');
+  await p.setViewportSize(PHONE.viewport);
+  await go(p, PHONE, 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Nicht gespeichert');
   await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
@@ -1222,7 +1470,7 @@ for (const view of VIEWS) {
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
   await readableLarge(p, 'events-large-text-mobile-light');
   // The settings ask as well, for the general fields and for those of a shop, and not once they are saved.
-  await go(p, VIEWS[1], 'Einstellungen');
+  await go(p, PHONE, 'Einstellungen');
   const city = p.locator('#shop-1-city');
   await city.waitFor();
   const stored = await city.inputValue();
@@ -1243,18 +1491,18 @@ for (const view of VIEWS) {
   await p.getByText('Gespeichert.', { exact: true }).waitFor();
   await overview.click();
   await p.getByText('Alles in Ordnung').waitFor();
-  await go(p, VIEWS[1], 'Einstellungen');
+  await go(p, PHONE, 'Einstellungen');
   await city.waitFor();
   await city.fill(stored);
   await overview.click();
   await ask.getByRole('button', { name: 'Verwerfen' }).click();
   await p.getByText('Alles in Ordnung').waitFor();
   // The assistant page says what its technical words mean.
-  await go(p, VIEWS[1], 'Assistent');
+  await go(p, PHONE, 'Assistent');
   await p.getByText('Zugangsschlüssel').first().waitFor();
   // No page of the administration cuts anything off with large text.
   const cut = {};
-  for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account']) {
+  for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account', 'payments', 'invoices']) {
     await p.goto(`${BASE_URL}/#/${route}`);
     await p.getByRole('heading', { level: 1 }).waitFor();
     await p.waitForLoadState('networkidle');
@@ -1271,7 +1519,7 @@ for (const view of VIEWS) {
 
 // A shop that cannot be loaded keeps its message away from the screen edges.
 {
-  const p = await open(VIEWS[1], 'light');
+  const p = await open(PHONE, 'light');
   await p.route('**/api/shop?*', (r) => r.abort());
   await p.goto(`${BASE_URL}/#/shop/1`);
   const notice = p.getByRole('alert');
@@ -1291,7 +1539,7 @@ for (const view of VIEWS) {
   await p.getByRole('button', { name: 'Neue Gruppe' }).click();
   await p.getByLabel('Name').fill('Kasse Beispielhausen');
   // Ticked while the group still applies everywhere: the system right has to drop out with the choice below.
-  for (const label of ['Personen und Gruppen verwalten', 'Veranstaltungen ansehen', 'Zahlungen, Rechnungen und Storno']) await tick(label);
+  for (const label of ['Team und Gruppen verwalten', 'Veranstaltungen ansehen', 'Zahlungen, Rechnungen und Storno']) await tick(label);
   await p.getByLabel('Gilt für').selectOption({ label: 'nur Verein Beispielhausen' });
   await p.getByRole('button', { name: 'Speichern', exact: true }).click();
   await card.waitFor();
@@ -1320,7 +1568,7 @@ for (const view of VIEWS) {
   assert.deepEqual(sent.rights.toSorted(), ['example.later', 'orders.view', 'payments.manage']);
   await p.context().close();
 }
-for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
+for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);

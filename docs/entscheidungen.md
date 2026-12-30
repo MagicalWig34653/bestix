@@ -319,3 +319,55 @@ Ersetzt für den Shop die Begrenzung vom 25.12.: Kopf und Bestell-Leiste wachsen
 zu hoch (Kopf über ein Sechstel, Leiste über ein Viertel des Bildschirms), bleiben sie nicht mehr stehen, sondern
 rollen mit der Seite. Reicht die Breite einer Karte für die Schriftgröße nicht, rückt der Abschnitt unter die
 Abreißlinie. Die Rückfrage vor dem Verwerfen gilt auch für die Einstellungen.
+
+## 2026-12-25 · „Bezahlt“ sagt, was wirklich passiert: noch kein Versand
+Die Karte erwartet, dass „Als bezahlt markieren“ die Karten verschickt. Der Mailversand ist nicht gebaut (2026-12-23),
+und er ist nicht Teil dieses Auftrags. Die Rückfrage nennt deshalb die tatsächliche Folge: Die Bestellseite zeigt die
+Zahlung als angekommen und locht die Karten, eine E-Mail geht nicht raus. Mit dem Versand gehört der Satz geändert,
+und dann ist auch zu klären, was das Zurücknehmen nach verschickten Karten bedeutet.
+
+## 2026-12-25 · Rückweg: Zahlung zurücknehmen, nichts wird gelöscht
+Zurücknehmen (von Hand oder aus dem Auszug) macht die Bestellung wieder offen, mindestens drei Tage reserviert, und
+legt die Buchungen zurück unter „Bitte prüfen“. In `payments` steht dafür eine Gegenzeile. Nach einer Erstattung geht
+es nicht mehr. Storno bleibt endgültig (Plätze frei, Stornorechnung).
+
+## 2026-12-25 · Kontoauszug: nur sicher Passendes wird abgehakt
+CAMT (052, 053, 054) und CSV, höchstens 2 MB und 5000 Zeilen. Abgehakt wird nur bei genau einer genannten
+Rechnungsnummer, gleichem Betrag und offener Bestellung; reine kurze Zahlen als Nummer reichen nicht. Alles andere
+steht unter „Bitte prüfen“, mit Grund und Vorschlägen; „Zahlungen ohne passende Bestellung“ heißt nur, wozu weder
+Nummer noch Betrag noch Name passen. Ausgänge werden übersprungen. Zahler und Verwendungszweck sind verschlüsselt
+gespeichert; ein Fingerabdruck verhindert, dass dieselbe Buchung zweimal zählt. Der CAMT-Leser (`roxmltree`) lehnt
+DTDs ab.
+
+## 2026-12-25 · Erstattung ist, was mehr eingegangen ist als geschuldet
+Keine eigene Liste zum Pflegen: Storno einer bezahlten Bestellung, doppelte Zahlung oder Geld zu einer abgelaufenen
+Bestellung erscheinen unter „Erstattung offen“, bis die Person „erstattet“ vermerkt. Überwiesen wird außerhalb.
+
+## 2026-12-25 · Erinnerung aus dem eigenen Mailprogramm
+Bestix verschickt keine Mails (wie beim Einladen per Link, 2026-12-21). Es schreibt den Text, die Person sendet ihn
+und vermerkt das.
+
+## 2026-12-25 · Listen mit Käufernamen und Export
+„Zahlungen“ und „Rechnungen“ zeigen Namen (wie im angenommenen Entwurf), ohne E-Mail-Adresse; wer
+„Bestellungen ansehen“ hat, sieht sie. Geld ändern, Auszug lesen und die Liste als CSV oder PDF mitnehmen braucht
+„Zahlungen, Rechnungen und Storno“. Ein Protokoll gibt es weiter nur für die Suche nach einer Adresse.
+PDF-Dateien gibt es nur in der Oberfläche, die CSV auch per MCP.
+
+## 2026-12-27 · Rückgängig auch beim Zuordnen und Ausblenden, Meldung schwebt über der Seite
+Wer weit unten in einer Liste handelt, sah Meldung und „Rückgängig“ nicht. Die Meldung liegt deshalb fest am unteren
+Rand, bis sie geschlossen oder ersetzt wird. Eine Zuordnung nimmt nur diese eine Buchung zurück
+(`transaction_unassign`): „Zahlung zurücknehmen“ hätte bei einer doppelten Zahlung auch die erste gelöst. Storno
+und Erstattung bleiben ohne Rückweg wie bisher; die Rückfrage sagt das vorher.
+
+## 2026-12-27 · „Ohne passende Bestellung“ gilt auch gegen erledigte Bestellungen
+Löst die engere Regel ab: Passt Betrag oder Name zu einer bezahlten, stornierten oder abgelaufenen Bestellung, steht
+die Buchung unter „Bitte prüfen“ und nennt den Zustand. Grund: Die Karte erlaubt „ohne passende Bestellung“ nur,
+wenn wirklich nichts passt.
+
+## 2026-12-30 · Zahlungen: ruhige Zeilen, ehrliche Summen
+Einziger gefüllter Knopf der Seite ist „Kontoauszug hochladen“. Seltene Aktionen einer Zeile (Erinnern, Stornieren,
+Zahlung zurücknehmen) liegen unter „Weitere Aktionen“. Reicht eine zugeordnete Zahlung nicht, gilt die Bestellung
+weiter als bezahlt (der Mensch entscheidet); der Dialog sagt das vorher, und die Summe unter „Bezahlt“ nennt nur
+das Eingegangene und daneben den Fehlbetrag. Zahlungen und Rechnungen zeigen zehn Einträge, weitere auf Wunsch,
+ab elf Einträgen mit Suche. Überall heißt es „Team“, auch in Rechten und Hinweisen.
+Grund: Befunde der Abnahme (lange Seite am Handy, irreführende Summe, Zahlen, die zu keiner Liste passten).
