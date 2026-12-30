@@ -452,7 +452,7 @@ fn euro(cents: u64) -> String {
 }
 
 /// An IBAN in blocks of four, as people compare it.
-fn grouped(iban: &str) -> String {
+pub(crate) fn grouped(iban: &str) -> String {
     let characters: Vec<char> = iban.chars().collect();
     let blocks: Vec<String> = characters.chunks(4).map(|c| c.iter().collect()).collect();
     blocks.join(" ")

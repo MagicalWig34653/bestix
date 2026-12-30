@@ -115,7 +115,7 @@
         title: `${o.number} stornieren?`,
         description: `Die Plätze von ${o.name} werden frei und es entsteht eine Stornorechnung. ${
           o.received_cents > 0 ? `${formatMoney(o.received_cents)} überweisen Sie selbst zurück; bis dahin steht es unter „Erstattung offen“. ` : ''
-        }Ein Storno lässt sich nicht zurücknehmen.`,
+        }${mails ? 'Der Käufer bekommt die E-Mail „Storno“ mit der Stornorechnung. ' : 'Es ist kein E-Mail-Versand eingerichtet, geben Sie selbst Bescheid. '}Ein Storno lässt sich nicht zurücknehmen.`,
         button: 'Stornieren',
       };
     return {
@@ -133,7 +133,7 @@
     done = {
       paid: { text: `${o.name}: ${formatMoney(o.total_cents)} als bezahlt vermerkt.`, undo: () => undo(o.order_id) },
       unpaid: { text: `Die Zahlung zu ${o.number} ist zurückgenommen.` },
-      cancel: { text: `${o.number} ist storniert.` },
+      cancel: { text: `${o.number} ist storniert.${mails ? ' Der Käufer wird per E-Mail benachrichtigt.' : ''}` },
       refunded: { text: `Erstattung an ${o.name} vermerkt.` },
     }[action];
     await refresh();
@@ -227,7 +227,7 @@
     if (picked.status !== 'reserved') return `${picked.number} ist ${statusName[picked.status]}. Das Geld steht danach unter „Erstattung offen“.`;
     const difference = b.amount_cents - picked.total_cents;
     if (difference < 0)
-      return `Es fehlen ${formatMoney(-difference)}. Die Bestellung gilt trotzdem als bezahlt; der Fehlbetrag bleibt unter „Bezahlt“ bei ihr stehen.${told}`;
+      return `Es fehlen ${formatMoney(-difference)}. Die Bestellung gilt trotzdem als bezahlt; der Fehlbetrag bleibt unter „Bezahlt“ bei ihr stehen.${told && `${told} Die E-Mail nennt den Fehlbetrag nicht.`}`;
     if (difference > 0) return `Die Bestellung gilt danach als bezahlt. ${formatMoney(difference)} zu viel stehen unter „Erstattung offen“.${told}`;
     return 'Die Bestellung gilt danach als bezahlt.' + told;
   });
