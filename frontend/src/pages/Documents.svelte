@@ -102,6 +102,8 @@
   });
 
   function choose(next: Kind) {
+    // Nothing changes, so nothing would draw the cleared sample again.
+    if (next === kind) return;
     kind = next;
     sheets = [];
     message = error = fontError = '';
