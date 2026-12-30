@@ -187,13 +187,13 @@ Drucker beim Laden, wandernde Menü-Markierung, Knopf-Perforation, Fenster, Meld
 Auswahlliste, Karte auflegen und das Zeichen für Hell/Dunkel.
 
 ## 2026-12-24 · Deploy zusätzlich mit Docker Swarm nach Todolinos Vorlage
-Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Lino gibt für alle Server-Projekte
-Todolinos `deploy`-Ordner vor (Karte F6B7A3E9). `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
+Ersetzt den Teil „Swarm erst, wenn ein Betreiber es braucht“ vom 2026-12-21: Der Auftraggeber gibt für alle
+Server-Projekte Todolinos `deploy`-Ordner vor. `deploy/swarm/` ist davon kopiert (in der schon gekürzten Fassung
 von Turaco) und auf Bestix angepasst: externe MariaDB ohne TLS, Secrets `db_password` und `data_key`. Der
 Compose-Weg für einen Server bleibt, damit bestehende Installationen weiterlaufen. OAuth ist nicht Teil davon.
 
 ## 2026-12-24 · Image-Tags `sha-<Commit>`, `latest` und Releases
-Linos Tag-Schema F1: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
+Vorgegebenes Tag-Schema: jeder Push auf `main` gibt `:sha-<kurz>` und `:latest`, ein Git-Tag `v1.2.3` gibt `:1.2.3` und
 `:1.2`. `deploy/compose/update.sh` nimmt `sha-…` und für ältere Images den Commit allein.
 
 ## 2026-12-24 · Begründete Abweichungen von der Prüfung
@@ -248,11 +248,157 @@ der Lochung. Ein vergangener Entwurf bleibt änderbar, damit man das Datum versc
 `frontend/src/lib/app/pages.ts` nennt jede Seite der Verwaltung einmal (Adresse, Titel, Zeichen, Inhalt, wer sie
 öffnen darf); Menü und Seitenwahl lesen dieselbe Liste. Die Rechteliste für Gruppen baut `accounts::right_list`
 für Oberfläche und MCP. Grund: Vorher stand beides doppelt und konnte auseinanderlaufen.
+Nachtrag 2026-12-25: Welche Rechte ein Veranstalter haben kann, sagt nur der Dienst (`GET /api/rights`, Feld
+`organizer`); die Seite „Gruppen“ führt dafür keine eigene Liste mehr. Grund: Ein neues Veranstalter-Recht wäre beim
+Speichern still weggefallen.
 
 ## 2026-12-24 · Eine Gesundheitsprüfung
 `/ready` und der Status (Übersicht und `service_status`) nutzen dieselbe Prüfung. Fällt sie durch, gibt es statt
 eines Berichts die Fehlermeldung; das Feld `database` und der rote Zweig der Übersicht sind entfallen.
 Grund: Ohne Datenbank scheitert schon die Anmeldeprüfung, den zweiten Weg hat praktisch niemand gesehen.
+
+## 2026-12-22 · Pflegeberichte gehören an die Karte, nicht ins Repo
+Das Repo ist öffentlich; Befunde, offene Punkte und Grenzen einer Pflegerunde sind Arbeitsstand. Was bleiben
+soll (eine Entscheidung, eine Anleitung), kommt in die passende Datei unter `docs/`.
+`tests/repository.rs` hält den Ordner `docs/pflege` draußen. Die Git-Historie bleibt, wie sie ist: Der alte Bericht
+enthält keine Zugänge, Kundendaten oder Pfade (geprüft am 2026-12-25).
+
+## 2026-12-25 · OAuth für Assistenten, dazu weiter Schlüssel
+Löst „noch ohne OAuth“ vom 2026-12-21 ab: Die Server-Vorgaben verlangen es, und Konnektoren ohne festen
+Schlüssel kommen sonst nicht an den MCP-Zugang. OAuth 2.1 im Dienst selbst (`src/oauth.rs`, kein zweiter Server):
+Clients melden sich selbst an (RFC 7591), nur öffentliche Clients mit PKCE (S256), Rückadresse https oder der
+eigene Rechner, Zugriffstoken eine Stunde, Erneuerungstoken wechselt bei jeder Nutzung (90 Tage ohne Nutzung
+beendet die Verbindung, ein zweimal gezeigtes beendet sie sofort). Eine Verbindung hat die Rechte ihrer Person,
+steht unter „Assistent“ neben den Schlüsseln und wird dort oder per `token_revoke` entzogen. Zustimmen geht nur
+in der Oberfläche (wie ein neuer Schlüssel): Ein Assistent soll sich nicht selbst weitere Zugänge geben. In der
+Datenbank ist die Verbindung zusätzlich eine Zeile in `api_tokens` mit einem Hash, zu dem es keinen Schlüssel
+gibt, damit nach einem Rückweg auf das ältere Programm kein abgelaufenes Token gilt. Die Anmeldung eines Clients
+zählt gegen die Anmeldebremse der Adresse.
+
+## 2026-12-25 · Regeln aus der HIG-Prüfung der Oberfläche
+Gesperrte Felder bleiben voll lesbar (eigene Fläche statt Ausbleichen), das Kreuz eines Fensters ist auf Touch
+44×44 groß, Löschen und Entziehen in Listen stehen in der Warnfarbe. Fehlt einem Feld etwas (Preis, Plätze,
+Höchstmenge), wird es markiert und bekommt den Fokus. Die Beschriftungen der unteren Leiste wachsen mit großer
+Schrift nur so weit, dass sie sich nicht überlappen (wie in den Leisten der Betriebssysteme); alle anderen Texte
+wachsen weiter mit.
+
+## 2026-12-25 · Neuer Passwort-Link beendet auch Zugänge für Assistenten
+Wer den Link einlöst, fängt sauber an: Sitzungen, Passkeys, Zugangsschlüssel, Assistenten-Anmeldungen und noch
+nicht eingelöste OAuth-Zustimmungen sind weg. Das steht auf der Seite
+zum Festlegen des Passworts und unter „Assistent“. Einen neuen Zugangsschlüssel gibt es wie einen Passkey nur mit
+dem eigenen Passwort.
+
+## 2026-12-25 · Bestellungen je Adresse: erst eintragen, dann zählen
+Wie bei der Anmeldebremse, damit die Grenze auch bei gleichzeitigen Bestellungen und mehreren Replicas gilt. Eine
+abgelehnte Bestellung wird wieder ausgetragen und zählt nicht. Treffen mehrere genau an der Grenze zusammen, können
+alle abgelehnt werden, obwohl noch eine Platz hätte; ein neuer Versuch geht dann.
+
+## 2026-12-25 · Rechnung: nicht druckbare Zeichen werden ein Kästchen
+PDF/A erlaubt keine Zeichen, die der Schrift fehlen (Emoji, chinesische und arabische Schrift). Im lesbaren Teil
+steht dafür „□“, die XML-Daten in der Rechnung behalten das Original. Nicht abgelehnt wird die Eingabe, weil Namen
+von Menschen gültig sind und schon gespeicherte Rechnungen sich sonst weiter nicht laden ließen. Welche Zeichen die
+Schrift hat, liest `skrifa`, das die PDF-Bibliothek ohnehin mitbringt.
+
+## 2026-12-25 · Swarm: neuester Stand ist `latest`, fester Stand in `.env`, Rückweg mit `--rollback`
+`update.sh` und `setup.sh` folgen `latest` (die Vorlage nutzt `edge`, das Bestix nicht veröffentlicht) und schreiben
+den passenden `sha-`Stand. Ohne ermittelbaren Stand bricht die Einrichtung mit Grund ab, statt `latest` einzutragen,
+damit der Stand davor immer bekannt ist (`BESTIX_PREVIOUS_TAG`, `update.sh --rollback`).
+
+## 2026-12-25 · Seite „Assistent“: Adresse kopieren ist der Hauptweg
+Der Hauptknopf kopiert die Adresse; „Schlüssel erstellen“ steht nachgeordnet beim Hinweis für Assistenten ohne
+Anmeldung (ein Knopf je Weg).
+
+## 2026-12-25 · Ungespeicherte Veranstaltung: erst fragen, Leisten wachsen begrenzt
+Wer das Formular einer Veranstaltung mit ungespeicherten Eingaben verlässt (Link, Zurück, Wechsel des
+Veranstalters, Schließen des Tabs), wird gefragt; ohne Änderung kommt keine Frage. Grund: Die Abnahme fand den
+stillen Verlust, die Apple-Richtlinien verlangen die Rückfrage. Kopf- und Bestell-Leiste im Shop und der Name im
+Kopf der Verwaltung wachsen wie die untere Leiste nur begrenzt mit großer Schrift; Inhalte wachsen voll mit.
+
+## 2026-12-26 · Große Schrift: nichts wird abgeschnitten, Kopf und Bestell-Leiste wachsen mit
+Ersetzt für den Shop die Begrenzung vom 25.12.: Kopf und Bestell-Leiste wachsen mit der Schrift. Werden sie dabei
+zu hoch (Kopf über ein Sechstel, Leiste über ein Viertel des Bildschirms), bleiben sie nicht mehr stehen, sondern
+rollen mit der Seite. Reicht die Breite einer Karte für die Schriftgröße nicht, rückt der Abschnitt unter die
+Abreißlinie. Die Rückfrage vor dem Verwerfen gilt auch für die Einstellungen.
+
+## 2026-12-25 · „Bezahlt“ sagt, was wirklich passiert: noch kein Versand
+Die Karte erwartet, dass „Als bezahlt markieren“ die Karten verschickt. Der Mailversand ist nicht gebaut (2026-12-23),
+und er ist nicht Teil dieses Auftrags. Die Rückfrage nennt deshalb die tatsächliche Folge: Die Bestellseite zeigt die
+Zahlung als angekommen und locht die Karten, eine E-Mail geht nicht raus. Mit dem Versand gehört der Satz geändert,
+und dann ist auch zu klären, was das Zurücknehmen nach verschickten Karten bedeutet.
+
+## 2026-12-25 · Rückweg: Zahlung zurücknehmen, nichts wird gelöscht
+Zurücknehmen (von Hand oder aus dem Auszug) macht die Bestellung wieder offen, mindestens drei Tage reserviert, und
+legt die Buchungen zurück unter „Bitte prüfen“. In `payments` steht dafür eine Gegenzeile. Nach einer Erstattung geht
+es nicht mehr. Storno bleibt endgültig (Plätze frei, Stornorechnung).
+
+## 2026-12-25 · Kontoauszug: nur sicher Passendes wird abgehakt
+CAMT (052, 053, 054) und CSV, höchstens 2 MB und 5000 Zeilen. Abgehakt wird nur bei genau einer genannten
+Rechnungsnummer, gleichem Betrag und offener Bestellung; reine kurze Zahlen als Nummer reichen nicht. Alles andere
+steht unter „Bitte prüfen“, mit Grund und Vorschlägen; „Zahlungen ohne passende Bestellung“ heißt nur, wozu weder
+Nummer noch Betrag noch Name passen. Ausgänge werden übersprungen. Zahler und Verwendungszweck sind verschlüsselt
+gespeichert; ein Fingerabdruck verhindert, dass dieselbe Buchung zweimal zählt. Der CAMT-Leser (`roxmltree`) lehnt
+DTDs ab.
+
+## 2026-12-25 · Erstattung ist, was mehr eingegangen ist als geschuldet
+Keine eigene Liste zum Pflegen: Storno einer bezahlten Bestellung, doppelte Zahlung oder Geld zu einer abgelaufenen
+Bestellung erscheinen unter „Erstattung offen“, bis die Person „erstattet“ vermerkt. Überwiesen wird außerhalb.
+
+## 2026-12-25 · Erinnerung aus dem eigenen Mailprogramm
+Bestix verschickt keine Mails (wie beim Einladen per Link, 2026-12-21). Es schreibt den Text, die Person sendet ihn
+und vermerkt das.
+
+## 2026-12-25 · Listen mit Käufernamen und Export
+„Zahlungen“ und „Rechnungen“ zeigen Namen (wie im angenommenen Entwurf), ohne E-Mail-Adresse; wer
+„Bestellungen ansehen“ hat, sieht sie. Geld ändern, Auszug lesen und die Liste als CSV oder PDF mitnehmen braucht
+„Zahlungen, Rechnungen und Storno“. Ein Protokoll gibt es weiter nur für die Suche nach einer Adresse.
+PDF-Dateien gibt es nur in der Oberfläche, die CSV auch per MCP.
+
+## 2026-12-27 · Rückgängig auch beim Zuordnen und Ausblenden, Meldung schwebt über der Seite
+Wer weit unten in einer Liste handelt, sah Meldung und „Rückgängig“ nicht. Die Meldung liegt deshalb fest am unteren
+Rand, bis sie geschlossen oder ersetzt wird. Eine Zuordnung nimmt nur diese eine Buchung zurück
+(`transaction_unassign`): „Zahlung zurücknehmen“ hätte bei einer doppelten Zahlung auch die erste gelöst. Storno
+und Erstattung bleiben ohne Rückweg wie bisher; die Rückfrage sagt das vorher.
+
+## 2026-12-27 · „Ohne passende Bestellung“ gilt auch gegen erledigte Bestellungen
+Löst die engere Regel ab: Passt Betrag oder Name zu einer bezahlten, stornierten oder abgelaufenen Bestellung, steht
+die Buchung unter „Bitte prüfen“ und nennt den Zustand. Grund: Die Karte erlaubt „ohne passende Bestellung“ nur,
+wenn wirklich nichts passt.
+
+## 2026-12-30 · Zahlungen: ruhige Zeilen, ehrliche Summen
+Einziger gefüllter Knopf der Seite ist „Kontoauszug hochladen“. Seltene Aktionen einer Zeile (Erinnern, Stornieren,
+Zahlung zurücknehmen) liegen unter „Weitere Aktionen“. Reicht eine zugeordnete Zahlung nicht, gilt die Bestellung
+weiter als bezahlt (der Mensch entscheidet); der Dialog sagt das vorher, und die Summe unter „Bezahlt“ nennt nur
+das Eingegangene und daneben den Fehlbetrag. Zahlungen und Rechnungen zeigen zehn Einträge, weitere auf Wunsch,
+ab elf Einträgen mit Suche. Überall heißt es „Team“, auch in Rechten und Hinweisen.
+Grund: Befunde der Abnahme (lange Seite am Handy, irreführende Summe, Zahlen, die zu keiner Liste passten).
+
+## 2026-12-25 · Ein Designer für Rechnung, Karte und Bescheinigung
+Karte 8FD136BE (SPEC §2.1 Dokumente). Seite „Dokumente“ und MCP, Regeln in `src/documents.rs`. Gestaltet wird je
+Veranstalter, nicht je Veranstaltung: Schrift, Farbe der Überschriften, Texte mit Platzhaltern, bei der Karte „A4 zum
+Falten“ (zweimal gefaltet ergibt A6) oder A6. Freie Anordnung mit der Maus und ein Logo gibt es nicht, weil beides
+nicht vorgegeben ist. Pflichtangaben der Rechnung setzt immer das Programm. Karten und Bescheinigungen werden noch
+nicht ausgestellt (kein Versand, kein Einlass); der Designer zeigt sie als Muster, der Code darauf ist keiner.
+
+## 2026-12-25 · Eine Anordnung für Muster und PDF
+`src/layout.rs` legt jede Seite als Liste von Elementen an; `src/render.rs` macht daraus das PDF, die Oberfläche
+zeichnet dieselbe Liste als SVG mit denselben Schriften. So braucht es keinen PDF-Betrachter im Browser (auf Handys
+zeigt er nichts) und keine zweite Anordnung. Kann eine eigene Schrift ein Zeichen nicht, steht die Zeile in der
+Standardschrift.
+
+## 2026-12-25 · Eine Rechnung behält ihre Gestaltung
+Beim Ausstellen wird die Gestaltung in `invoices.design` abgelegt, Storno übernimmt sie. Spätere Änderungen gelten
+für spätere Rechnungen; eine entfernte Schrift bleibt für die Rechnungen gespeichert, die sie drucken. Ältere
+Rechnungen sehen aus wie bisher. Neue tragen von Haus aus grüne Überschriften und den Zahlcode (GiroCode).
+
+## 2026-12-25 · Eigene Schriften in der Datenbank
+TTF oder OTF bis 2 MB, höchstens 10 je Veranstalter, in der Datenbank wie alles Gemeinsame (so sichert `backup.sh`
+sie mit). Angenommen wird nur, was die deutschen Zeichen und das Euro-Zeichen kann und sich in PDF/A einbetten
+lässt. Ob sie eingebettet werden darf, verantwortet, wer sie hochlädt; die Oberfläche sagt das.
+
+## 2026-12-25 · Recht „Dokumente gestalten“ und Rolle „Gestaltung“
+Wie am 2026-12-22 angekündigt kommt die Rolle mit ihrer Funktion: `design.manage` je Veranstalter, die Rolle
+„Gestaltung“ (dazu „Veranstaltungen ansehen“). Die Migration gibt das Recht allen Gruppen, die Veranstaltungen und
+Zahlungen verwalten (Verwaltung, Inhaber).
 
 ## 2026-12-25 · Mails: Warteschlange in der Datenbank, Versand per SMTP
 Grundlage ist die Karte „Bau 06: Mails“; damit ist „Die Basis verschickt keine Mails“ (2026-12-21) und
@@ -277,3 +423,12 @@ eine je Adresse; die Mail ändert weder Veranstaltung noch Bestellungen.
 ## 2026-12-25 · Noch ohne Auslöser in der Oberfläche
 „Zahlung eingegangen“ und Storno von Hand hängen an `orders::mark_paid` und `orders::cancel`; dafür gibt es noch
 keine Ansicht und kein MCP-Werkzeug. Eintrittskarten gibt es noch nicht, die Zahlungsmail trägt deshalb keine.
+
+## 2026-12-30 · Die Zahlungsmail folgt jedem Weg
+
+„Zahlung eingegangen“ geht nach jedem Weg hinaus, auf dem eine Bestellung bezahlt wird: Abhaken von Hand,
+Kontoauszug und Zuordnen einer Buchung. Vorher hing sie nur am Abhaken. Die Seite „Zahlungen“ sagt das vorher und
+nennt es auch, wenn kein Versand eingerichtet ist (ersetzt den Satz „verschickt noch keine E-Mail“ vom
+2026-12-25). Wird eine Zahlung zurückgenommen, bleibt die verschickte Mail bestehen; sie enthält keine Karten, und
+ein zweites Bezahlen verschickt sie nicht erneut. Damit haben die Mails ihren Auslöser in der Oberfläche.
+Die Erinnerung von Hand bleibt neben der automatischen bestehen; der Dialog nennt beide.

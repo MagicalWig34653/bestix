@@ -36,6 +36,15 @@ class App {
   organizer = $derived(this.me?.organizers.find((o) => o.id === this.chosen) ?? this.me?.organizers[0] ?? null);
   /** A sentence for the next page, e.g. after publishing. */
   flash = $state('');
+  /** Set by a page with input that leaving it would throw away. */
+  unsaved: (() => boolean) | null = null;
+  /** What waits for the answer whether that input may go. */
+  pending = $state<(() => void) | null>(null);
+
+  leave(go: () => void) {
+    if (this.unsaved?.()) this.pending = go;
+    else go();
+  }
 
   chooseOrganizer(id: number) {
     this.chosen = id;
@@ -56,7 +65,14 @@ class App {
   }
 
   constructor() {
-    window.addEventListener('hashchange', () => (this.route = location.hash.slice(1) || '/'));
+    window.addEventListener('hashchange', () => {
+      const to = location.hash.slice(1) || '/';
+      if (to !== this.route && this.unsaved?.()) {
+        // The page stays until the question is answered; the address says so too.
+        history.replaceState(null, '', `#${this.route}`);
+        this.leave(() => (location.hash = to));
+      } else this.route = to;
+    });
     darkMedia.addEventListener('change', () => this.paint());
     whenSignedOut(() => this.signedIn(null));
   }

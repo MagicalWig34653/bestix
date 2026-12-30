@@ -4,6 +4,7 @@
   import Shell from '$lib/app/Shell.svelte';
   import { overview, pages } from '$lib/app/pages';
   import { app } from '$lib/app/state.svelte';
+  import Authorize from './pages/Authorize.svelte';
   import EventForm from './pages/EventForm.svelte';
   import Login from './pages/Login.svelte';
   import SetPassword from './pages/SetPassword.svelte';
@@ -33,6 +34,8 @@
   });
 
   const linkToken = $derived(app.route.startsWith('/set-password/') ? app.route.slice('/set-password/'.length) : '');
+  // What an assistant asks for, see Authorize.svelte.
+  const authorize = $derived(app.route.startsWith('/authorize?') ? app.route.slice('/authorize?'.length) : '');
   // "new" or the number of an event.
   const eventId = $derived(app.route.match(/^\/events\/(new|\d+)$/)?.[1] ?? '');
   // Any other address shows the overview.
@@ -56,6 +59,8 @@
     {#key linkToken}<SetPassword token={linkToken} />{/key}
   {:else if !app.me}
     <Login />
+  {:else if authorize}
+    {#key authorize}<Authorize query={authorize} />{/key}
   {:else}
     <Shell>
       {#if allowed}
@@ -64,7 +69,7 @@
         {/key}
       {:else}
         <Notice kind="warning" title="Diese Seite ist für Sie nicht freigeschaltet">
-          Wer Personen verwaltet, kann Ihnen das Recht geben. <a href="#/">Zur Übersicht</a>
+          Wer das Team verwaltet, kann Ihnen das Recht geben. <a class="block min-h-11 py-2 font-medium" href="#/">Zur Übersicht</a>
         </Notice>
       {/if}
     </Shell>

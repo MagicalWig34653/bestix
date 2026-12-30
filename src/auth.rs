@@ -111,18 +111,22 @@ pub async fn session(db: &MySqlPool, token: &str) -> Result<(u64, String)> {
 /// Owner of an access token.
 pub async fn token_user(db: &MySqlPool, token: &str) -> Result<u64> {
     let hash = digest(token);
+    // An access key, or the current access token of an OAuth connection.
     let row = sqlx::query(
-        "SELECT t.user_id FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND NOT u.disabled",
+        "SELECT t.id, t.user_id FROM api_tokens t JOIN users u ON u.id = t.user_id \
+         WHERE NOT u.disabled AND t.id IN (SELECT id FROM api_tokens WHERE token_hash = ? \
+         UNION ALL SELECT token_id FROM oauth_grants WHERE access_hash = ? AND access_expires_at > UTC_TIMESTAMP())",
     )
+    .bind(&hash)
     .bind(&hash)
     .fetch_optional(db)
     .await?
     .ok_or(Error::NotSignedIn)?;
-    sqlx::query("UPDATE api_tokens SET last_used_at = UTC_TIMESTAMP() WHERE token_hash = ?")
-        .bind(&hash)
+    sqlx::query("UPDATE api_tokens SET last_used_at = UTC_TIMESTAMP() WHERE id = ?")
+        .bind(row.try_get::<u64, _>(0)?)
         .execute(db)
         .await?;
-    Ok(row.try_get(0)?)
+    Ok(row.try_get(1)?)
 }
 
 /// Login brake, shared by all replicas through the database: 10 failures per address and account, 100 per

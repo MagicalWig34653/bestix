@@ -41,7 +41,7 @@
       {#if order.status === 'expired' || order.status === 'cancelled'}
         <h1 class="sr-only" use:pageHeading={`Bestellung – ${order.organizer.name}`}>Ihre Bestellung</h1>
         <Notice kind="warning" title={order.status === 'expired' ? 'Die Reservierung ist abgelaufen' : 'Diese Bestellung ist storniert'}>
-          Die Plätze sind nicht mehr für Sie reserviert. <a href="#{base}/event/{order.event.id}">Zur Veranstaltung</a>
+          Die Plätze sind nicht mehr für Sie reserviert. <a class="block min-h-11 py-2 font-medium" href="#{base}/event/{order.event.id}">Zur Veranstaltung</a>
         </Notice>
       {:else}
         <div class="mb-4">
@@ -70,7 +70,7 @@
               <p class="m-0 text-sm text-muted-foreground">{formatStart(order.event.starts_at)} · {order.event.location}</p>
               <!-- Keyed by position: older events may have two ticket types of the same name. -->
               {#each order.items as item, i (i)}
-                <div class="mt-1 flex justify-between gap-3">
+                <div class="mt-1 flex flex-wrap justify-between gap-x-3">
                   <span class="min-w-0 break-words">{item.quantity} × {item.name}</span>
                   <span class="whitespace-nowrap tabular-nums">{formatPrice(item.quantity * item.unit_price_cents)}</span>
                 </div>

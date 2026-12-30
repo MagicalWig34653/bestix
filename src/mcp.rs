@@ -3,12 +3,15 @@
 //! Protocol handling follows newsletter-rs (MIT, see NOTICE).
 
 use crate::accounts::{
-    self, Actor, EVENTS_MANAGE, EVENTS_VIEW, SETTINGS_MANAGE, USERS_MANAGE, UserChange,
+    self, Actor, DESIGN_MANAGE, EVENTS_MANAGE, EVENTS_VIEW, ORDERS_VIEW, PAYMENTS_MANAGE,
+    SETTINGS_MANAGE, USERS_MANAGE, UserChange,
 };
+use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
+use crate::layout::Item;
 use crate::web::App;
-use crate::{mails, organizers, settings, shop};
+use crate::{invoices, mails, orders, organizers, payments, settings, shop};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -51,7 +54,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tokens_list",
         right: None,
-        description: "Own assistant access tokens (without secrets).",
+        description: "Own assistant access: keys and connected assistants (connection: true), without secrets.",
         params: "{}",
         required: &[],
     },
@@ -98,6 +101,41 @@ const TOOLS: &[Tool] = &[
         required: &["id"],
     },
     Tool {
+        name: "documents_read",
+        right: Some(DESIGN_MANAGE),
+        description: "Designs of invoice, ticket and certificate of an organizer, its own fonts and, per document, the placeholders such as {name} its texts may use.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "document_save",
+        right: Some(DESIGN_MANAGE),
+        description: "Change the design of one document; omitted fields stay. format: a4_fold (A4 to fold) or a6 for tickets, a4 otherwise. font_id 0 is the built-in font. color is #rrggbb. title heads ticket and certificate. payment_code prints the code for banking apps on invoices.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string","enum":["invoice","ticket","certificate"]},"format":{"type":"string","enum":["a4","a4_fold","a6"]},"font_id":{"type":"integer"},"color":{"type":"string"},"title":{"type":"string"},"text":{"type":"string"},"footer":{"type":"string"},"payment_code":{"type":"boolean"}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "document_preview",
+        right: Some(DESIGN_MANAGE),
+        description: "The words a saved design prints, with sample values.",
+        params: r#"{"organizer_id":{"type":"integer"},"kind":{"type":"string","enum":["invoice","ticket","certificate"]}}"#,
+        required: &["organizer_id", "kind"],
+    },
+    Tool {
+        name: "font_add",
+        right: Some(DESIGN_MANAGE),
+        description: "Add an own font (TTF or OTF, at most 2 MB, data in base64). Only fonts the organizer may embed in documents.",
+        params: r#"{"organizer_id":{"type":"integer"},"name":{"type":"string"},"data":{"type":"string"}}"#,
+        required: &["organizer_id", "name", "data"],
+    },
+    Tool {
+        name: "font_remove",
+        right: Some(DESIGN_MANAGE),
+        description: "Remove an own font that no design uses. Ask the person first.",
+        params: r#"{"organizer_id":{"type":"integer"},"id":{"type":"integer"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["organizer_id", "id", "confirm"],
+    },
+    Tool {
         name: "events_list",
         right: Some(EVENTS_VIEW),
         description: "Events of an organizer with status, sold places and capacity: coming ones first, then past ones (past: true).",
@@ -133,6 +171,13 @@ const TOOLS: &[Tool] = &[
         required: &["organizer_id"],
     },
     Tool {
+        name: "payments_read",
+        right: Some(ORDERS_VIEW),
+        description: "Payments of an organizer: open orders, paid ones, refunds due, and incoming bookings to check (review) or set aside (dismissed). Amounts in cents.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
         name: "mail_save",
         right: Some(EVENTS_MANAGE),
         description: "Change subject or text of one mail (kind as in mails_read). Omitted parts stay. Placeholders are written in braces.",
@@ -159,6 +204,97 @@ const TOOLS: &[Tool] = &[
         description: "Send a mail to everyone with a reserved or paid place of a published event: kind message, changed or called_off, with your message. It only sends the mail; orders and sale stay as they are. Ask the person first.",
         params: r#"{"id":{"type":"integer"},"kind":{"type":"string","enum":["message","changed","called_off"]},"message":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
         required: &["id", "kind", "message", "confirm"],
+    },
+    Tool {
+        name: "order_paid",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Record that the full amount of an open order arrived. The order page then shows it as paid, and the buyer is mailed if a mail server is set up (payments_read: mails). Ask the person first. Way back: order_payment_undo.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "order_payment_undo",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Take back the payment of an order (by hand or from a statement); it is open again. Ask the person first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "order_cancel",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Cancel an open or paid order: places become free and a cancellation invoice is issued. Cannot be undone. Ask the person first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "order_refunded",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Record that the person transferred back the amount due for this order. Ask the person first.",
+        params: CONFIRM,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "order_reminder",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Recipient, subject and text of a payment reminder for an open order. Nothing is sent: the person sends it.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "order_reminder_noted",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Note that the person sent the reminder.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "statement_import",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Read a bank statement (content of a CAMT XML or CSV file): orders whose invoice number and amount fit are marked paid, the rest is kept to check. Buyers of orders marked paid are mailed if a mail server is set up. The same booking is never taken twice.",
+        params: r#"{"organizer_id":{"type":"integer"},"content":{"type":"string"}}"#,
+        required: &["organizer_id", "content"],
+    },
+    Tool {
+        name: "transaction_assign",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Give a booking to an order (order_id or invoice number). An open order is then paid, also if the amount is lower (the difference stays visible); for any other the money is due back. The buyer of an order that becomes paid is mailed if a mail server is set up. Ask the person first.",
+        params: r#"{"id":{"type":"integer"},"order_id":{"type":"integer"},"number":{"type":"string"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "transaction_unassign",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Way back of transaction_assign: take this one booking off its order. Other money recorded for the order stays. Ask the person first.",
+        params: r#"{"id":{"type":"integer"},"confirm":{"type":"boolean","description":"true only after the person agreed"}}"#,
+        required: &["id", "confirm"],
+    },
+    Tool {
+        name: "transaction_dismiss",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Set a booking aside that concerns no order. Way back: transaction_restore.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "transaction_restore",
+        right: Some(PAYMENTS_MANAGE),
+        description: "Bring a booking back that was set aside.",
+        params: ID,
+        required: &["id"],
+    },
+    Tool {
+        name: "invoices_list",
+        right: Some(ORDERS_VIEW),
+        description: "Invoices and cancellation invoices of an organizer, newest first. PDF files are downloaded in the interface.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
+    },
+    Tool {
+        name: "invoices_export",
+        right: Some(PAYMENTS_MANAGE),
+        description: "All invoices of an organizer as CSV text for bookkeeping.",
+        params: r#"{"organizer_id":{"type":"integer"}}"#,
+        required: &["organizer_id"],
     },
     Tool {
         name: "settings_read",
@@ -355,6 +491,48 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             json!({"ok": true})
         }
         "organizer_domain_check" => shop::check_domain(db, actor, number(a, "id")?, url).await?,
+        "documents_read" => documents::read(db, actor, number(a, "organizer_id")?).await?,
+        "document_save" => {
+            let (organizer, kind) = (number(a, "organizer_id")?, text(a, "kind")?);
+            let read = documents::read(db, actor, organizer).await?;
+            let mut current = read["designs"][kind].clone();
+            for (field, value) in current.as_object_mut().ok_or(Error::NotFound)? {
+                if !a[field.as_str()].is_null() {
+                    *value = a[field.as_str()].clone();
+                }
+            }
+            let new = Design::deserialize(&current)
+                .map_err(|_| Error::Invalid("Eine Angabe hat die falsche Art."))?;
+            documents::save(db, actor, organizer, kind, &new).await?;
+            json!({"ok": true})
+        }
+        "document_preview" => {
+            let (organizer, kind) = (number(a, "organizer_id")?, text(a, "kind")?);
+            let read = documents::read(db, actor, organizer).await?;
+            let design =
+                Design::deserialize(&read["designs"][kind]).map_err(|_| Error::NotFound)?;
+            let pages = documents::preview(db, actor, organizer, kind, &design).await?;
+            let words: Vec<String> = pages
+                .iter()
+                .flat_map(|p| &p.items)
+                .filter_map(|i| match i {
+                    Item::Text { value, .. } => Some(value.clone()),
+                    _ => None,
+                })
+                .collect();
+            json!({"pages": pages.len(), "text": words})
+        }
+        "font_add" => {
+            let organizer = number(a, "organizer_id")?;
+            let id = documents::add_font(db, actor, organizer, text(a, "name")?, text(a, "data")?)
+                .await?;
+            json!({"id": id})
+        }
+        "font_remove" => {
+            confirmed(a)?;
+            documents::remove_font(db, actor, number(a, "organizer_id")?, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
         "events_list" => json!(events::list(db, actor, number(a, "organizer_id")?).await?),
         "event_read" => json!(events::get(db, actor, number(a, "id")?).await?),
         "event_save" => {
@@ -405,6 +583,82 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             )
             .await?;
             json!({"ok": true, "recipients": recipients})
+        }
+        "payments_read" => {
+            let organizer = number(a, "organizer_id")?;
+            json!(
+                payments::overview(
+                    db,
+                    &app.config.data_key,
+                    actor,
+                    organizer,
+                    app.config.mail.is_some()
+                )
+                .await?
+            )
+        }
+        "order_paid" => {
+            confirmed(a)?;
+            orders::mark_paid(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "order_payment_undo" => {
+            confirmed(a)?;
+            payments::take_back(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "order_cancel" => {
+            confirmed(a)?;
+            orders::cancel(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "order_refunded" => {
+            confirmed(a)?;
+            payments::refunded(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "order_reminder" => {
+            let id = number(a, "id")?;
+            json!(payments::reminder(db, &app.config.data_key, actor, id).await?)
+        }
+        "order_reminder_noted" => {
+            payments::reminded(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "statement_import" => {
+            let organizer = number(a, "organizer_id")?;
+            let file = text(a, "content")?.as_bytes();
+            json!(payments::import(db, &app.config.data_key, actor, organizer, file).await?)
+        }
+        "transaction_assign" => {
+            confirmed(a)?;
+            let target = payments::Target {
+                order_id: optional(a, "order_id")?,
+                number: optional(a, "number")?,
+            };
+            payments::assign(db, &app.config.data_key, actor, number(a, "id")?, &target).await?;
+            json!({"ok": true})
+        }
+        "transaction_unassign" => {
+            confirmed(a)?;
+            payments::unassign(db, actor, number(a, "id")?).await?;
+            json!({"ok": true})
+        }
+        "transaction_dismiss" => {
+            payments::set_aside(db, actor, number(a, "id")?, true).await?;
+            json!({"ok": true})
+        }
+        "transaction_restore" => {
+            payments::set_aside(db, actor, number(a, "id")?, false).await?;
+            json!({"ok": true})
+        }
+        "invoices_list" => {
+            let organizer = number(a, "organizer_id")?;
+            json!(invoices::list(db, &app.config.data_key, actor, organizer).await?)
+        }
+        "invoices_export" => {
+            let organizer = number(a, "organizer_id")?;
+            json!({"csv": invoices::export_csv(db, &app.config.data_key, actor, organizer).await?})
         }
         "settings_read" => json!({"app_name": settings::app_name(db).await?}),
         "settings_save" => {

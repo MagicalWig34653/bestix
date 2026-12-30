@@ -66,7 +66,7 @@ fn field<'a>(value: &'a str, max: usize, required: bool, message: &'static str) 
 
 /// A connection whose next transaction sees what others have committed. With the default isolation level,
 /// MariaDB refuses to change a row that another order changed in the meantime.
-async fn committed(db: &MySqlPool) -> Result<PoolConnection<MySql>> {
+pub(crate) async fn committed(db: &MySqlPool) -> Result<PoolConnection<MySql>> {
     let mut c = db.acquire().await?;
     sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *c)

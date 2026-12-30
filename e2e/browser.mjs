@@ -14,8 +14,10 @@ const mails = mailServer(Number(SMTP_PORT));
 const PASSWORD = 'browser-password-1';
 const VIEWS = [
   { name: 'desktop', viewport: { width: 1280, height: 860 } },
+  { name: 'tablet', viewport: { width: 820, height: 1180 } },
   { name: 'mobile', viewport: { width: 390, height: 844 } },
 ];
+const PHONE = VIEWS[2];
 mkdirSync(SHOTS, { recursive: true });
 
 // German date fields, as people see them.
@@ -47,8 +49,45 @@ const shot = async (page, name) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
 };
 
+async function largeText(page, on = true) {
+  await page.evaluate((size) => (document.documentElement.style.fontSize = size), on ? '200%' : '');
+  // Buttons ease into their new size; measured only once they are there.
+  await page.waitForFunction(() => !document.getAnimations().some((a) => a instanceof CSSTransition));
+}
+
+/** Text that leaves the ticket half, button or card it stands on or the screen, and short words broken in two there. */
+const spilled = (page) =>
+  page.evaluate(() => {
+    const out = [];
+    const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const text = node.textContent.trim();
+      const element = node.parentElement;
+      if (!text || element.closest('.sr-only, svg') || !element.checkVisibility()) continue;
+      const frame = element.closest('.ts, .tm, [data-slot="button"], [data-slot="card"]')?.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = [...range.getClientRects()].filter((r) => r.width > 1);
+      const outside = lines.some((r) => r.left < Math.max(0, frame?.left ?? 0) - 1 || r.right > Math.min(innerWidth, frame?.right ?? innerWidth) + 1);
+      // Where the text hyphenates, a word on two lines is set properly and not broken.
+      const broken = getComputedStyle(element).hyphens !== 'auto' && !/\s/.test(text) && text.length <= 14 && new Set(lines.map((r) => Math.round(r.top))).size > 1;
+      if (outside || broken) out.push(text);
+    }
+    return out;
+  });
+
+/** At twice the text size nothing on the page is cut off. */
+async function readableLarge(page, name) {
+  await largeText(page);
+  assert.deepEqual(await spilled(page), [], `${name}: cut off with large text`);
+  await shot(page, name);
+  await page.screenshot({ path: `${SHOTS}/${name}-full.png`, fullPage: true, animations: 'disabled' });
+  await largeText(page, false);
+}
+
 async function go(page, view, title) {
-  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
+  if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen', 'Zahlungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
   await page.getByRole('navigation').getByRole('link', { name: title }).click();
   await page.getByRole('heading', { level: 1, name: title }).waitFor();
@@ -65,6 +104,7 @@ async function signIn(page) {
 // First run: the link from the server, password, sign-in, empty interface.
 let page = await open(VIEWS[0], 'light');
 await page.goto(ADMIN_LINK);
+await page.getByText('Passkeys oder verbundene Assistenten haben: Sie gelten danach nicht mehr').waitFor();
 await page.getByLabel('Neues Passwort').fill(PASSWORD);
 await page.getByLabel('Noch einmal').fill('something else 1');
 await page.getByRole('button', { name: 'Passwort speichern' }).click();
@@ -77,12 +117,13 @@ await page.getByLabel('E-Mail-Adresse').fill('admin@example.test');
 await page.getByLabel('Passwort', { exact: true }).fill('wrong password');
 await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
 await page.getByText('stimmen nicht').waitFor();
+await page.getByText('Wer das Team verwaltet, kann Ihnen einen neuen Link geben.').waitFor();
 await shot(page, 'login-error-desktop-light');
 await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Mails', 'Personen', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Zahlungen', 'Rechnungen', 'Mails', 'Dokumente', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
@@ -91,7 +132,7 @@ await page.getByRole('button', { name: 'Neue Gruppe' }).click();
 await page.getByLabel('Name').fill('Einlass');
 await page.getByRole('button', { name: 'Speichern' }).click();
 await page.getByRole('heading', { name: 'Einlass' }).waitFor();
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByRole('button', { name: 'Person einladen' }).click();
 await page.getByRole('button', { name: 'Einladen', exact: true }).click();
 await page.getByRole('dialog').getByText('E-Mail-Adresse sieht nicht richtig aus').waitFor();
@@ -108,12 +149,131 @@ await shot(page, 'invite-link-desktop-light');
 await page.getByRole('button', { name: 'Fertig' }).click();
 await page.getByText('Eingeladen, noch kein Passwort').waitFor();
 
+// The sign-in of assistants is shown on a tablet as well.
+// Tablet last: its dark run really takes the connection away.
+const SIGN_IN_VIEWS = [VIEWS[0], PHONE, VIEWS[1]];
+// The standard way to connect one is adding the address: the page's main button copies it, a key is the fallback.
+for (const view of SIGN_IN_VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await signIn(p);
+    await go(p, view, 'Assistent');
+    await p.getByText('Noch ist kein Assistent verbunden.').waitFor();
+    const copy = p.getByRole('button', { name: 'Adresse kopieren' });
+    // Layout height: the box on screen is still scaled while the page fades in.
+    assert.ok((await copy.evaluate((e) => e.offsetHeight)) >= 44, 'copy button too small');
+    const fill = (l) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+    assert.notEqual(await fill(copy), await fill(p.getByRole('button', { name: 'Schlüssel erstellen' })), 'both ways look alike');
+    await shot(p, `assistant-empty-${view.name}-${scheme}`);
+    await copy.click();
+    await p.getByRole('button', { name: 'Adresse kopiert' }).waitFor();
+    assert.match(await p.evaluate(() => navigator.clipboard.readText()), /\/mcp$/);
+    await p.context().close();
+  }
+}
 await go(page, desktop, 'Assistent');
-await page.getByRole('button', { name: 'Zugang erstellen' }).click();
+await page.getByRole('button', { name: 'Schlüssel erstellen' }).click();
 await page.getByLabel('Wofür?').fill('Laptop');
+await page.getByLabel('Ihr Passwort').fill('wrong password');
+await page.getByRole('button', { name: 'Erstellen', exact: true }).click();
+await page.getByRole('dialog').getByText('Passwort stimmt nicht').waitFor();
+await shot(page, 'assistant-password-error-desktop-light');
+await page.getByLabel('Ihr Passwort').fill(PASSWORD);
 await page.getByRole('button', { name: 'Erstellen', exact: true }).click();
 assert.match(await page.getByRole('textbox', { name: 'Ihr Schlüssel' }).inputValue(), /^bx_/);
 await page.getByRole('button', { name: 'Fertig' }).click();
+await page.getByText('Noch nie benutzt').waitFor();
+
+// An assistant connects by signing in: it registers, sends the browser here and gets its code back.
+const CALLBACK = 'https://client.example.test/callback';
+const VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+const registered = await (
+  await fetch(`${BASE_URL}/oauth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: 'Claude Beispiel', redirect_uris: [CALLBACK] }),
+  })
+).json();
+const authorizeUrl = `${BASE_URL}/oauth/authorize?${new URLSearchParams({
+  response_type: 'code',
+  client_id: registered.client_id,
+  redirect_uri: CALLBACK,
+  code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+  code_challenge_method: 'S256',
+  state: 'browser',
+})}`;
+const atClient = (p) => p.context().route(`${CALLBACK}**`, (r) => r.fulfill({ contentType: 'text/html', body: 'ok' }));
+let code = '';
+for (const view of SIGN_IN_VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await atClient(p);
+    await p.goto(authorizeUrl);
+    await p.getByText('Melden Sie sich an, um den Assistenten zu verbinden.').waitFor();
+    await shot(p, `oauth-login-${view.name}-${scheme}`);
+    await p.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+    await p.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+    await p.getByRole('button', { name: 'Anmelden', exact: true }).click();
+    await p.getByText('möchte in Ihrem Namen arbeiten').waitFor();
+    await p.getByText('client.example.test').waitFor();
+    await shot(p, `oauth-consent-${view.name}-${scheme}`);
+    const home = await p.getByRole('link', { name: 'Zur Übersicht' }).boundingBox();
+    assert.ok(home.height >= 44, `overview link is only ${home.height}px high`);
+    const deny = view.name === 'mobile';
+    await p.getByRole('button', { name: deny ? 'Ablehnen' : 'Erlauben' }).click();
+    await p.waitForURL(`${CALLBACK}**`);
+    const answer = new URL(p.url()).searchParams;
+    assert.equal(answer.get('state'), 'browser');
+    if (deny) assert.equal(answer.get('error'), 'access_denied');
+    else code = answer.get('code');
+    await p.context().close();
+  }
+  // A request nobody registered is explained, and the browser stays here.
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await p.goto(authorizeUrl.replace(registered.client_id, 'unknown'));
+    await p.getByLabel('E-Mail-Adresse').fill('admin@example.test');
+    await p.getByLabel('Passwort', { exact: true }).fill(PASSWORD);
+    await p.getByRole('button', { name: 'Anmelden', exact: true }).click();
+    await p.getByText('keinem bekannten Assistenten').waitFor();
+    assert.ok(p.url().startsWith(BASE_URL));
+    assert.equal(await p.getByRole('button', { name: 'Erneut versuchen' }).count(), 0);
+    await shot(p, `oauth-unknown-${view.name}-${scheme}`);
+    await p.context().close();
+  }
+}
+const tokens = await (
+  await fetch(`${BASE_URL}/oauth/token`, {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'authorization_code', client_id: registered.client_id, code, redirect_uri: CALLBACK, code_verifier: VERIFIER }),
+  })
+).json();
+assert.match(tokens.access_token, /^bxa_/);
+for (const view of SIGN_IN_VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await signIn(p);
+    await go(p, view, 'Assistent');
+    await p.getByText('Mit Anmeldung verbunden').waitFor();
+    await shot(p, `assistant-connected-${view.name}-${scheme}`);
+    await p.getByRole('listitem').filter({ hasText: 'Claude Beispiel' }).getByRole('button', { name: 'Entziehen' }).click();
+    await p.getByText('fügen Sie ihn im Assistenten erneut hinzu').waitFor();
+    await shot(p, `assistant-revoke-${view.name}-${scheme}`);
+    if (view.name === 'tablet' && scheme === 'dark') {
+      await p.getByRole('button', { name: 'Zugang entziehen' }).click();
+      await p.getByRole('heading', { name: 'Claude Beispiel', exact: true }).waitFor({ state: 'detached' });
+    }
+    await p.context().close();
+  }
+}
+const refused = await fetch(`${BASE_URL}/mcp`, {
+  method: 'POST',
+  headers: { authorization: `Bearer ${tokens.access_token}`, 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+});
+assert.equal(refused.status, 401);
+await page.reload();
 await page.getByText('Noch nie benutzt').waitFor();
 
 await go(page, desktop, 'Einstellungen');
@@ -171,6 +331,9 @@ await shot(page, 'events-empty-desktop-light');
 await page.getByRole('link', { name: 'Neue Veranstaltung' }).click();
 await page.getByRole('button', { name: 'Veröffentlichen' }).click();
 await page.getByRole('alert').getByText('Preis').waitFor();
+// The field that is missing something is marked and holds the focus.
+await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true');
+assert.equal(await page.getByLabel('Preis in Euro').getAttribute('aria-invalid'), 'true');
 await page.getByLabel('Preis in Euro').fill('129');
 await page.getByRole('button', { name: 'Als Entwurf speichern' }).click();
 await page.getByRole('alert').getByText('einen Namen').waitFor();
@@ -212,6 +375,8 @@ await page.getByText('Veröffentlicht', { exact: true }).waitFor();
 // A published event shows its card once, in the preview; no empty box.
 await page.getByRole('link', { name: /Fachtag Herbst 2027/ }).click();
 await page.getByText('Vorschau', { exact: true }).waitFor();
+// What cannot be changed any more is still there to be read, not faded out.
+assert.equal(await page.getByLabel('Ort', { exact: true }).evaluate((e) => getComputedStyle(e).opacity), '1', 'locked field is faded');
 assert.equal(await page.getByRole('heading', { name: 'Ihre Eintrittskarte' }).isVisible(), false);
 await go(page, desktop, 'Veranstaltungen');
 // The notch must not cut off the focus ring of the chosen area.
@@ -220,8 +385,99 @@ await page.keyboard.press('Shift+Tab');
 await page.keyboard.press('Tab');
 assert.equal(await page.locator('.nav-notch[aria-current="page"]').evaluate((e) => getComputedStyle(e).maskImage), 'none');
 
+// One designer for invoice, ticket and certificate: the drawn sample follows what is typed.
+await go(page, desktop, 'Dokumente');
+const sheet = page.getByRole('img', { name: /^Muster/ });
+await sheet.getByText('Fachtag Herbst 2027').first().waitFor();
+await sheet.getByText('Mit der Banking-App scannen').waitFor();
+await page.getByLabel('Text über den Positionen').fill('Danke, {name}, für Ihre Bestellung.');
+await sheet.getByText('Danke, Robin Muster, für Ihre Bestellung.').waitFor();
+await page.getByText('Noch nicht gespeichert.').waitFor();
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Rechnung gespeichert.').waitFor();
+await shot(page, 'documents-invoice-desktop-light');
+await page.getByRole('button', { name: 'Karte', exact: true }).click();
+await page.getByLabel('A4 zum Falten').waitFor();
+await sheet.getByText('Gut zu wissen').waitFor();
+assert.equal(await sheet.getAttribute('viewBox'), '0 0 595 842');
+await shot(page, 'documents-ticket-fold-desktop-light');
+await page.getByLabel('Kleines Format (A6)').check();
+await page.locator('svg[viewBox="0 0 297.5 420"]').waitFor();
+// An own font is uploaded, chosen and drawn.
+await page.locator('input[type="file"]').setInputFiles({ name: 'kaputt.ttf', mimeType: 'font/ttf', buffer: Buffer.from('no font') });
+await page.getByText('im Format TTF oder OTF').waitFor();
+await page.locator('input[type="file"]').setInputFiles('src/fonts/LiberationSans-Bold.ttf');
+await page.locator('svg[aria-label^="Muster"] text[font-family^="bx-own-"]').first().waitFor();
+assert.equal(await page.getByLabel('Schrift', { exact: true }).locator('option:checked').innerText(), 'LiberationSans-Bold');
+// A colour that would not be seen on paper is refused at its field; the last good sample stays.
+await page.getByLabel('Farbe der Überschriften').fill('#ffffee');
+await page.getByText('auf weißem Papier zu hell').waitFor();
+assert.ok(await sheet.isVisible());
+await page.getByLabel('Farbe der Überschriften').fill('#8a2b52');
+await page.getByText('auf weißem Papier zu hell').waitFor({ state: 'detached' });
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Karte gespeichert.').waitFor();
+await shot(page, 'documents-ticket-desktop-light');
+const loading = page.waitForEvent('download');
+await page.getByRole('button', { name: 'Muster als PDF' }).click();
+const file = await loading;
+assert.equal(file.suggestedFilename(), 'Muster-Karte.pdf');
+await file.saveAs(`${SHOTS}/Muster-Karte.pdf`);
+// Saved means still there after loading again; a font in use is not removed.
+await page.reload();
+await page.getByRole('button', { name: 'Karte', exact: true }).click();
+assert.ok(await page.getByLabel('Kleines Format (A6)').isChecked());
+await page.getByRole('button', { name: 'Schrift entfernen' }).click();
+await page.getByRole('dialog').getByRole('button', { name: 'Schrift entfernen' }).click();
+await page.getByRole('dialog').getByText('wird noch verwendet für: Karte').waitFor();
+await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+await page.getByRole('button', { name: 'Bescheinigung', exact: true }).click();
+await sheet.getByText('Teilnahmebescheinigung').waitFor();
+await page.getByLabel('Unter der Unterschriftslinie').fill('Kim Muster, Veranstaltungsleitung');
+await sheet.getByText('Kim Muster, Veranstaltungsleitung').waitFor();
+await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+await page.getByText('Bescheinigung gespeichert.').waitFor();
+await shot(page, 'documents-certificate-desktop-light');
+for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [VIEWS[1], 'light'], [VIEWS[1], 'dark'], [PHONE, 'light'], [PHONE, 'dark']]) {
+  const p = await open(view, scheme);
+  await signIn(p);
+  await go(p, view, 'Dokumente');
+  for (const [kind, label] of [['invoice', 'Rechnung'], ['ticket', 'Karte'], ['certificate', 'Bescheinigung']]) {
+    await p.getByRole('button', { name: label, exact: true }).click();
+    await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).waitFor();
+    await shot(p, `documents-${kind}-${view.name}-${scheme}`);
+    // On a phone the sample lies below the form.
+    await p.getByRole('img', { name: `Muster ${label}, Seite 1` }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await shot(p, `documents-${kind}-sample-${view.name}-${scheme}`);
+  }
+  // Loading and no connection.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await go(p, view, 'Übersicht');
+  await p.route('**/api/organizers/1/documents', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await go(p, view, 'Dokumente');
+  await p.locator('main [data-slot="skeleton"]').first().waitFor();
+  await shot(p, `documents-loading-${view.name}-${scheme}`);
+  release();
+  await p.getByRole('img', { name: 'Muster Rechnung, Seite 1' }).waitFor();
+  await p.unroute('**/api/organizers/1/documents');
+  await go(p, view, 'Übersicht');
+  await p.route('**/api/organizers/1/documents', (r) => r.abort());
+  await go(p, view, 'Dokumente');
+  await p.getByText('Keine Verbindung zum Server').waitFor();
+  await shot(p, `documents-load-error-${view.name}-${scheme}`);
+  await p.unroute('**/api/organizers/1/documents');
+  await p.getByRole('button', { name: 'Erneut versuchen' }).click();
+  await p.getByRole('img', { name: 'Muster Rechnung, Seite 1' }).waitFor();
+  if (view === PHONE) await readableLarge(p, `documents-large-text-${view.name}-${scheme}`);
+  await p.context().close();
+}
+
 // Someone without rights sees no management and gets an explanation on a direct link.
-const guest = await open(VIEWS[1], 'light');
+const guest = await open(PHONE, 'light');
 await guest.goto(link);
 await guest.getByLabel('Neues Passwort').fill(PASSWORD);
 await guest.getByLabel('Noch einmal').fill(PASSWORD);
@@ -244,12 +500,13 @@ const toOverview = async () => {
   await guest.getByText('Alles in Ordnung').waitFor();
   await blocked.waitFor({ state: 'detached' });
 };
-for (const route of ['events', 'events/new', 'events/1', 'mails', 'groups', 'settings', 'people']) {
+for (const route of ['events', 'events/new', 'events/1', 'mails', 'documents', 'groups', 'settings', 'people', 'payments', 'invoices']) {
   await toOverview();
   await guest.goto(`${BASE_URL}/#/${route}`);
   await blocked.waitFor();
   if (route === 'mails') await shot(guest, 'mails-no-rights-mobile-light');
 }
+assert.ok((await guest.getByRole('link', { name: 'Zur Übersicht' }).boundingBox()).height >= 28, 'the way back is too small to tap');
 await shot(guest, 'no-rights-mobile-light');
 await guest.emulateMedia({ colorScheme: 'dark' });
 await shot(guest, 'no-rights-mobile-dark');
@@ -316,7 +573,7 @@ await page.getByRole('heading', { name: 'Anmelden', exact: true }).waitFor();
 // Loading errors are explained and can be retried.
 await signIn(page);
 await page.route('**/api/users', (r) => r.abort());
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByText('Keine Verbindung zum Server').waitFor();
 await shot(page, 'load-error-desktop-light');
 await page.unroute('**/api/users');
@@ -331,7 +588,7 @@ await page.route('**/api/users', async (r) => {
   await held;
   await r.continue();
 });
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.locator('[data-slot="skeleton"]').first().waitFor();
 await shot(page, 'loading-desktop-light');
 release();
@@ -365,8 +622,14 @@ for (const view of VIEWS) {
     });
     assert.ok(clear, `${view.name}: publish button hidden behind a floating bar`);
     await shot(p, `event-form-end-${view.name}-${scheme}`);
+    // Leaving the filled form asks first.
+    await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+    await p.getByRole('button', { name: 'Verwerfen' }).click();
+    await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
     for (const [title, file, ready] of [
-      ['Personen', 'people', 'Sam Beispiel'],
+      ['Zahlungen', 'payments-empty', 'Noch keine Zahlungen'],
+      ['Rechnungen', 'invoices-empty', 'Noch keine Rechnung'],
+      ['Team', 'people', 'Sam Beispiel'],
       ['Gruppen', 'groups', 'Einlass'],
       ['Assistent', 'assistant', 'Noch nie benutzt'],
       ['Einstellungen', 'settings', 'Name des Systems'],
@@ -408,7 +671,10 @@ await page.getByRole('button', { name: 'Veröffentlichen' }).click();
 await page.getByRole('dialog').getByText('Bezahlte Karten können noch nicht bestellt werden').waitFor();
 await shot(page, 'publish-warning-desktop-light');
 await page.getByRole('button', { name: 'Abbrechen' }).click();
-await go(page, desktop, 'Einstellungen');
+// The event is not saved: leaving for another page asks first.
+await page.getByRole('navigation').getByRole('link', { name: 'Einstellungen' }).click();
+await page.getByRole('button', { name: 'Verwerfen' }).click();
+await page.getByRole('heading', { level: 1, name: 'Einstellungen' }).waitFor();
 const save = (p) => p.getByRole('button', { name: 'Speichern', exact: true }).click();
 /** The sentence stands at the field, the field has the focus and is marked. */
 async function atField(p, id, sentence) {
@@ -540,6 +806,12 @@ async function buy(view, scheme) {
   assert.equal(await p.title(), 'Veranstaltungen – Akademie Beispielstadt');
   assert.equal(await p.getByRole('button', { name: 'Anmelden' }).count(), 0);
   await shopShot(p, `shop-front-${suffix}`);
+  if (view.name === 'mobile') {
+    await largeText(p);
+    const title = p.getByRole('heading', { level: 2, name: 'Fachtag Frühjahr 2027' });
+    assert.ok((await title.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 36, 'card title does not grow with the text');
+    await readableLarge(p, `shop-front-large-text-${suffix}`);
+  }
   await p.getByRole('link', { name: /Fachtag Frühjahr 2027/ }).click();
   await p.getByRole('heading', { level: 1, name: 'Fachtag Frühjahr 2027' }).waitFor();
   assert.ok(await p.getByRole('button', { name: 'Weiter' }).isDisabled());
@@ -566,6 +838,30 @@ async function buy(view, scheme) {
   await p.emulateMedia({ reducedMotion: null });
   assert.equal(await p.locator('[aria-current="step"]').innerText(), 'Karten');
   await shopShot(p, `shop-event-${suffix}`);
+  // At the usual text size the header is one line: name and way back side by side.
+  assert.ok((await p.locator('header').boundingBox()).height <= 72, 'shop header takes two lines');
+  if (view.name === 'mobile' && scheme === 'light') {
+    // Text twice as large: the organizer keeps its name and the order bar leaves the page readable.
+    await largeText(p);
+    const name = p.locator('header').getByText('Akademie Beispielstadt');
+    assert.ok((await name.boundingBox())?.width >= 100, 'organizer name is gone');
+    assert.ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), 'organizer name is cut off');
+    // Header and order bar grow with the text, and what stays on the screen leaves most of it to the page.
+    const bar = p.getByRole('button', { name: 'Weiter' }).locator('..');
+    for (const [label, text] of [
+      ['header link', p.locator('header').getByRole('link', { name: 'Alle Veranstaltungen' })],
+      ['order bar', bar.getByText('2 × Teilnahmekarte')],
+      ['order bar button', p.getByRole('button', { name: 'Weiter' })],
+    ])
+      assert.ok((await text.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) >= 28, `${label} does not grow with the text`);
+    const covered = await p.evaluate(() =>
+      [document.querySelector('header'), document.querySelector('[data-order-bar]')]
+        .filter((e) => ['fixed', 'sticky'].includes(getComputedStyle(e).position))
+        .reduce((sum, e) => sum + e.getBoundingClientRect().height, 0),
+    );
+    assert.ok(covered <= view.viewport.height / 3, `header and order bar cover ${covered}px`);
+    await readableLarge(p, 'shop-event-large-text-mobile-light');
+  }
   await p.getByRole('button', { name: 'Weiter' }).click();
   await p.getByRole('heading', { name: 'Ihre Angaben' }).waitFor();
   assert.equal(await p.title(), 'Ihre Angaben – Akademie Beispielstadt');
@@ -600,6 +896,23 @@ async function buy(view, scheme) {
   await p.getByText('2 × Teilnahmekarte').waitFor();
   if (view.name !== 'mobile') assert.equal(await p.getByRole('group', { name: 'Ihre Karten' }).getByText('Robin Beispiel').count(), 2, 'the name is printed on the tickets');
   await shopShot(p, `shop-checkout-${suffix}`);
+  if (view.name === 'mobile' && scheme === 'light') {
+    await p.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+    const spilling = await p.evaluate(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('main button[type="submit"], main .tabular-nums')) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        const frame = (el.closest('button') ?? el.closest('[data-slot="card"]'))?.getBoundingClientRect();
+        if (frame && (text.left < frame.left - 1 || text.right > frame.right + 1)) out.push(el.textContent.trim());
+      }
+      return out;
+    });
+    assert.deepEqual(spilling, [], 'text leaves its button or card');
+    await shot(p, 'shop-checkout-large-text-mobile-light');
+    await p.evaluate(() => (document.documentElement.style.fontSize = ''));
+  }
   await p.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor({ timeout: 60000 });
   await p.getByText('DE02 1203 0000 0000 2020 51').waitFor();
@@ -618,6 +931,7 @@ async function buy(view, scheme) {
   const tickets = p.getByRole('group', { name: 'Ihre Karten' }).locator('[data-ticket]');
   assert.equal(await tickets.locator('[data-punch="open"]').count(), 2, 'reserved tickets are not holed');
   await shopShot(p, `shop-done-${suffix}`);
+  if (view.name === 'mobile') await readableLarge(p, `shop-done-large-text-${suffix}`);
   await p.evaluate(() => window.scrollTo(0, 0));
   await p.screenshot({ path: `${SHOTS}/shop-done-full-${suffix}.png`, fullPage: true });
   // Once the money is there the tickets are holed (the server's answer, changed to "paid").
@@ -848,6 +1162,248 @@ await checkMotion({ browser, base: BASE_URL, shop: SHOP, password: PASSWORD, sho
   }
 }
 
+await checkPayments();
+
+// Payments and invoices: a bank statement, ticking off by hand with its way back, reminder, storno and refund.
+async function checkPayments() {
+  const overview = () => page.evaluate(() => fetch('/api/payments?organizer=1').then((r) => r.json()));
+  const choose = (p, content) =>
+    p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
+  const region = (p, name) => p.getByRole('list', { name, exact: true }).getByRole('listitem');
+  const more = (row) => row.locator('summary').click();
+  await go(page, desktop, 'Zahlungen');
+  await region(page, 'Noch nicht bezahlt').first().waitFor();
+  const reserved = (await overview()).open;
+  const full = reserved.filter((o) => o.total_cents === 25800);
+  const [first, second] = full;
+  const other = reserved.find((o) => o.name === 'Kim Muster');
+  const euro = (cents) => (cents / 100).toFixed(2).replace('.', ',');
+  await shot(page, 'payments-open-desktop-light');
+
+  await choose(page, '%PDF-1.7 not a statement');
+  await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor();
+  await shot(page, 'payments-unreadable-desktop-light');
+
+  const line = (amount, payer, purpose) => `"22.12.2026";"${payer}";"${purpose}";"${amount}";"EUR"\n`;
+  await choose(
+    page,
+    '"Buchungstag";"Name Zahlungsbeteiligter";"Verwendungszweck";"Betrag";"Waehrung"\n' +
+      line(euro(first.total_cents), 'Robin Beispiel', `Karten ${first.number}`) +
+      line('200,00', 'Praxis Beispiel', `Rechnung ${second.number}`) +
+      line(euro(other.total_cents), 'Kim Muster', 'Fachtag') +
+      line('17,50', 'Toni Anders', 'Mitgliedsbeitrag') +
+      line('-40,00', 'Stadtwerke', 'Abschlag'),
+  );
+  // Each number names the list it can be counted in.
+  await page.getByText('1 Zahlung zugeordnet, 2 neu unter „Bitte prüfen“, 1 neu ohne passende Bestellung.').waitFor();
+  assert.equal(await region(page, 'Bitte prüfen').count(), 2);
+  assert.equal(await region(page, 'Zahlungen ohne passende Bestellung').count(), 1);
+  await page.getByText('Der Kontoauszug ist nicht lesbar').waitFor({ state: 'detached' });
+  await shot(page, 'payments-statement-desktop-light');
+  await page.screenshot({ path: `${SHOTS}/payments-statement-full-desktop-light.png`, fullPage: true, animations: 'disabled' });
+
+  // One filled button on the page, the upload; the rows stay calm.
+  const filled = await page.locator('main [data-slot="button"].bg-primary').allInnerTexts();
+  assert.deepEqual(filled.map((t) => t.trim()), ['Kontoauszug hochladen']);
+  await assert.rejects(region(page, 'Noch nicht bezahlt').first().getByRole('button', { name: 'Stornieren' }).click({ timeout: 500 }));
+
+  // Too little money: the question says so before the order counts as paid.
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Praxis Beispiel' }).getByRole('button', { name: 'Zuordnen' }).click();
+  const short = `Es fehlen ${euro(second.total_cents - 20000)} €. Die Bestellung gilt trotzdem als bezahlt`;
+  await page.getByRole('dialog').getByText(short).waitFor();
+  await shot(page, 'payments-assign-too-little-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  // The sum under „Bezahlt“ counts what came in, and names what is missing.
+  const paidCard = page.locator('main [data-slot="card"]').filter({ has: page.getByRole('heading', { name: 'Bezahlt', exact: true }) });
+  await paidCard.getByText(`${euro(first.total_cents + 20000)} € eingegangen, ${euro(second.total_cents - 20000)} € fehlen`).waitFor();
+  await shot(page, 'payments-too-little-desktop-light');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Die Zuordnung ist zurückgenommen.').waitFor();
+
+  // Assigning with the suggested order.
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
+  await page.getByRole('dialog').getByText(other.number).waitFor();
+  await shot(page, 'payments-assign-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
+  // An assignment has a way back too.
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Die Zuordnung ist zurückgenommen.').waitFor();
+  await region(page, 'Bitte prüfen').filter({ hasText: 'Kim Muster' }).getByRole('button', { name: 'Zuordnen' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Zuordnen' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: other.number }).waitFor();
+
+  // By hand: the question names the consequence, then there is a way back.
+  const row = region(page, 'Noch nicht bezahlt').filter({ hasText: second.number });
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('dialog').getByText('Die Bestellseite zeigt das sofort').waitFor();
+  await shot(page, 'payments-confirm-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('button', { name: 'Rückgängig' }).waitFor();
+  await region(page, 'Bezahlt').filter({ hasText: second.number }).waitFor();
+  await shot(page, 'payments-marked-desktop-light');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await row.waitFor();
+
+  // Far down on a phone, the message and its way back are on screen at once, without scrolling.
+  await page.setViewportSize({ width: 390, height: 640 });
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).scrollIntoViewIfNeeded();
+  await row.getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Als bezahlt markieren' }).click();
+  await region(page, 'Bezahlt').filter({ hasText: second.number }).waitFor();
+  const wayBack = page.getByRole('button', { name: 'Rückgängig' });
+  await wayBack.waitFor();
+  await page.waitForTimeout(400);
+  const place = await wayBack.boundingBox();
+  assert.ok(place.y >= 0 && place.y + place.height <= 640, `the way back is off screen: ${JSON.stringify(place)}`);
+  // Nothing lies over it, not the floating menu either.
+  await wayBack.click({ trial: true, timeout: 2000 });
+  await shot(page, 'payments-marked-mobile-light');
+  await wayBack.click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor();
+  await page.getByRole('button', { name: 'Meldung schließen' }).click();
+  await page.getByText('Zurückgenommen, die Bestellung ist wieder offen.').waitFor({ state: 'detached' });
+  await page.setViewportSize(VIEWS[0].viewport);
+  await row.waitFor();
+
+  await more(row);
+  await row.getByRole('button', { name: 'Erinnern' }).click();
+  await page.getByRole('dialog').getByText(second.number).first().waitFor();
+  assert.match(await page.getByRole('link', { name: 'Im Mailprogramm öffnen' }).getAttribute('href'), /^mailto:.*example\.test\?subject=/);
+  await shot(page, 'payments-reminder-desktop-light');
+  await page.getByRole('button', { name: 'Als erinnert vermerken' }).click();
+  await row.getByText('erinnert am').waitFor();
+
+  // Put aside and fetch back.
+  await region(page, 'Zahlungen ohne passende Bestellung').getByRole('button', { name: 'Gehört nicht hierher' }).click();
+  await page.getByText('Ausgeblendet (1)').click();
+  await page.getByRole('button', { name: 'Zurückholen' }).click();
+  await region(page, 'Zahlungen ohne passende Bestellung').first().waitFor();
+
+  // Storno of a paid order: the refund stays listed until it is done.
+  await more(region(page, 'Bezahlt').filter({ hasText: first.number }));
+  await region(page, 'Bezahlt').filter({ hasText: first.number }).getByRole('button', { name: 'Stornieren' }).click();
+  await page.getByRole('dialog').getByText('lässt sich nicht zurücknehmen').waitFor();
+  await shot(page, 'payments-storno-desktop-light');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stornieren' }).click();
+  await region(page, 'Erstattung offen').filter({ hasText: first.number }).waitFor();
+
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const p = await open(view, scheme);
+      await signIn(p);
+      await go(p, view, 'Zahlungen');
+      await region(p, 'Erstattung offen').first().waitFor();
+      await shot(p, `payments-${view.name}-${scheme}`);
+      await p.screenshot({ path: `${SHOTS}/payments-full-${view.name}-${scheme}.png`, fullPage: true, animations: 'disabled' });
+      await region(p, 'Noch nicht bezahlt').first().getByRole('button', { name: 'Als bezahlt markieren' }).click();
+      await p.getByRole('dialog').waitFor();
+      await shot(p, `payments-question-${view.name}-${scheme}`);
+      await p.getByRole('button', { name: 'Abbrechen' }).click();
+      await p.getByRole('dialog').waitFor({ state: 'detached' });
+      await go(p, view, 'Rechnungen');
+      await p.getByRole('list', { name: 'Rechnungen' }).getByRole('listitem').first().waitFor();
+      await shot(p, `invoices-${view.name}-${scheme}`);
+      await go(p, view, 'Team');
+      await p.getByText('Sam Beispiel').waitFor();
+      await shot(p, `team-${view.name}-${scheme}`);
+      await checkStates(p, view, `${view.name}-${scheme}`);
+      await p.context().close();
+    }
+  }
+
+  await region(page, 'Erstattung offen').filter({ hasText: first.number }).getByRole('button', { name: 'Als erstattet vermerken' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ist erstattet' }).click();
+  await page.getByRole('list', { name: 'Erstattung offen' }).waitFor({ state: 'detached' });
+
+  await go(page, desktop, 'Rechnungen');
+  await page.getByText(`Storno zu ${first.number}`).waitFor();
+  for (const [name, pattern] of [['Liste als CSV', /^Rechnungen\.csv$/], ['Liste als PDF', /^Rechnungen\.pdf$/], [`${first.number} als PDF`, /^Rechnung-.*\.pdf$/]]) {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name }).click()]);
+    assert.match(download.suggestedFilename(), pattern);
+  }
+
+}
+
+// Loading, no connection, a statement that cannot be read, nothing yet, and very many long entries: at every
+// size and in both looks.
+async function checkStates(p, view, suffix) {
+  const lists = { Zahlungen: ['**/api/payments?*', 'payments'], Rechnungen: ['**/api/invoices?*', 'invoices'] };
+  const leave = () => go(p, view, 'Übersicht');
+  const answer = (pattern, json) => p.route(pattern, (r) => r.fulfill({ json }));
+  for (const [title, [pattern, file]] of Object.entries(lists)) {
+    await leave();
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await p.route(pattern, async (r) => {
+      await held;
+      await r.continue();
+    });
+    await go(p, view, title);
+    await p.locator('main [data-slot="skeleton"]').first().waitFor();
+    await shot(p, `${file}-loading-${suffix}`);
+    release();
+    await p.locator('main [data-slot="skeleton"]').first().waitFor({ state: 'detached' });
+    await p.unroute(pattern);
+
+    await leave();
+    await p.route(pattern, (r) => r.abort());
+    await go(p, view, title);
+    await p.getByText('Keine Verbindung zum Server').waitFor();
+    await shot(p, `${file}-load-error-${suffix}`);
+    await p.unroute(pattern);
+    await p.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await p.locator('main ul li').first().waitFor();
+
+    await leave();
+    const nothing = { open: [], paid: [], refunds: [], review: [], dismissed: [], can_manage: true, can_import: true };
+    await answer(pattern, file === 'payments' ? nothing : []);
+    await go(p, view, title);
+    await p.getByRole('heading', { name: title === 'Zahlungen' ? 'Noch keine Zahlungen' : 'Noch keine Rechnung' }).waitFor();
+    await shot(p, `${file}-empty-${suffix}`);
+    await p.unroute(pattern);
+  }
+
+  await leave();
+  await go(p, view, 'Zahlungen');
+  await p.getByLabel('Datei mit dem Kontoauszug').setInputFiles({ name: 'auszug.pdf', mimeType: 'text/csv', buffer: Buffer.from('%PDF-1.7') });
+  await p.getByText('Der Kontoauszug ist nicht lesbar').waitFor();
+  await shot(p, `payments-unreadable-${suffix}`);
+
+  // Many entries with long names: the first ten, the rest on request, and a search.
+  const name = (i) => `Maximiliane-Friederike Beispielhausen-Mustermann ${i} (Gemeinschaftspraxis für Beispielmedizin)`;
+  const orders = Array.from({ length: 34 }, (_, i) => ({
+    order_id: 1000 + i, number: `RE-2026-${String(i + 100).padStart(4, '0')}`, name: name(i + 1),
+    event: 'Jahrestagung der Beispielregion mit sehr langem Veranstaltungsnamen', status: 'reserved', total_cents: 25800,
+    received_cents: 0, due_cents: 0, reserved_until: '2027-01-15T12:00:00Z', paid_at: null, reminded_at: null, manage: true,
+  }));
+  const bills = orders.map((o) => ({ id: o.order_id, number: o.number, kind: 'invoice', cancels: null, issued_at: '2026-12-22T10:00:00Z', buyer_name: o.name, event: o.event, total_cents: o.total_cents }));
+  for (const [title, list, data] of [
+    ['Zahlungen', 'Noch nicht bezahlt', { open: orders, paid: [], refunds: [], review: [], dismissed: [], can_manage: true, can_import: true }],
+    ['Rechnungen', 'Rechnungen', bills],
+  ]) {
+    const [pattern, file] = lists[title];
+    await leave();
+    await answer(pattern, data);
+    await go(p, view, title);
+    const rows = p.getByRole('list', { name: list, exact: true }).getByRole('listitem');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 10);
+    await shot(p, `${file}-many-${suffix}`);
+    await p.getByRole('button', { name: '10 weitere anzeigen' }).click();
+    assert.equal(await rows.count(), 20);
+    await p.getByLabel('Suchen').fill('RE-2026-0133');
+    assert.equal(await rows.count(), 1);
+    await shot(p, `${file}-search-${suffix}`);
+    await p.getByLabel('Suchen').fill('gibt es nicht');
+    await p.getByText('Nichts passt zur Suche.').first().waitFor();
+    await p.getByLabel('Suchen').fill('');
+    if (view.name === 'mobile') await readableLarge(p, `${file}-many-large-text-${suffix}`);
+    await p.unroute(pattern);
+  }
+}
+
 // Past events: below the coming ones, marked as over, no longer shown as on sale.
 const addEvent = async (name, start, publish) => {
   await go(page, desktop, 'Veranstaltungen');
@@ -944,7 +1500,7 @@ await page.locator('main [data-notice]').getByText('Vorbei', { exact: true }).wa
 
 // Delete again: the full lifecycle is reachable in the interface.
 await go(page, desktop, 'Gruppen');
-await go(page, desktop, 'Personen');
+await go(page, desktop, 'Team');
 await page.getByRole('button', { name: 'Löschen' }).click();
 await page.getByRole('dialog', { name: 'Sam Beispiel löschen?' }).waitFor();
 await shot(page, 'delete-confirm-desktop-light');
@@ -974,7 +1530,7 @@ const inSight = (element) => {
   const r = element.getBoundingClientRect();
   return [r.top + 2, r.bottom - 2].every((y) => element.contains(document.elementFromPoint(r.left + 4, y)));
 };
-for (const view of [...VIEWS, { name: 'tablet', viewport: { width: 820, height: 1180 } }]) {
+for (const view of VIEWS) {
   for (const scheme of ['light', 'dark']) {
     const p = await open(view, scheme);
     await signIn(p);
@@ -1016,6 +1572,248 @@ for (const view of VIEWS) {
   await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await shot(p, `settings-saved-not-reloaded-${view.name}-light`);
   await p.context().close();
+}
+
+// On a touch screen the cross of a window is large enough for a finger.
+{
+  const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE' });
+  const p = await touch.newPage();
+  p.on('pageerror', (e) => problems.push(e.message));
+  await signIn(p);
+  await go(p, PHONE, 'Gruppen');
+  await p.getByRole('button', { name: 'Neue Gruppe' }).click();
+  const cross = p.getByRole('dialog').getByRole('button', { name: 'Schließen' });
+  await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
+  const box = await cross.boundingBox();
+  assert.ok(box.width >= 44 && box.height >= 44, `close button ${box.width}x${box.height}`);
+  // A tablet under a finger zooms into fields with letters below 16px.
+  await p.setViewportSize({ width: 820, height: 1180 });
+  const letters = await p.getByRole('dialog').getByLabel('Name').evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  assert.ok(letters >= 16, `field letters ${letters}px`);
+  await touch.close();
+}
+
+// Nothing is cut off or runs together on a narrow screen, also with very long words and large text.
+{
+  const p = await open(PHONE, 'light');
+  await signIn(p);
+  await go(p, PHONE, 'Gruppen');
+  await p.route('**/api/groups*', async (r) => {
+    if (r.request().method() !== 'GET') return r.continue();
+    const answer = await r.fetch();
+    const groups = (await answer.json()).map((g) => ({ ...g, organizer_name: 'Akademie Beispielstadt' }));
+    await r.fulfill({ response: answer, json: groups });
+  });
+  await p.reload();
+  await p.getByText(/Personen? · nur bei/).first().waitFor();
+  await p.unroute('**/api/groups*');
+
+  // With two organizers, the groups they share by name can be told apart.
+  await go(p, PHONE, 'Team');
+  await p.getByRole('button', { name: 'Person einladen' }).click();
+  const labels = await p.getByRole('dialog').locator('fieldset label').allTextContents();
+  assert.equal(new Set(labels.map((l) => l.trim())).size, labels.length, `groups look alike: ${labels.join(', ')}`);
+  await p.getByRole('dialog').locator('fieldset label').last().scrollIntoViewIfNeeded();
+  await shot(p, 'people-invite-groups-mobile-light');
+  await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+
+  await go(p, PHONE, 'Veranstaltungen');
+  await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+  await p.getByLabel('Name', { exact: true }).fill('Zusammenarbeitsentwicklungsmöglichkeitenkongress');
+  await p.getByLabel('Datum und Uhrzeit').fill('2027-06-18T09:00');
+  await p.getByLabel('Ort', { exact: true }).fill('Forum');
+  await p.getByLabel('Preis in Euro').fill('10');
+  await p.getByRole('button', { name: 'Veröffentlichen' }).click();
+  const publish = p.getByRole('button', { name: 'Jetzt veröffentlichen' });
+  await publish.waitFor();
+  await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
+  const button = await publish.boundingBox();
+  const frame = await p.getByRole('dialog').boundingBox();
+  assert.ok(button.x + button.width <= frame.x + frame.width, 'publish button is cut off');
+  await shot(p, 'dialog-publish-long-mobile-light');
+  await p.getByRole('button', { name: 'Abbrechen' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+
+  // Text twice as large: the entries of the bottom bar stay apart.
+  await p.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  const spilling = await p.evaluate(() =>
+    [...document.querySelectorAll('nav li > :is(a, button)')]
+      .filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth)
+      .map((e) => e.textContent.trim()),
+  );
+  assert.deepEqual(spilling, [], 'bottom bar entries overlap');
+  // The choice in the top bar stops growing too, so that it stays inside the bar.
+  assert.ok((await p.locator('#organizer-top').evaluate((e) => parseFloat(getComputedStyle(e).fontSize))) <= 16, 'organizer choice outgrows the bar');
+  await p.context().close();
+}
+
+// What was typed for an event is not thrown away without asking; the name of the application stays whole.
+{
+  const p = await open(PHONE, 'light');
+  await signIn(p);
+  await p.setViewportSize({ width: 320, height: 700 });
+  const title = p.locator('header').getByText('Bestix', { exact: true });
+  assert.ok(await title.evaluate((e) => e.scrollWidth <= e.clientWidth), 'the name of the application is cut off');
+  await p.setViewportSize(PHONE.viewport);
+  await go(p, PHONE, 'Veranstaltungen');
+  await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+  await p.getByLabel('Name', { exact: true }).fill('Nicht gespeichert');
+  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+  const ask = p.getByRole('dialog', { name: 'Eingaben verwerfen?' });
+  await ask.waitFor();
+  await shot(p, 'event-leave-mobile-light');
+  await ask.getByRole('button', { name: 'Abbrechen' }).click();
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(await p.getByLabel('Name', { exact: true }).inputValue(), 'Nicht gespeichert');
+  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+  await ask.getByRole('button', { name: 'Verwerfen' }).click();
+  await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
+  // Nothing typed, nothing to ask.
+  await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+  await p.getByRole('heading', { level: 1, name: 'Neue Veranstaltung' }).waitFor();
+  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+  await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
+  await readableLarge(p, 'events-large-text-mobile-light');
+  // The settings ask as well, for the general fields and for those of a shop, and not once they are saved.
+  await go(p, PHONE, 'Einstellungen');
+  const city = p.locator('#shop-1-city');
+  await city.waitFor();
+  const stored = await city.inputValue();
+  const overview = p.getByRole('navigation').getByRole('link', { name: 'Übersicht' });
+  for (const field of [city, p.locator('#app-name')]) {
+    const before = await field.inputValue();
+    await field.fill('Nicht gespeichert');
+    await overview.click();
+    await ask.waitFor();
+    await shot(p, 'settings-leave-mobile-light');
+    await ask.getByRole('button', { name: 'Abbrechen' }).click();
+    await ask.waitFor({ state: 'detached' });
+    assert.equal(await field.inputValue(), 'Nicht gespeichert');
+    await field.fill(before);
+  }
+  await city.fill('Neustadt');
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await p.getByText('Gespeichert.', { exact: true }).waitFor();
+  await overview.click();
+  await p.getByText('Alles in Ordnung').waitFor();
+  await go(p, PHONE, 'Einstellungen');
+  await city.waitFor();
+  await city.fill(stored);
+  await overview.click();
+  await ask.getByRole('button', { name: 'Verwerfen' }).click();
+  await p.getByText('Alles in Ordnung').waitFor();
+  // The assistant page says what its technical words mean.
+  await go(p, PHONE, 'Assistent');
+  await p.getByText('Zugangsschlüssel').first().waitFor();
+  // No page of the administration cuts anything off with large text.
+  const cut = {};
+  for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account', 'payments', 'invoices']) {
+    await p.goto(`${BASE_URL}/#/${route}`);
+    await p.getByRole('heading', { level: 1 }).waitFor();
+    await p.waitForLoadState('networkidle');
+    await largeText(p);
+    const found = await spilled(p);
+    const [wide, screen] = await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    if (found.length || wide > screen) cut[route || 'overview'] = { found, wide };
+    await p.screenshot({ path: `${SHOTS}/admin-large-text-${route.replace('/', '-') || 'overview'}.png`, fullPage: true, animations: 'disabled' });
+    await largeText(p, false);
+  }
+  assert.deepEqual(cut, {}, 'cut off with large text');
+  await p.context().close();
+}
+
+// A shop that cannot be loaded keeps its message away from the screen edges.
+{
+  const p = await open(PHONE, 'light');
+  await p.route('**/api/shop?*', (r) => r.abort());
+  await p.goto(`${BASE_URL}/#/shop/1`);
+  const notice = p.getByRole('alert');
+  await notice.waitFor();
+  assert.ok((await notice.boundingBox()).x >= 12, 'load error touches the edge');
+  await p.context().close();
+}
+
+// A group of one organizer keeps exactly the ticked rights; which rights are an organizer's, the service says.
+{
+  const p = await open(VIEWS[0], 'light');
+  await signIn(p);
+  await go(p, VIEWS[0], 'Gruppen');
+  const stored = async () => (await (await p.request.get(`${BASE_URL}/api/groups`)).json()).find((g) => g.name === 'Kasse Beispielhausen');
+  const card = p.getByRole('listitem').filter({ has: p.getByRole('heading', { name: 'Kasse Beispielhausen' }) });
+  const tick = (label) => p.getByRole('dialog').getByLabel(label, { exact: true }).click();
+  await p.getByRole('button', { name: 'Neue Gruppe' }).click();
+  await p.getByLabel('Name').fill('Kasse Beispielhausen');
+  // Ticked while the group still applies everywhere: the system right has to drop out with the choice below.
+  for (const label of ['Team und Gruppen verwalten', 'Veranstaltungen ansehen', 'Zahlungen, Rechnungen und Storno']) await tick(label);
+  await p.getByLabel('Gilt für').selectOption({ label: 'nur Verein Beispielhausen' });
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await card.waitFor();
+  assert.deepEqual((await stored()).rights.toSorted(), ['events.view', 'payments.manage']);
+  await card.getByRole('button', { name: 'Bearbeiten' }).click();
+  await tick('Veranstaltungen ansehen');
+  await tick('Bestellungen ansehen');
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await card.getByText('Bestellungen ansehen, Zahlungen, Rechnungen und Storno', { exact: true }).waitFor();
+  assert.deepEqual((await stored()).rights.toSorted(), ['orders.view', 'payments.manage']);
+  // A right the service adds later is saved like the others, without the page knowing its name.
+  await p.route('**/api/rights', async (r) => {
+    const response = await r.fetch();
+    await r.fulfill({ response, json: [...(await response.json()), { id: 'example.later', label: 'Späteres Recht', organizer: true }] });
+  });
+  let sent;
+  await p.route('**/api/groups/*', (r) => {
+    sent = r.request().postDataJSON();
+    return r.fulfill({ json: {} });
+  });
+  await p.reload();
+  await card.getByRole('button', { name: 'Bearbeiten' }).click();
+  await tick('Späteres Recht');
+  await p.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await p.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.deepEqual(sent.rights.toSorted(), ['example.later', 'orders.view', 'payments.manage']);
+  await p.context().close();
+}
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await signIn(p);
+    await go(p, view, 'Gruppen');
+    const card = p.getByRole('listitem').filter({ has: p.getByRole('heading', { name: 'Kasse Beispielhausen' }) });
+    await card.scrollIntoViewIfNeeded();
+    await shot(p, `group-organizer-saved-${view.name}-${scheme}`);
+    await card.getByRole('button', { name: 'Bearbeiten' }).click();
+    await p.getByRole('dialog').getByLabel('Bestellungen ansehen', { exact: true }).waitFor();
+    await shot(p, `group-organizer-edit-${view.name}-${scheme}`);
+    await p.keyboard.press('Escape');
+    await p.getByRole('dialog').waitFor({ state: 'detached' });
+
+    await p.getByRole('button', { name: 'Neue Gruppe' }).click();
+    await p.getByLabel('Gilt für').selectOption({ label: 'nur Verein Beispielhausen' });
+    await p.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
+    await shot(p, `group-new-scope-${view.name}-${scheme}`);
+
+    // The page without groups, while they load and when they cannot be loaded.
+    await p.route('**/api/groups', (r) => r.fulfill({ json: [] }));
+    await p.reload();
+    await p.getByText('Es gibt noch keine Gruppe.').waitFor();
+    await shot(p, `groups-empty-${view.name}-${scheme}`);
+    await p.unroute('**/api/groups');
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await p.route('**/api/groups', async (r) => {
+      await held;
+      await r.abort();
+    });
+    await p.reload();
+    await p.getByRole('heading', { level: 1, name: 'Gruppen' }).waitFor();
+    await p.locator('main [data-printer]').waitFor();
+    await shot(p, `groups-loading-${view.name}-${scheme}`);
+    release();
+    await p.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).waitFor();
+    await shot(p, `groups-error-${view.name}-${scheme}`);
+    await p.context().close();
+  }
 }
 
 await browser.close();

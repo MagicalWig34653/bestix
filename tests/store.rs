@@ -4,6 +4,7 @@
 
 use bestix::accounts::{self, Actor};
 use bestix::crypto::DataKey;
+use bestix::documents::Design;
 use bestix::einvoice::{self, Profile};
 use bestix::events::{self, EventInput, TicketTypeInput};
 use bestix::orders::{self, NewOrder};
@@ -435,6 +436,14 @@ async fn invoices_are_written_as_zugferd_and_xrechnung() {
         assert!(pdf.starts_with(b"%PDF-"));
         keep(&format!("xrechnung-{name}.xml"), xml.as_bytes());
         keep(&format!("zugferd-{name}.pdf"), &pdf);
+        // The same invoice in a design with an own font and the payment code: still a valid archive PDF.
+        let designed = einvoice::pdf_in(
+            invoice,
+            &Design::standard("invoice"),
+            Some(include_bytes!("../src/fonts/LiberationSans-Bold.ttf")),
+        )
+        .unwrap();
+        keep(&format!("zugferd-designed-{name}.pdf"), &designed);
     }
     let total = einvoice::xml(&invoices[0], Profile::XRechnung).unwrap();
     assert!(
@@ -463,6 +472,30 @@ async fn invoices_are_written_as_zugferd_and_xrechnung() {
         .remove(0);
     assert!(einvoice::xml(&invoice, Profile::XRechnung).is_err());
     keep("zugferd-private.pdf", &einvoice::pdf(&invoice).unwrap());
+}
+
+#[tokio::test]
+async fn an_invoice_with_characters_outside_the_font_stays_valid_and_its_xml_keeps_them() {
+    let s = shop(None).await;
+    for sql in [
+        "UPDATE events SET name = 'Sommerfest 🎉'",
+        "UPDATE ticket_types SET name = 'Karte ❤️'",
+        "UPDATE organizers SET name = 'Verein ☀️ 中文'",
+    ] {
+        sqlx::query(sql).execute(&s.db).await.unwrap();
+    }
+    let mut new = order(&s, 1, "a@example.test");
+    new.name = "王小明".into();
+    let placed = orders::place(&s.db, &key(), new).await.unwrap();
+    let invoice = invoices::of_order(&s.db, &key(), &s.owner, placed.id)
+        .await
+        .unwrap()
+        .remove(0);
+    let xml = einvoice::xml(&invoice, Profile::Zugferd).unwrap();
+    for kept in ["王小明", "Karte ❤️", "Verein ☀️ 中文"] {
+        assert!(xml.contains(kept), "{kept} missing in {xml}");
+    }
+    keep("zugferd-symbols.pdf", &einvoice::pdf(&invoice).unwrap());
 }
 
 #[tokio::test]

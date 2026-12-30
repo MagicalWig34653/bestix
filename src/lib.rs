@@ -5,21 +5,26 @@ pub mod accounts;
 pub mod auth;
 pub mod config;
 pub mod crypto;
+pub mod documents;
 pub mod einvoice;
 pub mod error;
 pub mod events;
 pub mod healthcheck;
 pub mod invoices;
+pub mod layout;
 pub mod mail_text;
 pub mod mails;
 pub mod mcp;
+pub mod oauth;
 pub mod orders;
 pub mod organizers;
 pub mod passkeys;
 pub mod payments;
 pub mod proxy;
+pub mod render;
 pub mod settings;
 pub mod shop;
+pub mod statement;
 pub mod web;
 
 /// Brings the database to the current schema. Safe to call from every replica at once.

@@ -2,8 +2,11 @@
 //! authorities, and ZUGFeRD / Factur-X, which is that XML inside a PDF/A-3 people can read.
 //! `scripts/einvoice-check.sh` validates the results against the official rules.
 
+use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::invoices::{Invoice, Line};
+use crate::layout::{self, Align, INK, MUTED, Page, Type, printable};
+use crate::{payments, render};
 use krilla::Document;
 use krilla::SerializeSettings;
 use krilla::configure::{Archival, ConfigurationBuilder};
@@ -12,6 +15,7 @@ use krilla::geom::Point;
 use krilla::metadata::{DateTime, Metadata};
 use krilla::page::PageSettings;
 use krilla::text::{Font, TextDirection};
+use skrifa::FontRef;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -310,7 +314,7 @@ xmlns:udt=\"urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100\">\
 }
 
 /// 2027-03-05 to 05.03.2027.
-fn german_date(value: &str) -> String {
+pub(crate) fn german_date(value: &str) -> String {
     let mut parts = value.get(..10).unwrap_or(value).split('-');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(y), Some(m), Some(d)) => format!("{d}.{m}.{y}"),
@@ -323,19 +327,44 @@ fn euro(cents: i64) -> String {
     format!("{} €", money(cents).replace('.', ","))
 }
 
-/// Text in two columns, one row per entry; a plain layout until invoices get their designer.
+/// Text in two columns, one row per entry.
+#[derive(Default)]
 struct Row {
     left: String,
     right: String,
     bold: bool,
+    /// The heading, set larger and in the colour of the design.
+    title: bool,
+    /// A payment code instead of text.
+    code: Option<String>,
 }
 
-fn rows(invoice: &Invoice) -> Vec<Row> {
+fn rows(invoice: &Invoice, design: &Design) -> Vec<Row> {
     let d = &invoice.details;
     let s = &d.seller;
     let a = amounts(invoice);
     let mut out = Vec::new();
-    let mut add = |left: String, right: String, bold: bool| out.push(Row { left, right, bold });
+    let mut add = |left: String, right: String, bold: bool| {
+        out.push(Row {
+            left,
+            right,
+            bold,
+            ..Row::default()
+        })
+    };
+    let date = german_date(&d.event_starts_at);
+    let filled = |text: &str| {
+        documents::fill(
+            text,
+            &[
+                ("name", &d.buyer_name),
+                ("veranstaltung", &d.event_name),
+                ("datum", &date),
+                ("veranstalter", &s.name),
+                ("nummer", &invoice.number),
+            ],
+        )
+    };
     let plain = |text: &str| (text.to_string(), String::new());
     for (text, bold) in [
         (s.name.clone(), true),
@@ -355,7 +384,8 @@ fn rows(invoice: &Invoice) -> Vec<Row> {
     } else {
         "Rechnung"
     };
-    add(format!("{title} {}", invoice.number), String::new(), true);
+    let heading = format!("{title} {}", invoice.number);
+    add(heading.clone(), String::new(), true);
     add(
         format!("Rechnungsdatum: {}", german_date(&invoice.issued_at)),
         String::new(),
@@ -370,6 +400,10 @@ fn rows(invoice: &Invoice) -> Vec<Row> {
         false,
     );
     add(String::new(), String::new(), false);
+    if !design.text.is_empty() {
+        add(filled(&design.text), String::new(), false);
+        add(String::new(), String::new(), false);
+    }
     add("Leistung".into(), "Betrag".into(), true);
     for p in &a.positions {
         add(
@@ -427,24 +461,106 @@ fn rows(invoice: &Invoice) -> Vec<Row> {
         String::new(),
         false,
     );
+    if !design.footer.is_empty() {
+        add(String::new(), String::new(), false);
+        add(filled(&design.footer), String::new(), false);
+    }
+    for row in &mut out {
+        row.title = row.left == heading;
+    }
+    if design.payment_code
+        && invoice.kind != "cancellation"
+        && a.due > 0
+        && let Ok(code) =
+            payments::giro_code(&s.name, &s.iban, &s.bic, a.due as u64, &invoice.number)
+        && let Some(at) = out.iter().position(|row| row.left.starts_with("IBAN "))
+    {
+        out.insert(
+            at + 1,
+            Row {
+                code: Some(code),
+                ..Row::default()
+            },
+        );
+    }
     out
 }
 
-/// Breaks a long line between words.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split(' ') {
-        let last = lines.last_mut().expect("never empty");
-        if !last.is_empty() && last.chars().count() + word.chars().count() >= width {
-            lines.push(word.to_string());
+/// The invoice on A4 pages in its design.
+pub(crate) fn pages(invoice: &Invoice, design: &Design, font: Option<&[u8]>) -> Vec<Page> {
+    const CODE: f32 = 96.0;
+    const BOTTOM: f32 = 790.0;
+    let ty = Type { own: font };
+    let mut pages = vec![Page::new(595.0, 842.0)];
+    let mut y = 70.0;
+    let turn = |pages: &mut Vec<Page>, y: &mut f32, height: f32| {
+        if *y + height > BOTTOM {
+            pages.push(Page::new(595.0, 842.0));
+            *y = 70.0;
+        }
+    };
+    for row in rows(invoice, design) {
+        if let Some(data) = &row.code {
+            turn(&mut pages, &mut y, CODE + 22.0);
+            let page = pages.last_mut().expect("never empty");
+            page.items.extend(layout::code(60.0, y - 4.0, CODE, data));
+            ty.put(
+                page,
+                170.0,
+                y + 40.0,
+                "Mit der Banking-App scannen",
+                9.0,
+                false,
+                MUTED,
+                Align::Left,
+            );
+            y += CODE + 16.0;
+            continue;
+        }
+        let (size, color) = if row.title {
+            (15.0, design.color.as_str())
         } else {
-            if !last.is_empty() {
-                last.push(' ');
+            (10.5, INK)
+        };
+        let width = if row.right.is_empty() { 475.0 } else { 380.0 };
+        if row.left.is_empty() {
+            y += 15.0;
+            continue;
+        }
+        let lines = ty.wrap(&row.left, size, row.bold, width);
+        let count = lines.len();
+        for (index, line) in lines.into_iter().enumerate() {
+            turn(&mut pages, &mut y, 0.0);
+            let page = pages.last_mut().expect("never empty");
+            ty.put(page, 60.0, y, &line, size, row.bold, color, Align::Left);
+            if index + 1 == count {
+                let x = 535.0 - ty.width(&row.right, size, row.bold);
+                ty.put(page, x, y, &row.right, size, row.bold, color, Align::Left);
             }
-            last.push_str(word);
+            y += size * 1.45;
         }
     }
-    lines
+    pages
+}
+
+/// Whether a font can be printed into the archive format invoices use.
+pub(crate) fn archive_check(pages: &[Page], font: &[u8]) -> Option<()> {
+    let fonts = render::Fonts::new(Some(font))?;
+    let mut document = archive()?;
+    render::draw(&mut document, pages, &fonts)?;
+    document.finish().ok().map(|_| ())
+}
+
+fn archive() -> Option<Document> {
+    let configuration = ConfigurationBuilder::new()
+        .with_archival_validator(Archival::A3_B)
+        .finish()
+        .ok()?;
+    Some(Document::new_with(SerializeSettings {
+        configuration,
+        enable_tagging: false,
+        ..Default::default()
+    }))
 }
 
 /// The XMP properties that tell a program which file in the PDF is the invoice.
@@ -483,32 +599,96 @@ fn add_factur_x(pdf: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// (net, tax, rounding) in cents, as printed on the invoice.
+pub(crate) fn sums(invoice: &Invoice) -> (i64, i64, i64) {
+    let a = amounts(invoice);
+    (a.net, a.tax, a.rounding)
+}
+
+fn load(data: &'static [u8]) -> Result<(Font, FontRef<'static>)> {
+    Ok((
+        Font::new(data.into(), 0).ok_or(FAILED)?,
+        FontRef::new(data).map_err(|_| FAILED)?,
+    ))
+}
+
+type Loaded = (Font, FontRef<'static>);
+
+fn regular_and_bold() -> Result<(Loaded, Loaded)> {
+    Ok((
+        load(include_bytes!("fonts/LiberationSans-Regular.ttf"))?,
+        load(include_bytes!("fonts/LiberationSans-Bold.ttf"))?,
+    ))
+}
+
+/// A list on A4 pages with four columns and a sum, the head repeated on every page.
+pub(crate) fn table_pdf(
+    title: &str,
+    head: [&str; 4],
+    rows: &[[String; 4]],
+    total: &str,
+) -> Result<Vec<u8>> {
+    const LEFT: [f32; 4] = [50.0, 160.0, 235.0, 470.0];
+    let (regular, bold) = regular_and_bold()?;
+    let mut document = Document::new();
+    let short = |text: &str| -> String {
+        if text.chars().count() > 42 {
+            format!("{}…", text.chars().take(41).collect::<String>())
+        } else {
+            text.to_string()
+        }
+    };
+    let mut rest = rows.iter().peekable();
+    let mut first = true;
+    while first || rest.peek().is_some() {
+        first = false;
+        let mut page = document.start_page_with(PageSettings::from_wh(595.0, 842.0).ok_or(FAILED)?);
+        let mut surface = page.surface();
+        let mut text = |x: f32, y: f32, (font, glyphs): &Loaded, size: f32, value: &str| {
+            surface.draw_text(
+                Point::from_xy(x, y),
+                font.clone(),
+                size,
+                &printable(value, glyphs),
+                false,
+                TextDirection::Auto,
+            );
+        };
+        text(50.0, 60.0, &bold, 14.0, title);
+        for (x, value) in LEFT.iter().zip(head) {
+            text(*x, 90.0, &bold, 10.0, value);
+        }
+        let mut y = 108.0;
+        while y < 780.0 {
+            let Some(row) = rest.next() else { break };
+            for (x, value) in LEFT.iter().zip(row) {
+                text(*x, y, &regular, 10.0, &short(value));
+            }
+            y += 15.0;
+        }
+        if rest.peek().is_none() {
+            text(LEFT[2], y + 10.0, &bold, 10.0, "Summe");
+            text(LEFT[3], y + 10.0, &bold, 10.0, total);
+        }
+        surface.finish();
+        page.finish();
+    }
+    document.finish().map_err(|error| {
+        tracing::error!(?error, "list PDF");
+        FAILED
+    })
+}
+
 /// ZUGFeRD: a readable PDF/A-3 with the same invoice as XML inside.
 pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
+    pdf_in(invoice, &Design::plain(), None)
+}
+
+/// Like `pdf`, in a design and, if given, the organizer's own font.
+pub fn pdf_in(invoice: &Invoice, design: &Design, font: Option<&[u8]>) -> Result<Vec<u8>> {
     let xml = xml(invoice, Profile::Zugferd)?;
-    let regular = Font::new(
-        include_bytes!("fonts/LiberationSans-Regular.ttf")
-            .as_slice()
-            .into(),
-        0,
-    )
-    .ok_or(FAILED)?;
-    let bold = Font::new(
-        include_bytes!("fonts/LiberationSans-Bold.ttf")
-            .as_slice()
-            .into(),
-        0,
-    )
-    .ok_or(FAILED)?;
-    let configuration = ConfigurationBuilder::new()
-        .with_archival_validator(Archival::A3_B)
-        .finish()
-        .map_err(|_| FAILED)?;
-    let mut document = Document::new_with(SerializeSettings {
-        configuration,
-        enable_tagging: false,
-        ..Default::default()
-    });
+    let fonts = render::Fonts::new(font).ok_or(FAILED)?;
+    let mut document = archive().ok_or(FAILED)?;
     let part = |from: usize, to: usize| -> u16 {
         invoice
             .issued_at
@@ -544,39 +724,7 @@ pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
         })
         .ok_or(FAILED)?;
 
-    let mut rows = rows(invoice).into_iter().peekable();
-    while rows.peek().is_some() {
-        let mut page = document.start_page_with(PageSettings::from_wh(595.0, 842.0).ok_or(FAILED)?);
-        let mut surface = page.surface();
-        let mut y = 70.0;
-        while y < 790.0 {
-            let Some(row) = rows.next() else { break };
-            let font = if row.bold { &bold } else { &regular };
-            for line in wrap(&row.left, if row.right.is_empty() { 90 } else { 70 }) {
-                surface.draw_text(
-                    Point::from_xy(60.0, y),
-                    font.clone(),
-                    10.5,
-                    &line,
-                    false,
-                    TextDirection::Auto,
-                );
-                y += 15.0;
-            }
-            if !row.right.is_empty() {
-                surface.draw_text(
-                    Point::from_xy(455.0, y - 15.0),
-                    font.clone(),
-                    10.5,
-                    &row.right,
-                    false,
-                    TextDirection::Auto,
-                );
-            }
-        }
-        surface.finish();
-        page.finish();
-    }
+    render::draw(&mut document, &pages(invoice, design, font), &fonts).ok_or(FAILED)?;
     let pdf = document.finish().map_err(|error| {
         tracing::error!(?error, "invoice PDF");
         FAILED
@@ -587,11 +735,57 @@ pub fn pdf(invoice: &Invoice) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invoices::{Details, Seller};
 
     #[test]
     fn amounts_read_as_money() {
         assert_eq!(money(38700), "387.00");
         assert_eq!(money(-5), "-0.05");
         assert_eq!(divide(-12900 * 10_000, 11_900), -10840);
+    }
+
+    fn invoice(name: &str) -> Invoice {
+        Invoice {
+            number: "RE-2027-0001".into(),
+            kind: "invoice".into(),
+            total_cents: 12900,
+            cancels: None,
+            issued_at: "2027-03-05T09:00:00Z".into(),
+            design: None,
+            details: Details {
+                // Printed bold; the other names are regular.
+                seller: Seller {
+                    name: name.into(),
+                    ..Default::default()
+                },
+                buyer_name: name.into(),
+                buyer_email: "robin@example.test".into(),
+                buyer_address: String::new(),
+                buyer_postal_code: String::new(),
+                buyer_city: String::new(),
+                buyer_reference: String::new(),
+                due_date: "2027-03-19".into(),
+                event_name: name.into(),
+                event_starts_at: "2027-09-18T09:00".into(),
+                lines: vec![Line {
+                    name: name.into(),
+                    quantity: 1,
+                    unit_price_cents: 12900,
+                    tax_rate_bp: 1900,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn a_pdf_is_made_from_every_character() {
+        let all: Vec<char> = ('\u{1}'..='\u{1ffff}').collect();
+        for part in all.chunks(8192) {
+            let name: String = part
+                .chunks(60)
+                .map(|c| c.iter().collect::<String>() + " ")
+                .collect();
+            assert!(pdf(&invoice(&name)).is_ok(), "from {:?}", part[0]);
+        }
     }
 }
