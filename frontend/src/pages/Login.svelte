@@ -45,6 +45,9 @@
 </script>
 
 <AuthFrame title="Anmelden">
+  {#if app.route.startsWith('/authorize?')}
+    <p class="m-0 mb-4">Melden Sie sich an, um den Assistenten zu verbinden.</p>
+  {/if}
   <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
     <Field id="email" label="E-Mail-Adresse" type="email" autocomplete="username" bind:value={email} />
     <Field id="password" label="Passwort" type="password" autocomplete="current-password" bind:value={password} />
@@ -54,7 +57,7 @@
       <Button type="button" variant="outline" class="min-h-11" disabled={busy || passkeyBusy} busy={passkeyBusy} failed={!!error} onclick={passkey}>Mit Passkey anmelden</Button>
     {/if}
     <p class="m-0 text-sm text-muted-foreground">
-      Passwort vergessen? Wer Personen verwaltet, kann Ihnen einen neuen Link geben.
+      Passwort vergessen? Wer das Team verwaltet, kann Ihnen einen neuen Link geben.
     </p>
   </form>
 </AuthFrame>

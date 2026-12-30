@@ -620,13 +620,6 @@ async fn take(
         .execute(db)
         .await?;
     let client = auth::digest(&brake::network(ip));
-    let placed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shop_challenges WHERE client = ?")
-        .bind(&client)
-        .fetch_one(db)
-        .await?;
-    if placed >= ORDERS_PER_WINDOW {
-        return Err(Error::TooManyAttempts);
-    }
     let id = auth::digest(challenge);
     sqlx::query("INSERT INTO shop_challenges (id, client, used_at) VALUES (?, ?, UTC_TIMESTAMP())")
         .bind(&id)
@@ -637,7 +630,25 @@ async fn take(
             Some(d) if d.is_unique_violation() => Error::Invalid(CHECK_FAILED),
             _ => e.into(),
         })?;
+    // Counted after the entry is written, like the login brake: every order sees the ones placed beside it.
+    let placed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shop_challenges WHERE client = ?")
+        .bind(&client)
+        .fetch_one(db)
+        .await?;
+    if placed > ORDERS_PER_WINDOW {
+        give_back(db, &id).await?;
+        return Err(Error::TooManyAttempts);
+    }
     Ok(id)
+}
+
+/// An order that was not placed neither counts nor uses up its solved task.
+async fn give_back(db: &MySqlPool, task: &str) -> Result<()> {
+    sqlx::query("DELETE FROM shop_challenges WHERE id = ?")
+        .bind(task)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 // ---- Ordering ------------------------------------------------------------------------------------------------
@@ -731,11 +742,7 @@ pub async fn order(
     match placed {
         Ok(placed) => Ok(placed.token),
         Err(e) => {
-            // A mistake in the form does not use up the solved task.
-            sqlx::query("DELETE FROM shop_challenges WHERE id = ?")
-                .bind(task)
-                .execute(db)
-                .await?;
+            give_back(db, &task).await?;
             Err(e)
         }
     }

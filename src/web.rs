@@ -7,14 +7,14 @@ use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{layout, mcp, organizers, settings, shop};
+use crate::{invoices, layout, mcp, oauth, orders, organizers, payments, settings, shop};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Form, Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::MySqlPool;
@@ -55,6 +55,9 @@ type Answer = Result<Json<Value>>;
 const COOKIE: &str = "bestix_session";
 /// A font file in base64 with room for the rest of the request.
 const FONT_BODY: usize = documents::MAX_FONT_BYTES * 4 / 3 + 64 * 1024;
+
+/// Room for a bank statement; everything else stays small.
+const LARGE: usize = 3 * 1024 * 1024;
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -695,14 +698,155 @@ async fn event_publish(State(app): Shared, s: Signed, Path(id): Path<u64>) -> An
     ok()
 }
 
+// ---- Payments and invoices ---------------------------------------------------------------------------------
+
+async fn payment_overview(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::overview(&app.db, key, &s.actor, q.organizer).await?
+    )))
+}
+
+async fn order_paid(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    orders::mark_paid(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_unpaid(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::take_back(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_cancel(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    orders::cancel(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_refunded(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::refunded(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_reminder(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::reminder(&app.db, key, &s.actor, id).await?
+    )))
+}
+
+async fn order_reminded(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::reminded(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct StatementBody {
+    organizer_id: u64,
+    content_base64: String,
+}
+
+async fn statement_import(State(app): Shared, s: Signed, Json(b): Json<StatementBody>) -> Answer {
+    use base64::Engine;
+    let file = base64::engine::general_purpose::STANDARD
+        .decode(&b.content_base64)
+        .map_err(|_| {
+            Error::Invalid("Die Datei ist nicht angekommen. Bitte wählen Sie sie noch einmal.")
+        })?;
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::import(&app.db, key, &s.actor, b.organizer_id, &file).await?
+    )))
+}
+
+async fn transaction_assign(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<payments::Target>,
+) -> Answer {
+    payments::assign(&app.db, &app.config.data_key, &s.actor, id, &b).await?;
+    ok()
+}
+
+async fn transaction_unassign(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::unassign(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn transaction_dismiss(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::set_aside(&app.db, &s.actor, id, true).await?;
+    ok()
+}
+
+async fn transaction_restore(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::set_aside(&app.db, &s.actor, id, false).await?;
+    ok()
+}
+
+fn file(kind: &'static str, name: &str, content: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        content,
+    )
+        .into_response()
+}
+
+async fn invoice_list(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        invoices::list(&app.db, key, &s.actor, q.organizer).await?
+    )))
+}
+
+async fn invoice_download(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Result<Response> {
+    let (name, pdf) = invoices::download(&app.db, &app.config.data_key, &s.actor, id).await?;
+    Ok(file("application/pdf", &name, pdf))
+}
+
+async fn invoice_csv(
+    State(app): Shared,
+    s: Signed,
+    Query(q): Query<OfOrganizer>,
+) -> Result<Response> {
+    let csv = invoices::export_csv(&app.db, &app.config.data_key, &s.actor, q.organizer).await?;
+    Ok(file(
+        "text/csv; charset=utf-8",
+        "Rechnungen.csv",
+        csv.into_bytes(),
+    ))
+}
+
+async fn invoice_list_pdf(
+    State(app): Shared,
+    s: Signed,
+    Query(q): Query<OfOrganizer>,
+) -> Result<Response> {
+    let pdf = invoices::export_pdf(&app.db, &app.config.data_key, &s.actor, q.organizer).await?;
+    Ok(file("application/pdf", "Rechnungen.pdf", pdf))
+}
+
 async fn tokens(State(app): Shared, s: Signed) -> Answer {
     Ok(Json(json!(
         accounts::tokens(&app.db, s.actor.user_id).await?
     )))
 }
 
-async fn token_create(State(app): Shared, s: Signed, Json(b): Json<Name>) -> Result<Response> {
-    let (id, token) = accounts::create_token(&app.db, s.actor.user_id, &b.name).await?;
+#[derive(Deserialize)]
+struct NewToken {
+    name: String,
+    #[serde(default)]
+    password: String,
+}
+
+async fn token_create(State(app): Shared, s: Signed, Json(b): Json<NewToken>) -> Result<Response> {
+    let (id, token) =
+        accounts::create_token(&app.db, s.actor.user_id, &b.name, &b.password).await?;
     Ok((StatusCode::CREATED, Json(json!({"id": id, "token": token}))).into_response())
 }
 
@@ -719,13 +863,130 @@ async fn assistant(
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or(Error::NotSignedIn)?;
-    let actor = accounts::actor(&app.db, auth::token_user(&app.db, token.trim()).await?).await?;
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let user_id = match token {
+        Some(token) => auth::token_user(&app.db, token.trim()).await,
+        None => Err(Error::NotSignedIn),
+    };
+    let user_id = match user_id {
+        // Tells a client without a key where to start with OAuth (RFC 9728).
+        Err(Error::NotSignedIn) => {
+            let mut hint = format!(
+                "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+                app.config.public_url
+            );
+            if token.is_some() {
+                hint.push_str(", error=\"invalid_token\"");
+            }
+            return Ok(([(header::WWW_AUTHENTICATE, hint)], Error::NotSignedIn).into_response());
+        }
+        other => other?,
+    };
+    let actor = accounts::actor(&app.db, user_id).await?;
     Ok(match mcp::handle(&app, &actor, &message).await {
         Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     })
+}
+
+async fn resource_metadata(State(app): Shared) -> Json<Value> {
+    Json(oauth::resource_metadata(&app.config.public_url))
+}
+
+async fn server_metadata(State(app): Shared) -> Json<Value> {
+    Json(oauth::server_metadata(&app.config.public_url))
+}
+
+impl IntoResponse for oauth::Failure {
+    fn into_response(self) -> Response {
+        match self {
+            oauth::Failure::Protocol(code) => {
+                (StatusCode::BAD_REQUEST, Json(json!({"error": code}))).into_response()
+            }
+            oauth::Failure::Service(e) => e.into_response(),
+        }
+    }
+}
+
+async fn oauth_register(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<oauth::Registration>,
+) -> std::result::Result<Response, oauth::Failure> {
+    // Nobody is signed in here, so it counts against the address like a password attempt.
+    brake::attempt(&app.db, &client_ip(&app, peer, &headers), "oauth-register").await?;
+    let client = oauth::register(&app.db, body).await?;
+    Ok((StatusCode::CREATED, Json(client)).into_response())
+}
+
+/// Where the browser arrives from the assistant: on to the consent page of the interface, or back with an error.
+async fn oauth_authorize(
+    State(app): Shared,
+    uri: Uri,
+    Query(request): Query<oauth::AuthorizeRequest>,
+) -> Result<Redirect> {
+    let public = &app.config.public_url;
+    let page = format!("{public}/#/authorize?{}", uri.query().unwrap_or_default());
+    match oauth::check(&app.db, public, &request).await {
+        Ok(oauth::Checked {
+            refused: Some(error),
+            ..
+        }) => Ok(Redirect::to(&oauth::back(
+            public,
+            &request,
+            ("error", error),
+        )?)),
+        // An unknown client is explained on the page; nothing is sent to its address.
+        Ok(_) | Err(Error::Invalid(_)) => Ok(Redirect::to(&page)),
+        Err(e) => Err(e),
+    }
+}
+
+async fn oauth_token(
+    State(app): Shared,
+    Form(body): Form<oauth::TokenRequest>,
+) -> std::result::Result<Json<Value>, oauth::Failure> {
+    Ok(Json(
+        oauth::token(&app.db, &app.config.public_url, body).await?,
+    ))
+}
+
+async fn oauth_request(
+    State(app): Shared,
+    _: Signed,
+    Query(request): Query<oauth::AuthorizeRequest>,
+) -> Answer {
+    // Nothing to try again for an unknown client: the page tells "not there" from a failed load.
+    let checked = match oauth::check(&app.db, &app.config.public_url, &request).await {
+        Err(Error::Invalid(_)) => Err(Error::NotFound),
+        other => other,
+    }?;
+    let back = oauth::back(&app.config.public_url, &request, ("error", "access_denied"))?;
+    let host = url::Url::parse(&back)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string));
+    Ok(Json(
+        json!({"client_name": checked.client_name, "host": host}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Consent {
+    request: oauth::AuthorizeRequest,
+    allow: bool,
+}
+
+async fn oauth_consent(State(app): Shared, s: Signed, Json(b): Json<Consent>) -> Answer {
+    let redirect = oauth::consent(
+        &app.db,
+        &app.config.public_url,
+        s.actor.user_id,
+        &b.request,
+        b.allow,
+    )
+    .await?;
+    Ok(Json(json!({ "redirect": redirect })))
 }
 
 /// Embedded interface. Routes live in the fragment, so only files are looked up here.
@@ -781,8 +1042,25 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/ready", get(ready))
         .route(
             "/mcp",
-            post(assistant).layer(DefaultBodyLimit::max(FONT_BODY)),
+            post(assistant).layer(DefaultBodyLimit::max(FONT_BODY.max(LARGE))),
         )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(server_metadata),
+        )
+        .route("/oauth/register", post(oauth_register))
+        .route("/oauth/authorize", get(oauth_authorize))
+        .route("/oauth/token", post(oauth_token))
+        .route("/api/oauth/request", get(oauth_request))
+        .route("/api/oauth/consent", post(oauth_consent))
         .route("/api/meta", get(meta))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -841,6 +1119,28 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/events", get(event_list).post(event_create))
         .route("/api/events/{id}", get(event_read).put(event_update))
         .route("/api/events/{id}/publish", post(event_publish))
+        .route("/api/payments", get(payment_overview))
+        .route("/api/orders/{id}/paid", post(order_paid))
+        .route("/api/orders/{id}/unpaid", post(order_unpaid))
+        .route("/api/orders/{id}/cancel", post(order_cancel))
+        .route("/api/orders/{id}/refunded", post(order_refunded))
+        .route("/api/orders/{id}/reminder", get(order_reminder))
+        .route("/api/orders/{id}/reminded", post(order_reminded))
+        .route(
+            "/api/statements",
+            post(statement_import).layer(DefaultBodyLimit::max(LARGE)),
+        )
+        .route("/api/transactions/{id}/assign", post(transaction_assign))
+        .route(
+            "/api/transactions/{id}/unassign",
+            post(transaction_unassign),
+        )
+        .route("/api/transactions/{id}/dismiss", post(transaction_dismiss))
+        .route("/api/transactions/{id}/restore", post(transaction_restore))
+        .route("/api/invoices", get(invoice_list))
+        .route("/api/invoices/{id}/pdf", get(invoice_download))
+        .route("/api/invoices/export.csv", get(invoice_csv))
+        .route("/api/invoices/export.pdf", get(invoice_list_pdf))
         .route("/api/users", get(users).post(user_create))
         .route("/api/users/{id}", put(user_update).delete(user_delete))
         .route("/api/users/{id}/password-link", post(user_link))

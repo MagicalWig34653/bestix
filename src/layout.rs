@@ -71,7 +71,25 @@ pub struct Type<'a> {
 }
 
 pub fn covers(font: &[u8], text: &str) -> bool {
-    FontRef::new(font).is_ok_and(|f| text.chars().all(|c| f.charmap().map(c).is_some()))
+    FontRef::new(font).is_ok_and(|f| {
+        text.chars()
+            .all(|c| f.charmap().map(c).is_some_and(|g| g.to_u32() != 0))
+    })
+}
+
+/// The text with only what the font can draw, because PDF/A allows no missing glyphs. Anything else becomes a box;
+/// the XML inside an invoice keeps the original.
+pub(crate) fn printable(text: &str, font: &FontRef) -> String {
+    let glyphs = font.charmap();
+    text.chars()
+        // Only choose the look of the character before them.
+        .filter(|c| !matches!(c, '\u{fe00}'..='\u{fe0f}'))
+        .map(|c| match c {
+            c if c.is_whitespace() => ' ',
+            c if glyphs.map(c).is_some_and(|g| g.to_u32() != 0) => c,
+            _ => '□',
+        })
+        .collect()
 }
 
 impl Type<'_> {
@@ -88,14 +106,10 @@ impl Type<'_> {
         } else {
             ("regular", REGULAR)
         };
-        let known = FontRef::new(data).ok();
-        let text = text
-            .chars()
-            .map(|c| match &known {
-                Some(f) if f.charmap().map(c).is_none() => '?',
-                _ => c,
-            })
-            .collect();
+        let text = match FontRef::new(data) {
+            Ok(font) => printable(text, &font),
+            Err(_) => text.to_string(),
+        };
         (name, data, text)
     }
 
@@ -210,4 +224,26 @@ pub fn code(x: f32, y: f32, size: f32, data: &str) -> Option<Item> {
         })
         .collect();
     Some(Item::Code { x, y, size, rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_characters_become_a_box_and_the_rest_stays() {
+        let font = FontRef::new(REGULAR).unwrap();
+        for (text, printed) in [
+            ("Sommerfest 🎉", "Sommerfest □"),
+            ("Karte ❤️", "Karte □"),
+            ("王小明", "□□□"),
+            ("Robin\nBeispiel", "Robin Beispiel"),
+            (
+                "Łukasz Ñandú, Ελλάδα, Київ – 5 €",
+                "Łukasz Ñandú, Ελλάδα, Київ – 5 €",
+            ),
+        ] {
+            assert_eq!(printable(text, &font), printed);
+        }
+    }
 }

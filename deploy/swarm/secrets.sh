@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Gemeinsame Helfer für Geheimnisse und die Vollständigkeitsprüfung (setup.sh, settings.sh, update.sh). Mit `.` einbinden.
-# Vorlage für alle Projekte mit Deploy-Branch (Karte 7F49288E): Geheimnisse werden direkt eingegeben (verdeckt oder per stdin),
+# Vorlage für alle Projekte mit Deploy-Branch: Geheimnisse werden direkt eingegeben (verdeckt oder per stdin),
 # das Skript legt das Swarm-Secret selbst an; eine Änderung legt ein neues Secret mit versioniertem Namen an (name_v2, name_v3 ...),
 # das alte wird erst nach erfolgreichem Rollout entfernt (sec_retire_run). Werte stehen nie in Argumenten, Dateien oder Ausgaben.
 
 _sec_say() { if declare -F say >/dev/null 2>&1; then say "$*"; else printf '%s\n' "$*"; fi; }
 
-# Standard-Env-Datei (Lino 3.12.: .env im Wurzelordner). Eine alte deploy/swarm/stack.env wird weiter gelesen, solange es keine
+# Standard-Env-Datei (.env im Wurzelordner). Eine alte deploy/swarm/stack.env wird weiter gelesen, solange es keine
 # .env gibt; env_default_note sagt dann, wie sie umzieht. Ausgabe: der Pfad.
 env_default_file() { # WURZEL
   if [ ! -f "$1/.env" ] && [ -f "$1/deploy/swarm/stack.env" ]; then printf '%s' "$1/deploy/swarm/stack.env"; else printf '%s' "$1/.env"; fi

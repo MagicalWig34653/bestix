@@ -13,9 +13,9 @@ ACCEPT='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribu
 registry_token() {
   curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:${REPO}:pull" | sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
-# Digest of a tag (empty when the tag does not exist).
+# Digest of a tag; fails with curl's message when the tag cannot be asked for.
 digest_of() {
-  curl -fsSI -H "Authorization: Bearer $TOKEN" -H "Accept: $ACCEPT" "https://ghcr.io/v2/${REPO}/manifests/$1" 2>/dev/null \
+  curl -fsSI -H "Authorization: Bearer $TOKEN" -H "Accept: $ACCEPT" "https://ghcr.io/v2/${REPO}/manifests/$1" \
     | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:" {print $2}'
 }
 # Config JSON of the image of a tag (with its labels; for a multi-arch index the first amd64/arm64 image); fails when it cannot be read.
@@ -41,29 +41,39 @@ revision_of() {
   revision_in_config "$config"
 }
 
-# Sets TAG to the newest sha-<commit> tag (the one whose digest equals FOLLOW_TAG, default edge).
-# Needs IMAGE_BASE/REPO and curl; prints progress through say.
+# Sets TAG to the newest published state: the image workflow moves `latest` on every build of main and pushes the
+# same manifest as sha-<commit>. Needs IMAGE_BASE/REPO and curl; prints progress through say, dies with the reason.
 find_newest_sha_tag() {
-  local FOLLOW_TAG="${FOLLOW_TAG:-edge}" candidate
+  local candidate hint="Netz prüfen oder den Stand mit --tag angeben (z. B. --tag sha-1a2b3c4)."
   TAG=""
   say "Registry: ghcr.io, repository ${REPO}"
-  TOKEN="$(registry_token)"; [ -n "$TOKEN" ] || die "could not get a registry token (is the package public?)"
-  FOLLOW_DIGEST="$(digest_of "$FOLLOW_TAG")"; [ -n "$FOLLOW_DIGEST" ] || die "tag '${FOLLOW_TAG}' not found on ghcr.io"
-  say "${FOLLOW_TAG} = ${FOLLOW_DIGEST}"
-  REVISION="$(revision_of "$FOLLOW_TAG" || true)"
+  TOKEN="$(registry_token)" || die "ghcr.io gibt keinen Zugriff auf ${REPO} (Grund in der Meldung darüber). ${hint}"
+  [ -n "$TOKEN" ] || die "ghcr.io gibt keinen Zugriff auf ${REPO} (Paket nicht öffentlich?). ${hint}"
+  LATEST_DIGEST="$(digest_of latest)" || die "Der neueste Stand (latest) ließ sich nicht abfragen (Grund in der Meldung darüber). ${hint}"
+  [ -n "$LATEST_DIGEST" ] || die "ghcr.io nennt für latest keine Prüfsumme. ${hint}"
+  REVISION="$(revision_of latest || true)"
   if [ -n "$REVISION" ]; then
     candidate="sha-${REVISION:0:7}"
-    if [ "$(digest_of "$candidate")" = "$FOLLOW_DIGEST" ]; then TAG="$candidate"; say "${FOLLOW_TAG} was built from commit ${REVISION:0:7} -> ${candidate} (verified)"; fi
+    if [ "$(digest_of "$candidate" 2>/dev/null)" = "$LATEST_DIGEST" ]; then TAG="$candidate"; say "Neuester Stand: ${candidate}"; fi
   fi
   if [ -z "$TAG" ]; then
-    say "Label lookup did not give a verified tag, comparing all sha- tags (slow with many images) ..."
+    say "Stand nicht direkt erkennbar, alle sha-Tags werden verglichen (das dauert) ..."
     TAGS="$(curl -fsS -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/${REPO}/tags/list?n=1000" | grep -o '"sha-[0-9a-f]*"' | tr -d '"' || true)"
-    [ -n "$TAGS" ] || die "no sha- tags found"
     for candidate in $TAGS; do
-      if [ "$(digest_of "$candidate")" = "$FOLLOW_DIGEST" ]; then TAG="$candidate"; say "  ${candidate} matches ${FOLLOW_TAG}"; break; fi
+      if [ "$(digest_of "$candidate" 2>/dev/null)" = "$LATEST_DIGEST" ]; then TAG="$candidate"; say "Neuester Stand: ${candidate}"; break; fi
     done
   fi
-  [ -n "$TAG" ] || die "no sha- tag matches ${FOLLOW_TAG} (${FOLLOW_DIGEST}); pass --tag explicitly"
+  [ -n "$TAG" ] || die "Kein sha-Tag passt zu latest. ${hint}"
+}
+
+# sha-<commit> of the image the service's container on this node was built from; empty when no replica runs here.
+running_backend_revision() {
+  local id rev
+  id="$(docker ps -q --filter "label=com.docker.swarm.service.name=$1" 2>/dev/null | head -n 1)" || return 0
+  [ -n "$id" ] || return 0
+  id="$(docker inspect --format '{{.Image}}' "$id" 2>/dev/null)" || return 0
+  rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$id" 2>/dev/null)" || return 0
+  if [[ "$rev" =~ ^[0-9a-f]{7,40}$ ]]; then printf 'sha-%s' "${rev:0:7}"; fi
 }
 
 # Tag of the image a service runs now (digest and repository cut off); empty when the service does not exist.

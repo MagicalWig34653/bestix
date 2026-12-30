@@ -21,7 +21,7 @@ pub const DESIGN_MANAGE: &str = "design.manage";
 
 /// All rights with their label for people.
 pub const RIGHTS: &[(&str, &str)] = &[
-    (USERS_MANAGE, "Personen und Gruppen verwalten"),
+    (USERS_MANAGE, "Team und Gruppen verwalten"),
     (SETTINGS_MANAGE, "Einstellungen ändern"),
     (EVENTS_VIEW, "Veranstaltungen ansehen"),
     (EVENTS_MANAGE, "Veranstaltungen und Karten verwalten"),
@@ -47,13 +47,13 @@ pub const ORGANIZER_RIGHTS: &[&str] = &[
     DESIGN_MANAGE,
 ];
 
-const NO_RIGHT: &str = "Dafür fehlt Ihnen das Recht. Wer Personen verwaltet, kann es vergeben.";
+const NO_RIGHT: &str = "Dafür fehlt Ihnen das Recht. Wer das Team verwaltet, kann es vergeben.";
 
 const TOO_MUCH: &str = "Dafür brauchen Sie selbst mindestens dieselben Rechte.";
 const OWN_RIGHT: &str =
-    "Das geht nicht: Sie würden sich selbst das Recht nehmen, Personen zu verwalten.";
+    "Das geht nicht: Sie würden sich selbst das Recht nehmen, das Team zu verwalten.";
 const LAST_MANAGER: &str =
-    "Das geht nicht: Mindestens eine aktive Person muss Personen verwalten können.";
+    "Das geht nicht: Mindestens eine aktive Person muss das Team verwalten können.";
 
 /// The person on whose behalf something happens.
 #[derive(Debug, Clone)]
@@ -164,6 +164,8 @@ pub struct Token {
     pub name: String,
     pub created_at: String,
     pub last_used_at: Option<String>,
+    /// Connected with OAuth, not an access key that was copied by hand.
+    pub connection: bool,
 }
 
 pub async fn rights_of(db: &MySqlPool, user_id: u64) -> Result<BTreeSet<String>> {
@@ -601,7 +603,7 @@ pub async fn link_owner(db: &MySqlPool, token: &str) -> Result<(u64, String)> {
     Ok((row.try_get(0)?, row.try_get(1)?))
 }
 
-/// Sets the password through a link (once) and ends all sessions of the person.
+/// Sets the password through a link (once) and ends every other way in: sessions, passkeys and access tokens.
 pub async fn use_link(db: &MySqlPool, token: &str, password: &str) -> Result<()> {
     let (id, _) = link_owner(db, token).await?;
     let hash = auth::hash_password(password).await?;
@@ -625,10 +627,13 @@ pub async fn use_link(db: &MySqlPool, token: &str, password: &str) -> Result<()>
         .execute(&mut *tx)
         .await?;
     // Whoever recovers the account starts clean.
-    sqlx::query("DELETE FROM passkeys WHERE user_id = ?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    for sql in [
+        "DELETE FROM passkeys WHERE user_id = ?",
+        "DELETE FROM api_tokens WHERE user_id = ?",
+        "DELETE FROM oauth_codes WHERE user_id = ?",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -815,8 +820,10 @@ pub async fn delete_group(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> 
 
 /// Own access tokens; the secret is only returned by `create_token`.
 pub async fn tokens(db: &MySqlPool, user_id: u64) -> Result<Vec<Token>> {
+    crate::oauth::purge(db).await?;
     let rows = sqlx::query(
-        "SELECT id, name, DATE_FORMAT(created_at, '%Y-%m-%dT%TZ'), DATE_FORMAT(last_used_at, '%Y-%m-%dT%TZ') \
+        "SELECT id, name, DATE_FORMAT(created_at, '%Y-%m-%dT%TZ'), DATE_FORMAT(last_used_at, '%Y-%m-%dT%TZ'), \
+         EXISTS (SELECT 1 FROM oauth_grants g WHERE g.token_id = api_tokens.id) \
          FROM api_tokens WHERE user_id = ? ORDER BY id",
     )
     .bind(user_id)
@@ -829,18 +836,27 @@ pub async fn tokens(db: &MySqlPool, user_id: u64) -> Result<Vec<Token>> {
                 name: r.try_get(1)?,
                 created_at: r.try_get(2)?,
                 last_used_at: r.try_get(3)?,
+                connection: r.try_get::<i64, _>(4)? != 0,
             })
         })
         .collect()
 }
 
-pub async fn create_token(db: &MySqlPool, user_id: u64, name: &str) -> Result<(u64, String)> {
+/// A new access token; needs the person's own password.
+pub async fn create_token(
+    db: &MySqlPool,
+    user_id: u64,
+    name: &str,
+    password: &str,
+) -> Result<(u64, String)> {
+    let name = clean_name(name, 64)?;
+    check_password(db, user_id, password).await?;
     let token = format!("bx_{}", secret());
     let done = sqlx::query(
         "INSERT INTO api_tokens (user_id, name, token_hash, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP())",
     )
     .bind(user_id)
-    .bind(clean_name(name, 64)?)
+    .bind(name)
     .bind(digest(&token))
     .execute(db)
     .await?;

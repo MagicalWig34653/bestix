@@ -203,10 +203,11 @@ p="$(problems)"; [ -z "$p" ] || die "$p"
 # ---------------------------------------------------------------- image tag
 IMAGE_BASE="$(stack_image_base)"; REPO="${IMAGE_BASE#ghcr.io/}"
 if [ -z "$BESTIX_IMAGE_TAG" ]; then
-  BESTIX_IMAGE_TAG=latest
-  if [ "$DRY" = 0 ] && command -v curl >/dev/null 2>&1; then
-    found="$( (find_newest_sha_tag >/dev/null 2>&1; printf '%s' "$TAG") || true)"
-    [ -z "$found" ] || BESTIX_IMAGE_TAG="$found"
+  # A fixed state, never `latest`: only then is it known later what ran before an update.
+  if [ "$DRY" = 1 ]; then BESTIX_IMAGE_TAG=latest
+  else
+    command -v curl >/dev/null 2>&1 || die "curl wird benötigt, um den neuesten Stand zu finden (oder --tag angeben)"
+    find_newest_sha_tag; BESTIX_IMAGE_TAG="$TAG"
   fi
 fi
 [[ "$BESTIX_IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || die "Ungültiger Image-Tag: $BESTIX_IMAGE_TAG"

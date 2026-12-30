@@ -56,6 +56,9 @@
   {:else if email}
     <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
       <p class="m-0 break-words">Für <strong>{email}</strong></p>
+      <p class="m-0 text-sm text-muted-foreground">
+        Falls Sie schon Passkeys oder verbundene Assistenten haben: Sie gelten danach nicht mehr.
+      </p>
       <input type="email" autocomplete="username" value={email} class="hidden" readonly />
       <Field id="new-password" label="Neues Passwort" type="password" autocomplete="new-password" help="Mindestens 10 Zeichen." bind:value={password} />
       <Field id="repeat-password" label="Noch einmal" type="password" autocomplete="new-password" bind:value={repeat} />

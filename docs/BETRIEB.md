@@ -72,7 +72,14 @@ Name, steht in der Oberfläche unter „Einstellungen“.
 
 ## Reverse-Proxy
 Beispiel für nginx: [`deploy/proxy/nginx.conf.example`](../deploy/proxy/nginx.conf.example) (TLS, Weiterleitung auf
-`127.0.0.1:8080`, Bremse für Anmeldungen).
+`127.0.0.1:8080`, Bremse für Anmeldungen). Es gilt auch für den Swarm: Läuft der Proxy auf einem anderen Rechner,
+im `upstream` die Adresse eines Knotens statt `127.0.0.1` eintragen.
+
+## Assistenten (MCP)
+Ein KI-Assistent verbindet sich mit `<öffentliche Adresse>/mcp`, entweder mit Anmeldung (OAuth: er öffnet die
+Verwaltung, die Person wählt „Erlauben“) oder mit einem Schlüssel von der Seite „Assistent“. Für die Anmeldung muss
+`BESTIX_PUBLIC_URL` genau die Adresse sein, unter der der Assistent den Dienst erreicht, mit https. Der Proxy
+reicht dafür auch `/.well-known/` und `/oauth/` an Bestix weiter (im Beispiel schon so).
 
 ## Eigene Domain für den Shop
 Jeder Veranstalter kann seinen Shop unter einer eigenen Domain zeigen:
@@ -105,7 +112,7 @@ erzeugten Datenschlüssel zeigt es **einmal**: sofort getrennt von den Sicherung
 |---|---|
 | Neue Betriebsskripte holen (vor einem Update) | `git pull` |
 | Neuen Stand ausrollen | `deploy/swarm/update.sh` (bestimmter Stand: `--tag sha-<Commit>`) |
-| Zurück zum vorherigen Stand | `deploy/swarm/update.sh --tag <vorheriger Tag>` |
+| Zurück zum vorherigen Stand | `deploy/swarm/update.sh --rollback` (die Datenbank bleibt; der Stand davor steht als `BESTIX_PREVIOUS_TAG` in `.env`) |
 | Einstellungen ändern | `deploy/swarm/settings.sh` (danach „Anwenden“) |
 | Datenbank-Passwort wechseln | zuerst in MariaDB, dann `deploy/swarm/settings.sh --secret DB_PASSWORD` und `update.sh --force` |
 | Person anlegen oder neuer Passwort-Link | `deploy/swarm/admin.sh create …` / `link --email …` (auf einem Knoten mit laufender App) |

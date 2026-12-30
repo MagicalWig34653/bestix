@@ -32,7 +32,12 @@
   const change = (t: ShopTicket, by: number) => (cart.quantities[t.id] = Math.max(0, (cart.quantities[t.id] ?? 0) + by));
   const total = (event: ShopEvent) => selected(event).reduce((sum, t) => sum + t.price_cents * t.quantity, 0);
   const soldOut = (event: ShopEvent) => event.ticket_types.every((t) => t.remaining === 0);
+
+  let screen = $state(0);
+  let barHeight = $state(0);
 </script>
+
+<svelte:window bind:innerHeight={screen} />
 
 <Load {load}>
   {#snippet shape()}
@@ -130,14 +135,16 @@
       {/if}
     </div>
     {#if event.open && !soldOut(event)}
-      <div class="glass fixed inset-x-3 bottom-3 z-30 mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-3xl py-3 pr-3 pl-5 mb-[env(safe-area-inset-bottom)]">
-        <div class="min-w-0">
-          <p class="print m-0 text-xl">{count() ? formatPrice(total(event)) : 'Noch nichts gewählt'}</p>
+      <!-- With large text the bar is too tall to stay on the screen; then it ends the page. -->
+      <div data-order-bar bind:clientHeight={barHeight}
+        class="glass z-30 mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-3xl py-3 pr-3 pl-5 {barHeight > screen / 4 ? 'relative -mx-1 mt-4' : 'fixed inset-x-3 bottom-3 mb-[env(safe-area-inset-bottom)]'}">
+        <div class="min-w-0 flex-1 basis-40">
+          <p class="print m-0 text-xl leading-tight">{count() ? formatPrice(total(event)) : 'Noch nichts gewählt'}</p>
           <p class="m-0 text-sm text-muted-foreground break-words">
             {count() ? selected(event).map((t) => `${t.quantity} × ${t.name}`).join(', ') : 'Wählen Sie Ihre Karten.'}
           </p>
         </div>
-        <Button class="min-h-12 shrink-0 rounded-full px-7" disabled={count() === 0} onclick={() => (location.hash = `${base}/event/${id}/checkout`)}>Weiter</Button>
+        <Button class="min-h-12 shrink-0 px-7" disabled={count() === 0} onclick={() => (location.hash = `${base}/event/${id}/checkout`)}>Weiter</Button>
       </div>
     {/if}
   {/snippet}

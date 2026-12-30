@@ -1,7 +1,7 @@
 //! Invoices: numbered without gaps per organizer, written once, never changed. A cancellation is its own
 //! invoice with the negated amount. The printed content is stored encrypted.
 
-use crate::accounts::Actor;
+use crate::accounts::{Actor, ORDERS_VIEW, PAYMENTS_MANAGE};
 use crate::crypto::DataKey;
 use crate::documents;
 use crate::error::{Error, Result};
@@ -252,6 +252,223 @@ pub(crate) async fn read(
             })
         })
         .collect()
+}
+
+// ---- The list for the administration and its export --------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct Entry {
+    pub id: u64,
+    pub order_id: u64,
+    pub number: String,
+    pub kind: String,
+    pub total_cents: i64,
+    /// Number of the invoice a cancellation takes back.
+    pub cancels: Option<String>,
+    pub issued_at: String,
+    pub buyer_name: String,
+    pub event: String,
+    pub order_status: String,
+    #[serde(skip)]
+    pub data: Vec<u8>,
+}
+
+/// The invoices of an organizer the actor holds `right` for, newest first.
+async fn entries(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    organizer: u64,
+    right: &str,
+) -> Result<Vec<Entry>> {
+    if !actor.rights_within(organizer).contains(&right) {
+        actor.require_in(organizer, None, right)?;
+    }
+    let rows = sqlx::query(
+        "SELECT i.id, i.order_id, i.number, i.kind, i.total_cents, c.number, \
+         DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), o.buyer_name, e.name, o.status, o.event_id, i.data \
+         FROM invoices i JOIN orders o ON o.id = i.order_id JOIN events e ON e.id = o.event_id \
+         LEFT JOIN invoices c ON c.id = i.cancels_id WHERE i.organizer_id = ? ORDER BY i.id DESC",
+    )
+    .bind(organizer)
+    .fetch_all(db)
+    .await?;
+    let mut out = Vec::new();
+    for r in rows {
+        if !actor.may(organizer, Some(r.try_get(10)?), right) {
+            continue;
+        }
+        out.push(Entry {
+            id: r.try_get(0)?,
+            order_id: r.try_get(1)?,
+            number: r.try_get(2)?,
+            kind: r.try_get(3)?,
+            total_cents: r.try_get(4)?,
+            cancels: r.try_get(5)?,
+            issued_at: r.try_get(6)?,
+            buyer_name: key.decrypt(organizer, "buyer_name", &r.try_get::<Vec<u8>, _>(7)?)?,
+            event: r.try_get(8)?,
+            order_status: r.try_get(9)?,
+            data: r.try_get(11)?,
+        });
+    }
+    Ok(out)
+}
+
+pub async fn list(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    organizer: u64,
+) -> Result<Vec<Entry>> {
+    entries(db, key, actor, organizer, ORDERS_VIEW).await
+}
+
+/// One invoice as a PDF with its electronic data: (file name, content).
+pub async fn download(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    id: u64,
+) -> Result<(String, Vec<u8>)> {
+    let (order, number): (u64, String) =
+        sqlx::query_as("SELECT order_id, number FROM invoices WHERE id = ?")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or(Error::NotFound)?;
+    let invoice = of_order(db, key, actor, order)
+        .await?
+        .into_iter()
+        .find(|i| i.number == number)
+        .ok_or(Error::NotFound)?;
+    Ok((file_name(&number), crate::einvoice::pdf(&invoice)?))
+}
+
+pub fn file_name(number: &str) -> String {
+    let safe: String = number
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("Rechnung-{safe}.pdf")
+}
+
+/// A text cell for a spreadsheet: quoted, and never read as a formula.
+fn cell(text: &str) -> String {
+    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        "'"
+    } else {
+        ""
+    };
+    format!("\"{guard}{}\"", text.replace('"', "\"\""))
+}
+
+/// "-258,00"
+fn amount(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    format!("{sign}{},{:02}", cents / 100, cents % 100)
+}
+
+/// "22.12.2026" of a stored timestamp.
+fn day(issued_at: &str) -> String {
+    let part = |from, to| issued_at.get(from..to).unwrap_or_default();
+    format!("{}.{}.{}", part(8, 10), part(5, 7), part(0, 4))
+}
+
+fn kind_name(kind: &str) -> &'static str {
+    if kind == "cancellation" {
+        "Stornorechnung"
+    } else {
+        "Rechnung"
+    }
+}
+
+/// All invoices as a CSV file for spreadsheets and bookkeeping (semicolons, decimal comma, UTF-8 with mark).
+pub async fn export_csv(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    organizer: u64,
+) -> Result<String> {
+    let mut out = String::from(
+        "\u{feff}\"Rechnungsnummer\";\"Art\";\"Datum\";\"Käufer\";\"Veranstaltung\";\"Netto\";\"Umsatzsteuer\";\
+         \"Rundung\";\"Brutto\";\"Storniert Rechnung\";\"Bestellung\"\r\n",
+    );
+    for e in entries(db, key, actor, organizer, PAYMENTS_MANAGE)
+        .await?
+        .into_iter()
+        .rev()
+    {
+        let data = key.decrypt(organizer, FIELD, &e.data)?;
+        let invoice = Invoice {
+            number: e.number,
+            kind: e.kind,
+            total_cents: e.total_cents,
+            cancels: e.cancels,
+            issued_at: e.issued_at,
+            // The list only needs the sums.
+            design: None,
+            details: serde_json::from_str(&data)
+                .map_err(|_| Error::Invalid("Die Rechnung ließ sich nicht lesen."))?,
+        };
+        let (net, tax, rounding) = crate::einvoice::sums(&invoice);
+        let status = match e.order_status.as_str() {
+            "paid" => "bezahlt",
+            "reserved" => "offen",
+            "expired" => "abgelaufen",
+            _ => "storniert",
+        };
+        let row = [
+            cell(&invoice.number),
+            cell(kind_name(&invoice.kind)),
+            day(&invoice.issued_at),
+            cell(&e.buyer_name),
+            cell(&e.event),
+            amount(net),
+            amount(tax),
+            amount(rounding),
+            amount(invoice.total_cents),
+            cell(invoice.cancels.as_deref().unwrap_or_default()),
+            cell(status),
+        ];
+        out.push_str(&row.join(";"));
+        out.push_str("\r\n");
+    }
+    Ok(out)
+}
+
+/// The same list as a PDF to file or print.
+pub async fn export_pdf(
+    db: &MySqlPool,
+    key: &DataKey,
+    actor: &Actor,
+    organizer: u64,
+) -> Result<Vec<u8>> {
+    let entries = entries(db, key, actor, organizer, PAYMENTS_MANAGE).await?;
+    let name: String = sqlx::query_scalar("SELECT name FROM organizers WHERE id = ?")
+        .bind(organizer)
+        .fetch_one(db)
+        .await?;
+    let total: i64 = entries.iter().map(|e| e.total_cents).sum();
+    let rows: Vec<[String; 4]> = entries
+        .iter()
+        .rev()
+        .map(|e| {
+            [
+                e.number.clone(),
+                day(&e.issued_at),
+                e.buyer_name.clone(),
+                crate::payments::euro(e.total_cents),
+            ]
+        })
+        .collect();
+    crate::einvoice::table_pdf(
+        &format!("Rechnungen – {name}"),
+        ["Rechnung", "Datum", "Käufer", "Betrag"],
+        &rows,
+        &crate::payments::euro(total),
+    )
 }
 
 #[cfg(test)]

@@ -104,6 +104,8 @@ export interface Token {
   name: string;
   created_at: string;
   last_used_at: string | null;
+  /** Connected by signing in, not with a copied key. */
+  connection: boolean;
 }
 
 export interface Organizer {
@@ -177,3 +179,67 @@ export function eventTime(start: string, end: string): { day: string; hours: str
 
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 export const formatTime = (value: string) => dateTime.format(new Date(value));
+
+export interface OrderRow {
+  order_id: number;
+  number: string;
+  name: string;
+  event: string;
+  status: 'reserved' | 'paid' | 'cancelled' | 'expired';
+  total_cents: number;
+  received_cents: number;
+  due_cents: number;
+  reserved_until: string;
+  paid_at: string | null;
+  reminded_at: string | null;
+  manage: boolean;
+}
+export interface Suggestion {
+  order_id: number;
+  number: string;
+  name: string;
+  total_cents: number;
+  status: OrderRow['status'];
+}
+export interface Booking {
+  id: number;
+  booked_on: string;
+  amount_cents: number;
+  payer: string;
+  purpose: string;
+  kind: 'check' | 'unmatched';
+  reason: string;
+  suggestions: Suggestion[];
+}
+export interface Payments {
+  open: OrderRow[];
+  paid: OrderRow[];
+  refunds: OrderRow[];
+  review: Booking[];
+  dismissed: Booking[];
+  can_manage: boolean;
+  can_import: boolean;
+}
+export interface Imported {
+  matched: number;
+  review: number;
+  unmatched: number;
+  duplicates: number;
+  ignored: number;
+}
+export interface InvoiceEntry {
+  id: number;
+  number: string;
+  kind: 'invoice' | 'cancellation';
+  total_cents: number;
+  cancels: string | null;
+  issued_at: string;
+  buyer_name: string;
+  event: string;
+}
+
+const money = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+/** An amount of money; unlike `formatPrice`, nothing is "0,00 €". */
+export const formatMoney = (cents: number) => money.format(cents / 100);
+const shortDay = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Berlin' });
+export const formatDay = (value: string) => shortDay.format(new Date(value));

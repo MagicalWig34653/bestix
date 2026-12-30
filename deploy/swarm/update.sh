@@ -6,20 +6,20 @@
 # Deployment lock: checked before the confirmation (who holds it, since when, what to do; an orphaned lock can be released
 # after typing "freigeben", never with --yes) and taken after it; after the wait the script checks again whether the env
 # file changed, the tag is live already or (after UPDATE_RECHECK_AFTER seconds, default 60) a newer tag exists.
-# If swarm-deploy.sh fails, the env file is restored from its .bak copy.
+# If swarm-deploy.sh fails, the env file is restored from its .bak copy. The state that ran before is kept in the env
+# file as BESTIX_PREVIOUS_TAG; --rollback goes back to it (the database stays as it is).
 #
 # Usage: deploy/swarm/update.sh [options]
 #   --env-file FILE   stack variables (default: .env in the repository root)
 #   --tag TAG         use this tag (e.g. sha-6c074f7 or 0.1.0) instead of looking up the newest sha- tag
+#   --rollback        go back to the state that ran before the last update (BESTIX_PREVIOUS_TAG)
 #   --stack NAME      stack name (default: bestix)
 #   --dry-run         only show what would happen and what is new (no file change, no docker calls)
 #   --force           also redeploy when the tag did not change
 #   --yes             do not ask for confirmation
 #
-# How the newest tag is found: the Docker workflow pushes `edge` (newest main build) together with `sha-<commit>`
-# on every push to main, after green CI and a start smoke per architecture, plus `latest` (and semver tags for v* tags). The sha- tag whose digest equals `edge` is the newest
-# build. It is found in constant time via the image label org.opencontainers.image.revision (verified against the
-# digest of `edge`); comparing all tags is only a fallback. Needs curl and docker.
+# How the newest tag is found: every build of main is published as `latest` and `sha-<commit>`; the sha- tag with the
+# digest of `latest` is the newest one (found through the image's revision label). Needs curl and docker.
 # Back up the database first (scripts/backup-db.sh, docs/BETRIEB.md).
 set -euo pipefail
 
@@ -32,7 +32,7 @@ TAG=""
 DRY=0
 FORCE=0
 YES=0
-FOLLOW_TAG=edge
+ROLLBACK=0
 WAIT_SECONDS=600
 RECHECK_AFTER="${UPDATE_RECHECK_AFTER:-60}"
 
@@ -43,11 +43,12 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --env-file) need_value "$@"; ENV_FILE="$2"; shift 2 ;;
     --tag) need_value "$@"; TAG="$2"; shift 2 ;;
+    --rollback) ROLLBACK=1; shift ;;
     --stack) need_value "$@"; STACK="$2"; STACK_SET=1; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --force) FORCE=1; shift ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unbekannte Option: $1 (siehe --help)" >&2; exit 64 ;;
   esac
 done
@@ -94,7 +95,12 @@ CURRENT_IMAGE="${IMAGE_BASE}:${CURRENT_TAG}"
 
 step "Neuestes Image-Tag suchen"
 TAG_FROM_LOOKUP=0
-if [ -z "$TAG" ]; then
+if [ "$ROLLBACK" = 1 ]; then
+  [ -z "$TAG" ] || die "--rollback nimmt kein --tag"
+  TAG="$(sed -n 's/^BESTIX_PREVIOUS_TAG=//p' "$ENV_FILE" | tail -n 1 | tr -d "\"'")"
+  [ -n "$TAG" ] || die "kein vorheriger Stand bekannt (BESTIX_PREVIOUS_TAG fehlt in ${ENV_FILE}); mit --tag sha-<Commit> angeben"
+  say "Zurück zum vorherigen Stand: ${TAG}"
+elif [ -z "$TAG" ]; then
   find_newest_sha_tag; TAG_FROM_LOOKUP=1
 else
   say "Der Tag stammt aus --tag: ${TAG}"
@@ -177,8 +183,10 @@ show_whats_new() {
   print_changes "$list" "$running"
 }
 echo
-show_whats_new || echo "Was ist neu: keine Änderungsliste im Image ${NEW_IMAGE} (das Update geht trotzdem weiter)."
-echo
+if [ "$ROLLBACK" = 0 ]; then
+  show_whats_new || echo "Was ist neu: keine Änderungsliste im Image ${NEW_IMAGE} (das Update geht trotzdem weiter)."
+  echo
+fi
 
 if [ "$DRY" = 1 ]; then
   echo "Trockenlauf: würde BESTIX_IMAGE_TAG=${TAG} setzen, die Migration ausführen und danach ${STACK}_backend ausrollen."
@@ -218,12 +226,26 @@ if [ "$TAG_FROM_LOOKUP" = 1 ] && [ $(( $(date +%s) - ASKED_AT )) -ge "$RECHECK_A
 fi
 
 step "Neues Tag in ${ENV_FILE} schreiben"
+# What runs now is what a rollback returns to. An installation that still says `latest` is resolved from the running
+# container, because `latest` will name something else after this update.
+PREVIOUS="${LIVE_TAG:-$CURRENT_TAG}"
+if [ "$PREVIOUS" = latest ]; then PREVIOUS="$(running_backend_revision "${STACK}_backend")"; fi
 cp "$ENV_FILE" "${ENV_FILE}.bak"
 TAG_WRITTEN=1
 TMP="$(mktemp "${ENV_FILE}.XXXXXX")"
-awk -v tag="$TAG" 'BEGIN{done=0} /^BESTIX_IMAGE_TAG=/ {print "BESTIX_IMAGE_TAG=" tag; done=1; next} {print} END{if(!done) print "BESTIX_IMAGE_TAG=" tag}' "$ENV_FILE" > "$TMP"
-cat "$TMP" > "$ENV_FILE"; rm -f "$TMP"
+set_line() { # KEY VALUE
+  awk -v k="$1" -v v="$2" 'BEGIN{done=0} index($0,k"=")==1 {print k"="v; done=1; next} {print} END{if(!done) print k"="v}' "$ENV_FILE" > "$TMP"
+  cat "$TMP" > "$ENV_FILE"
+}
+set_line BESTIX_IMAGE_TAG "$TAG"
 say "BESTIX_IMAGE_TAG=${TAG} geschrieben (Sicherung: ${ENV_FILE}.bak)."
+if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$TAG" ]; then
+  set_line BESTIX_PREVIOUS_TAG "$PREVIOUS"
+  say "Vorheriger Stand: ${PREVIOUS} (zurück mit update.sh --rollback)."
+elif [ -z "$PREVIOUS" ]; then
+  say "Hinweis: Der bisherige Stand ließ sich nicht bestimmen; ein Rückweg braucht --tag sha-<Commit>."
+fi
+rm -f "$TMP"
 
 step "Migrieren und Rolling Update starten (scripts/swarm-deploy.sh)"
 # Only the env file counts for these values; anything exported in the caller's shell (e.g. for another app) must not leak in.
@@ -245,11 +267,12 @@ wait_for_rollout "$BACKEND" "$WAIT_SECONDS"
 sec_retire_run "$ENV_FILE" "$STACK"
 docker service ps "$BACKEND" --filter desired-state=running --format 'table {{.Name}}\t{{.Node}}\t{{.Image}}\t{{.CurrentState}}'
 
-BASE_URL="${PUBLIC_BASE_URL:-}"
-if [ -n "$BASE_URL" ]; then
-  if ready_out="$(curl -fsS "${BASE_URL%/}/health/ready" 2>&1)"; then say "GET ${BASE_URL%/}/health/ready -> $ready_out"
-  else say "Achtung: ${BASE_URL%/}/health/ready antwortet noch nicht (von diesem Rechner aus; Domain/DNS oder Proxy prüfen, die Replikate selbst sind oben als bereit gemeldet)."; fi
-else
-  say "PUBLIC_BASE_URL steht nicht in der Env-Datei; die Bereitschaftsprüfung entfällt."
-fi
+BASE_URL="${BESTIX_PUBLIC_URL%/}"
+ready_ok=0
+# `localhost` can resolve to ::1, where the Swarm ingress network accepts and never answers: IPv4 is tried as well.
+for family in "" -4; do
+  if ready_err="$(curl -fsS -m 10 ${family:+"$family"} -o /dev/null "${BASE_URL}/ready" 2>&1)"; then ready_ok=1; break; fi
+done
+if [ "$ready_ok" = 1 ]; then say "GET ${BASE_URL}/ready -> bereit"
+else say "Achtung: ${BASE_URL}/ready antwortet noch nicht (${ready_err}). Von diesem Rechner aus Domain/DNS oder Proxy prüfen; die Replikate selbst sind oben als bereit gemeldet."; fi
 say "Fertig nach $(elapsed)."
