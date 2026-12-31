@@ -29,8 +29,9 @@
       {#snippet children(report: Report)}
         {#if report.event}
           <section class="mb-5" aria-label="Zahlen zu {report.event.name}">
-            <h2 class="m-0 text-xl break-words">{report.event.name}</h2>
-            <p class="m-0 mb-3 text-muted-foreground">{remaining(report.event.days_left)}</p>
+            <h2 class="m-0 mb-3 text-xl break-words">{report.event.name}</h2>
+            <!-- Said by a tile; here only for who has chosen not to see that one. -->
+            {#if !report.tiles.includes('remaining')}<p class="m-0 text-muted-foreground">{remaining(report.event.days_left)}</p>{/if}
             <Tiles {report} />
             <Button href="#/reports" variant="outline" class="mt-3 min-h-11">Alle Auswertungen</Button>
           </section>

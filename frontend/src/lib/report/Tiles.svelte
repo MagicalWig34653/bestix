@@ -40,7 +40,8 @@
   };
 </script>
 
-<dl class="m-0 grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3" aria-label="Kennzahlen">
+<!-- At most three in a row, two by two for four: no tile is left alone below a full row. -->
+<dl class="m-0 grid gap-3" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, {report.tiles.length === 4 ? 40 : 28}%)), 1fr))" aria-label="Kennzahlen">
   {#each report.tiles as id (id)}
     {@const t = tile(id)}
     <div class="flex min-w-0 flex-col rounded-xl bg-card p-4 shadow-sm ring-1 ring-border" data-tile={id}>

@@ -144,18 +144,20 @@
                 <ul class="m-0 list-none divide-y p-0" aria-label="Frühere Veranstaltungen">
                   {#each report.earlier as e (e.id)}
                     <li class="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 last:pb-0">
-                      <div class="min-w-0 flex-1 basis-48">
+                      <div class="min-w-0 flex-1 basis-full sm:basis-48">
                         <p class="m-0 font-semibold break-words">{e.name}</p>
                         <p class="m-0 text-sm text-muted-foreground">{formatDay(e.starts_at)}</p>
                       </div>
-                      <p class="m-0 text-sm text-muted-foreground">
-                        {event.past ? 'Damals am Ende' : 'Zur gleichen Zeit'}
-                        <b class="block text-lg text-foreground tabular-nums">{e.sold_same_time}</b>
-                      </p>
-                      <p class="m-0 min-w-28 text-sm text-muted-foreground">
-                        Insgesamt
-                        <b class="block text-lg text-foreground tabular-nums">{e.sold}{e.capacity === null ? '' : ` von ${e.capacity}`}</b>
-                      </p>
+                      <dl class="m-0 flex flex-wrap gap-x-8 gap-y-1 text-sm text-muted-foreground">
+                        <div>
+                          <dt>{event.past ? 'Damals am Ende' : 'Zur gleichen Zeit'}</dt>
+                          <dd class="m-0 text-lg font-bold text-foreground tabular-nums">{e.sold_same_time}</dd>
+                        </div>
+                        <div class="min-w-28">
+                          <dt>Insgesamt</dt>
+                          <dd class="m-0 text-lg font-bold text-foreground tabular-nums">{e.sold}{e.capacity === null ? '' : ` von ${e.capacity}`}</dd>
+                        </div>
+                      </dl>
                     </li>
                   {/each}
                 </ul>
@@ -210,7 +212,7 @@
               <h2 class="m-0 mb-1 text-lg font-semibold">Wochenbericht</h2>
               <div class="flex min-h-11 items-center gap-3">
                 <Switch id="weekly" bind:checked={() => report.weekly.enabled, setWeekly} />
-                <Label for="weekly" class="min-w-0 break-words">Montags per E-Mail an {app.me!.email}</Label>
+                <Label for="weekly" class="block min-w-0 leading-snug">Montags per E-Mail an <span class="break-all">{app.me!.email}</span></Label>
               </div>
               <p class="m-0 text-sm text-muted-foreground">Die Zahlen zu den kommenden Veranstaltungen, ohne Angaben zu Käufern.</p>
               {#if !report.weekly.configured}

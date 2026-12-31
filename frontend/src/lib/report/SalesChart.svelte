@@ -103,8 +103,8 @@
     </div>
   {/if}
 </div>
-<div class="flex justify-between gap-3 text-xs text-muted-foreground" style="padding-left: {pad.left}px">
-  <span>{before(from)}</span><span>Veranstaltungstag</span>
+<div class="flex flex-wrap justify-between gap-x-3 text-xs break-words text-muted-foreground hyphens-auto" style="padding-left: {pad.left}px">
+  <span class="min-w-0">{before(from)}</span><span class="ml-auto min-w-0 text-right">Veranstaltungstag</span>
 </div>
 <details class="mt-2">
   <summary class="flex min-h-11 cursor-pointer items-center text-sm font-medium text-ink">Als Tabelle ansehen</summary>
