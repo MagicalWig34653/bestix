@@ -10,15 +10,35 @@ const MAX_PRICE_CENTS: u64 = 10_000_000;
 const MAX_CAPACITY: u32 = 100_000;
 const PUBLISHED: &str = "Eine veröffentlichte Veranstaltung kann noch nicht geändert werden.";
 
-/// What the clocks at a venue show now (Central European Time with summer time), to compare with `starts_at`.
+/// What the clocks at a venue show (Central European Time with summer time) at a time given in UTC, to compare
+/// with `starts_at`. The argument is SQL: a column or an expression.
+macro_rules! venue_time {
+    ($utc:literal) => {
+        concat!(
+            "(",
+            $utc,
+            " + INTERVAL IF(",
+            $utc,
+            " >= TIMESTAMP(CONCAT(YEAR(",
+            $utc,
+            "), '-03-31')) - INTERVAL DAYOFWEEK(CONCAT(YEAR(",
+            $utc,
+            "), '-03-31')) - 1 DAY + INTERVAL 1 HOUR AND ",
+            $utc,
+            " < TIMESTAMP(CONCAT(YEAR(",
+            $utc,
+            "), '-10-31')) - INTERVAL DAYOFWEEK(CONCAT(YEAR(",
+            $utc,
+            "), '-10-31')) - 1 DAY + INTERVAL 1 HOUR, 2, 1) HOUR)"
+        )
+    };
+}
+pub(crate) use venue_time;
+
+/// What the clocks at a venue show now.
 macro_rules! venue_now {
     () => {
-        "(UTC_TIMESTAMP() + INTERVAL IF(\
-    UTC_TIMESTAMP() >= TIMESTAMP(CONCAT(YEAR(UTC_TIMESTAMP()), '-03-31')) \
-    - INTERVAL DAYOFWEEK(CONCAT(YEAR(UTC_TIMESTAMP()), '-03-31')) - 1 DAY + INTERVAL 1 HOUR \
-    AND UTC_TIMESTAMP() < TIMESTAMP(CONCAT(YEAR(UTC_TIMESTAMP()), '-10-31')) \
-    - INTERVAL DAYOFWEEK(CONCAT(YEAR(UTC_TIMESTAMP()), '-10-31')) - 1 DAY + INTERVAL 1 HOUR, \
-    2, 1) HOUR)"
+        $crate::events::venue_time!("UTC_TIMESTAMP()")
     };
 }
 pub(crate) use venue_now;

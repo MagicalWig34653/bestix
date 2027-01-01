@@ -704,6 +704,9 @@ pub struct Purchase {
     /// Ordered for this company of the account, billed to its address.
     #[serde(default)]
     pub company_id: Option<u64>,
+    /// From a campaign link.
+    #[serde(default)]
+    pub campaign: String,
     #[serde(default)]
     pub challenge: String,
     #[serde(default)]
@@ -800,6 +803,7 @@ pub async fn order(
                     customer_id: a.id,
                     company_id,
                 }),
+                campaign: p.campaign,
                 items: p
                     .items
                     .iter()

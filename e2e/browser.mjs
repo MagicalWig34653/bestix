@@ -142,7 +142,19 @@ await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Zahlungen', 'Rechnungen', 'Kundengruppen', 'Mails', 'Dokumente', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Auswertungen', 'Zahlungen', 'Rechnungen', 'Kundengruppen', 'Mails', 'Dokumente', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+
+// Before there is any event, "Auswertungen" says what it will show.
+for (const view of VIEWS) {
+  for (const scheme of ['light', 'dark']) {
+    const p = await open(view, scheme);
+    await signIn(p);
+    await go(p, view, 'Auswertungen');
+    await p.getByRole('heading', { name: 'Noch nichts auszuwerten' }).waitFor();
+    await shot(p, `reports-empty-${view.name}-${scheme}`);
+    await p.context().close();
+  }
+}
 
 // Groups and people: create, edit, block, delete, hand over the link.
 const desktop = VIEWS[0];
@@ -1923,6 +1935,306 @@ for (const view of VIEWS) {
     await p.context().close();
   }
 }
+
+const shown = (p) => p.locator('[data-tile]').evaluateAll((all) => all.map((e) => e.dataset.tile));
+const width = async (locator) => (await locator.boundingBox()).width;
+
+// Each person puts the tiles in order and sizes them; the overview shows the same.
+async function checkArrange(p, tile) {
+  const all = ['sold', 'remaining', 'comparison', 'free', 'open', 'paid'];
+  const arrange = () => p.getByRole('button', { name: 'Kacheln anpassen' }).click();
+  const press = (name) => p.getByRole('button', { name, exact: true }).click();
+  const save = async () => {
+    await press('Speichern');
+    await p.getByRole('button', { name: 'Kacheln anpassen' }).waitFor();
+  };
+  await arrange();
+  // Dragged by its handle to the front.
+  const from = await p.locator('[data-tile="paid"] [data-drag]').boundingBox();
+  const to = await tile('sold').boundingBox();
+  await p.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await p.mouse.up();
+  assert.deepEqual(await shown(p), ['paid', 'sold', 'remaining', 'comparison', 'free', 'open']);
+  // The same with buttons, for the keyboard.
+  await p.getByRole('button', { name: 'Restzeit nach vorne', exact: true }).focus();
+  await p.keyboard.press('Enter');
+  assert.deepEqual(await shown(p), ['paid', 'remaining', 'sold', 'comparison', 'free', 'open']);
+  await press('Verkaufte Karten breiter');
+  assert.ok((await width(tile('sold'))) > 1.8 * (await width(tile('paid'))), 'the wide tile takes two places');
+  await press('Freie Plätze ausblenden');
+  await shot(p, 'reports-arrange-changed-desktop-light');
+
+  // Leaving with an unsaved order asks first.
+  await p.getByRole('navigation').getByRole('link', { name: 'Übersicht' }).click();
+  await p.getByRole('dialog').getByText('Eingaben verwerfen?').waitFor();
+  await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+  await save();
+  const chosen = ['paid', 'remaining', 'sold', 'comparison', 'open'];
+  assert.deepEqual(await shown(p), chosen);
+  await p.reload();
+  await tile('sold').and(p.locator('[data-wide]')).waitFor();
+  assert.deepEqual(await shown(p), chosen);
+  await go(p, VIEWS[0], 'Übersicht');
+  await tile('sold').and(p.locator('[data-wide]')).waitFor();
+  assert.deepEqual(await shown(p), chosen);
+
+  // "Abbrechen" throws the changes away.
+  await go(p, VIEWS[0], 'Auswertungen');
+  await arrange();
+  await press('Verkaufte Karten schmaler');
+  await press('Verkaufte Karten ausblenden');
+  await press('Abbrechen');
+  assert.deepEqual(await shown(p), chosen);
+  assert.equal(await p.locator('[data-tile="sold"][data-wide]').count(), 1);
+
+  // Back to every tile in the usual order, with one wide one for the pictures.
+  await arrange();
+  await press('Freie Plätze einblenden');
+  await press('Verkaufte Karten nach vorne');
+  await press('Verkaufte Karten nach vorne');
+  for (let i = 0; i < 3; i++) await press('Bezahlte Bestellungen nach hinten');
+  const last = async () => (await shown(p)).indexOf('paid') === 5;
+  while (!(await last())) await press('Bezahlte Bestellungen nach hinten');
+  while ((await shown(p)).indexOf('free') !== 3) await press('Freie Plätze nach vorne');
+  assert.deepEqual(await shown(p), all);
+  await press('Bezahlte Bestellungen breiter');
+  await save();
+  assert.deepEqual(await shown(p), all);
+}
+
+/** On a phone a tile is dragged with the finger; the page must not scroll away instead. */
+async function checkTouchDrag() {
+  const context = await browser.newContext({ viewport: PHONE.viewport, locale: 'de-DE', hasTouch: true, isMobile: true });
+  const p = await context.newPage();
+  p.on('pageerror', (e) => problems.push(e.message));
+  await signIn(p);
+  await go(p, PHONE, 'Auswertungen');
+  await p.getByRole('button', { name: 'Kacheln anpassen' }).click();
+  const handle = p.locator('[data-tile="free"] [data-drag]');
+  await handle.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(300);
+  const middle = async (locator) => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const from = await middle(handle);
+  const to = await middle(p.locator('[data-tile="remaining"]'));
+  const touch = await context.newCDPSession(p);
+  const send = (type, point) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await send('touchStart', from);
+  for (let i = 1; i <= 12; i++) await send('touchMove', { x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12 });
+  await send('touchEnd');
+  assert.deepEqual(await shown(p), ['sold', 'free', 'remaining', 'comparison', 'open', 'paid'], 'dragged with the finger');
+  await p.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+  await context.close();
+}
+
+/** Where the marked parts of the page are. */
+const places = (p, selectors) =>
+  p.evaluate(
+    (list) =>
+      list.map((selector) =>
+        [...document.querySelectorAll(selector)].map((e) => {
+          const r = e.getBoundingClientRect();
+          return [r.x, r.y, r.width, r.height].map(Math.round);
+        }),
+      ),
+    selectors,
+  );
+
+/** The placeholder has the shape of the page: nothing moves when the figures arrive. */
+async function loadsWithoutJumping(q, name, path, parts) {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await q.route(path, async (r) => {
+    await held;
+    await r.continue();
+  });
+  await q.reload();
+  await q.locator(`${parts[0][0]}:visible`).first().waitFor();
+  await q.locator('main [data-printer]').first().waitFor();
+  await q.evaluate(() => document.fonts.ready);
+  // Let the page finish rising before anything is measured.
+  await q.waitForTimeout(400);
+  const before = await places(q, parts.map((part) => part[0]));
+  release();
+  await q.locator('[data-tile]').first().waitFor();
+  await q.waitForTimeout(400);
+  const after = await places(q, parts.map((part) => part[1]));
+  await q.unroute(path);
+  const moved = [];
+  after.forEach((boxes, i) => {
+    const [, part, only] = parts[i];
+    assert.equal(before[i].length, boxes.length, `${name}: ${part} count`);
+    boxes.forEach((box, n) => {
+      // The height of the last part may differ; nothing lies below it on the screen.
+      const compared = only === 'top' ? 3 : 4;
+      if (box.slice(0, compared).some((value, k) => Math.abs(value - before[i][n][k]) > 2)) moved.push(`${part} #${n}: ${before[i][n]} -> ${box}`);
+    });
+  });
+  assert.deepEqual(moved, [], `${name}: moved when the figures arrived`);
+}
+
+// Sales figures: tiles, curve and comparison, the person's own tiles, a campaign link and the weekly report.
+async function checkReports() {
+  const p = await open(VIEWS[0], 'light');
+  await signIn(p);
+  const { csrf } = await (await p.request.get(`${BASE_URL}/api/me`)).json();
+  const send = async (path, data) => {
+    const r = await p.request.post(`${BASE_URL}/api${path}`, { data, headers: { 'x-csrf-token': csrf } });
+    assert.ok(r.ok(), `${path}: ${await r.text()}`);
+    return r.json();
+  };
+  for (const name of ['Winterforum 2026', 'Winterforum 2027']) {
+    const { id } = await send('/events', {
+      organizer_id: 1,
+      name,
+      starts_at: '2027-11-20T09:00',
+      location: 'Stadthalle Beispielstadt',
+      ticket_types: [{ name: 'Teilnahmekarte', price_cents: 4900, capacity: 60 }],
+    });
+    await send(`/events/${id}/publish`, {});
+  }
+  const history = (...args) => execFileSync('cargo', ['run', '--quiet', '--example', 'sales_history', '--', ...args], { stdio: 'inherit' });
+  history('Winterforum 2026', '-300', '84:3,77:5,70:4,63:2,56:6,49:3,42:5,35:4,28:2,21:5,14:3,7:4,3:2,1:3');
+  history('Winterforum 2027', '24', '80:2,73:4,66:5,58:6,51:4,44:5,37:3,31:6,27:4,25:3');
+
+  await p.reload();
+  await go(p, VIEWS[0], 'Auswertungen');
+  await p.getByRole('heading', { name: 'Verkauf im Vergleich' }).waitFor();
+  const chosen = (label) => p.getByLabel(label, { exact: true }).evaluate((e) => e.selectedOptions[0].textContent.trim());
+  assert.match(await chosen('Veranstaltung'), /^Winterforum 2027/, 'the next event comes first');
+  assert.match(await chosen('Vergleichen mit'), /^Winterforum 2026/);
+  const tile = (id) => p.locator(`[data-tile="${id}"]`);
+  assert.match(await tile('sold').innerText(), /42\s*von 60/);
+  assert.match(await tile('remaining').innerText(), /Noch 24 Tage/);
+  // 42 now, 34 at the same time a year before.
+  assert.match(await tile('comparison').innerText(), /\+8[\s\S]*Winterforum 2026 hatte zur gleichen Zeit 34/);
+  assert.match(await tile('free').innerText(), /18/);
+  // The tile counts the paid orders; their amount stands below.
+  assert.match(await tile('paid').innerText(), /Bezahlte Bestellungen\s+5\s+zusammen 882,00\s€/);
+  const curve = p.getByRole('img', { name: /Verkaufskurve: Winterforum 2027 steht bei 42 Karten/ });
+  await curve.focus();
+  await p.keyboard.press('ArrowLeft');
+  await p.getByRole('status').filter({ hasText: '25 Tage vorher' }).waitFor();
+  await shot(p, 'reports-curve-keyboard-desktop-light');
+  await curve.hover({ position: { x: 300, y: 100 } });
+  await p.getByRole('status').filter({ hasText: 'vorher' }).waitFor();
+  await shot(p, 'reports-curve-pointer-desktop-light');
+  await p.getByText('Als Tabelle ansehen').click();
+  const row = p.getByRole('row').filter({ has: p.getByRole('rowheader', { name: '56 Tage vorher', exact: true }) });
+  assert.deepEqual(await row.getByRole('cell').allInnerTexts(), ['17', '20']);
+  await p.getByText('Als Tabelle ansehen').click();
+  await p.getByLabel('Vergleichen mit', { exact: true }).selectOption({ label: 'ohne Vergleich' });
+  await tile('comparison').getByText('Ohne Vergleich').waitFor();
+  await p.reload();
+  await p.getByRole('heading', { name: 'Verkauf im Vergleich' }).waitFor();
+
+  // A campaign link: a guest orders through it, without any cookie.
+  await p.getByRole('button', { name: 'Neuer Link' }).click();
+  await p.getByRole('button', { name: 'Link erstellen' }).click();
+  await p.getByRole('dialog').getByText(/Name/).first().waitFor();
+  await p.getByLabel('Wofür?').fill('Newsletter Januar');
+  await p.getByRole('button', { name: 'Link erstellen' }).click();
+  const links = p.getByRole('list', { name: 'Kampagnen-Links' });
+  const url = await links.locator('p[id^="link-"]').innerText();
+  assert.match(url, /\?k=[a-z0-9]{8}$/);
+  const buyer = await open(PHONE, 'light');
+  await buyer.goto(url);
+  await buyer.getByRole('button', { name: 'Eine Teilnahmekarte mehr' }).click();
+  await buyer.getByRole('button', { name: 'Weiter' }).click();
+  await buyer.getByLabel('Name', { exact: true }).fill('Toni Muster');
+  await buyer.getByLabel('E-Mail', { exact: true }).fill('toni@example.test');
+  await buyer.getByRole('button', { name: 'Zahlungspflichtig bestellen' }).click();
+  await buyer.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor({ timeout: 60000 });
+  assert.deepEqual(await buyer.context().cookies(), [], 'the shop sets no cookie');
+  await buyer.context().close();
+  await p.reload();
+  await links.getByText('1 Karte', { exact: true }).waitFor();
+  assert.match(await links.innerText(), /1 Bestellung · 49,00\s€/);
+  await p.getByText('Ohne Link bestellt: 42 Karten').waitFor();
+  assert.match(await tile('sold').innerText(), /43\s*von 60/);
+  await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  // The button is named by what it says, before and after.
+  await p.getByRole('button', { name: /^Link kopieren.*Newsletter Januar/ }).click();
+  assert.equal(await p.evaluate(() => navigator.clipboard.readText()), url);
+  await p.getByRole('button', { name: /^Kopiert.*Newsletter Januar/ }).waitFor();
+  // A link is renamed without losing its count.
+  await p.getByRole('button', { name: /Newsletter Januar.*umbenennen/ }).click();
+  await p.getByLabel('Wofür?').fill('Newsletter Februar');
+  await shot(p, 'reports-rename-link-desktop-light');
+  await p.getByRole('button', { name: 'Speichern' }).click();
+  await links.getByText('Newsletter Februar', { exact: true }).waitFor();
+  assert.equal(await links.locator('p[id^="link-"]').innerText(), url);
+  await links.getByText('1 Karte', { exact: true }).waitFor();
+
+  // The weekly report is off until switched on.
+  const weekly = p.getByRole('switch', { name: /Montags per E-Mail/ });
+  assert.equal(await weekly.getAttribute('aria-checked'), 'false');
+  await weekly.click();
+  await p.reload();
+  await p.locator('#weekly[aria-checked="true"]').waitFor();
+
+  await checkArrange(p, tile);
+  await p.context().close();
+
+  for (const view of VIEWS) {
+    for (const scheme of ['light', 'dark']) {
+      const suffix = `${view.name}-${scheme}`;
+      const q = await open(view, scheme);
+      await signIn(q);
+      await q.locator('[data-tile="sold"]').waitFor();
+      await shot(q, `overview-figures-${suffix}`);
+      await loadsWithoutJumping(q, `overview-${suffix}`, '**/api/reports?*', [
+        ['[data-skeleton="tile"]', '[data-tile]'],
+        ['[data-status]', '[data-status]', 'top'],
+      ]);
+      await go(q, view, 'Auswertungen');
+      await q.locator('[data-current]').waitFor();
+      await shot(q, `reports-${suffix}`);
+      await loadsWithoutJumping(q, `reports-${suffix}`, '**/api/reports?*', [
+        ['[data-skeleton="tile"]', '[data-tile]'],
+        ['[data-skeleton="pick"]', '[data-pick]'],
+        ['[data-skeleton="chart"]', '[data-chart]', 'top'],
+      ]);
+      await q.getByRole('button', { name: 'Kacheln anpassen' }).click();
+      await q.locator('[data-drag]').first().waitFor();
+      await shot(q, `reports-arrange-${suffix}`);
+      await q.screenshot({ path: `${SHOTS}/reports-arrange-full-${suffix}.png`, fullPage: true, animations: 'disabled' });
+      if (view.name === 'mobile') await readableLarge(q, `reports-arrange-large-text-${suffix}`);
+      await q.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+      await q.screenshot({ path: `${SHOTS}/reports-full-${suffix}.png`, fullPage: true, animations: 'disabled' });
+      await q.getByRole('button', { name: 'Link „Newsletter Februar“ löschen' }).click();
+      await q.getByRole('dialog').waitFor();
+      await q.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
+      await shot(q, `reports-delete-link-${suffix}`);
+      await q.keyboard.press('Escape');
+      await q.getByRole('dialog').waitFor({ state: 'detached' });
+      if (view.name === 'mobile') await readableLarge(q, `reports-large-text-${suffix}`);
+      let release;
+      const held = new Promise((resolve) => (release = resolve));
+      await q.route('**/api/reports?*', async (r) => {
+        await held;
+        await r.abort();
+      });
+      await q.reload();
+      await q.getByRole('heading', { level: 1, name: 'Auswertungen' }).waitFor();
+      await q.locator('main [data-printer]').waitFor();
+      await shot(q, `reports-loading-${suffix}`);
+      release();
+      await q.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).waitFor();
+      await shot(q, `reports-error-${suffix}`);
+      await q.unroute('**/api/reports?*');
+      await q.getByRole('button', { name: 'Erneut versuchen' }).click();
+      await q.locator('[data-current]').waitFor();
+      await q.context().close();
+    }
+  }
+}
+await checkReports();
+await checkTouchDrag();
 
 // Customer accounts: a group with its own price, a guest who later signs in, cards, a passkey, a company.
 {

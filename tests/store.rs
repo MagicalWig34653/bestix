@@ -130,6 +130,7 @@ fn order(shop: &Shop, quantity: u32, email: &str) -> NewOrder {
         company: String::new(),
         newsletter: false,
         account: None,
+        campaign: String::new(),
         items: vec![(shop.ticket, quantity)],
     }
 }

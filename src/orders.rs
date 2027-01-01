@@ -32,6 +32,8 @@ pub struct NewOrder {
     pub newsletter: bool,
     /// The signed-in buyer, decided by the service: their group's prices apply.
     pub account: Option<Account>,
+    /// Code of the campaign link the buyer came through; empty or unknown ones are not counted.
+    pub campaign: String,
     /// (ticket type, quantity)
     pub items: Vec<(u64, u32)>,
 }
@@ -260,6 +262,17 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
             .bind(id)
             .execute(&mut *tx)
             .await?;
+    }
+    if !new.campaign.is_empty() {
+        sqlx::query(
+            "UPDATE orders SET campaign_id = (SELECT id FROM campaign_links WHERE code = ? AND event_id = ?) \
+             WHERE id = ?",
+        )
+        .bind(&new.campaign)
+        .bind(new.event_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     }
     for ((ticket, quota), line) in ids.iter().zip(&lines) {
         sqlx::query(

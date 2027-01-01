@@ -8,7 +8,7 @@
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import { buyer } from '$lib/shop/account.svelte';
-  import { cart, chooseEvent, dropTask, emptyCart, pageHeading, prepareTask, selected, task, type ShopEvent } from '$lib/shop/shop.svelte';
+  import { campaignFor, cart, chooseEvent, dropTask, emptyCart, pageHeading, prepareTask, selected, task, type ShopEvent } from '$lib/shop/shop.svelte';
   import Input from './Input.svelte';
   import TicketStack from '$lib/ticket/TicketStack.svelte';
   import Steps from './Steps.svelte';
@@ -86,6 +86,7 @@
         postal_code: address ? cart.postalCode : '',
         city: address ? cart.city : '',
         newsletter: cart.newsletter,
+        campaign: campaignFor(id),
         challenge,
         nonce,
       }, buyer.account?.csrf);

@@ -440,6 +440,51 @@ nennen jeden ungespeicherten Entwurf, auch den gerade nicht gezeigten. Die Storn
 Käufer. Bei zu kleinem Betrag sagt das Zuordnen, dass die Zahlungsmail den Fehlbetrag nicht nennt; ihr Wortlaut
 bleibt, weil ihn der Veranstalter selbst festlegt. Auf der Rechnung steht die IBAN in Viererblöcken, eine fehlende BIC
 entfällt.
+
+## 2026-12-30 · Auswertungen: eine Zählung für Kacheln, Kurve und Vergleich
+Regeln in `src/reports.rs` für Oberfläche, MCP und Wochenbericht. „Verkauft“ sind reservierte und bezahlte Karten,
+wie in der Liste der Veranstaltungen. Die Kurve zählt je Tag vor der Veranstaltung (Ortszeit), was an diesem Tag
+belegt war: Stornierte und abgelaufene Bestellungen zählen bis zu ihrem Ende, danach nicht mehr. So endet die Kurve
+heute genau bei „Verkauft“, und der Vergleich „zur gleichen Zeit“ stellt Gleiches gegenüber. Verglichen wird mit
+veröffentlichten Veranstaltungen desselben Veranstalters, die früher beginnen; vorgewählt ist die jüngste mit
+Bestellungen. Geld sieht nur, wer Bestellungen ansehen darf. Die Auswertungen ändern nichts, was der Shop tut.
+
+## 2026-12-30 · Kacheln je Person heißt: jede Person wählt ihre Kacheln
+Gleiche Kacheln auf „Übersicht“ (nächste Veranstaltung) und „Auswertungen“, gespeichert je Person, nicht je
+Veranstalter. Ohne Wahl sieht man alle, die das eigene Recht zulässt. Die Reihenfolge ist fest.
+(Die feste Reihenfolge ist seit 2027-01-01 überholt, siehe unten.)
+
+## 2026-12-30 · Kampagnen-Links ohne Cookies
+Die Kennung steht in der Adresse (`…/event/<Nummer>?k=<Code>`) und bleibt nur im Arbeitsspeicher der Seite, auch
+nicht im sessionStorage. Wer vor dem Bestellen neu lädt, ohne dass die Adresse die Kennung noch trägt, wird nicht
+mitgezählt. Gezählt werden bestellte Karten, keine Aufrufe: Dafür müsste jeder Besuch etwas an den Dienst melden.
+
+## 2026-12-30 · Wochenbericht: je Person und Veranstalter, Standard aus
+Montags ab 8 Uhr Ortszeit, erstmals am Montag nach dem Einschalten; nur kommende Veranstaltungen, ohne Angaben zu
+Käufern, mit den Rechten der Person zum Zeitpunkt des Versands. Ein eigener Weg neben der Warteschlange der
+Käufer-Mails, weil jene an einer Bestellung hängt; jede Replica darf senden, mindestens einmal.
+
+## 2027-01-01 · Kacheln je Person verschiebbar und in zwei Größen
+Löst „Die Reihenfolge ist fest“ (2026-12-30) ab: Nach SPEC §2.1 ordnet jede Person ihre Kacheln selbst an. „Kacheln
+anpassen“ schaltet auf der Seite „Auswertungen“ um: ziehen am Griff oder Pfeile (Tastatur), zwei Größen (ein oder
+zwei Plätze), ausblenden; erst „Speichern“ gilt, Verlassen fragt nach. Die Übersicht zeigt dieselbe Anordnung, per
+MCP geht sie mit `report_tiles_save` (`tiles` in Reihenfolge, `wide`). Die Größe steht in einer eigenen Spalte, damit
+das ältere Programm nach einem Rückweg die Wahl weiter lesen kann. Freie Höhen oder eine freie Fläche gibt es nicht.
+Grund: Befunde der Abnahme.
+
+## 2027-01-01 · „Bezahlte Bestellungen“ zählt Bestellungen
+Die große Zahl ist die Anzahl, der Bestellwert steht darunter („zusammen …“). Grund: Die Überschrift verspricht
+Bestellungen, nicht Geld.
+
+## 2027-01-01 · Platzhalter merken sich die Form der letzten Ansicht
+Damit beim Laden nichts springt, merkt sich der Browser je Veranstalter Anordnung der Kacheln, Name der nächsten
+Veranstaltung und die gewählten Einträge der beiden Auswahllisten (`localStorage`, keine Zahlen, keine Angaben zu
+Käufern). Beim allerersten Besuch gilt die übliche Form.
+
+## 2027-01-01 · Kampagnen-Links lassen sich umbenennen
+Neuer Name, gleiche Adresse, gleiche Zählung; in der Oberfläche und per MCP (`campaign_link_rename`). Grund: Bei einem
+Tippfehler blieb sonst nur Löschen, und damit ging die Zählung verloren (Befund der Abnahme).
+
 ## 2026-12-28 · Kundenkonten bauen auf dem Mailversand auf
 Die Anmeldung braucht Mails; der Stand aus „Bau 06: Mails“ ist deshalb hier eingemischt statt ein zweiter Versand
 gebaut. Seine Migrationen heißen wegen `0007_oauth.sql` jetzt 0008 und 0009.
@@ -487,7 +532,7 @@ Karten auf das Konto, weil sie noch nicht per Mail kommen. In den Fenstern des S
 Fehlschlag nicht „Fehler“; die Verwaltung behält die Antwort aus dem Elementkatalog.
 
 ## 2027-01-01 · Kundenkonten auf dem Stand mit Zahlungen und Dokumenten
-Die Migrationen der Mails gelten wie auf `main` (0010, 0011), die Kundenkonten sind deshalb 0012; das löst die
+Die Migrationen der Mails gelten wie auf `main` (0010, 0011), die Auswertungen sind 0012 und 0013, die Kundenkonten deshalb 0014; das löst die
 Nummern vom 2026-12-28 ab. Die Rechnung im Konto trägt wie über den Bestell-Link die Gestaltung, mit der sie
 ausgestellt wurde (`shop::invoice_file` für beide Wege). Die Karten als PDF im Konto nutzen die Gestaltung aus
 „Dokumente“ noch nicht; dort ist die Karte weiter ein Muster.
