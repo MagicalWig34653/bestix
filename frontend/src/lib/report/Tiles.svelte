@@ -102,7 +102,8 @@
         </dd>
         <dd class="m-0 mt-1 min-h-[3lh] text-sm @[44rem]:min-h-[2lh] break-words text-muted-foreground hyphens-auto">{t.hint}</dd>
         {#if draft}
-          <dd class="m-0 mt-auto flex flex-wrap gap-1 pt-2">
+          <!-- Out to the edge, so that all five stand in one row where a tile is wide enough. -->
+          <dd class="-mx-2 mt-auto mb-0 flex flex-wrap pt-2">
             <Button variant="secondary" size="icon" class="size-11 cursor-grab touch-none" data-drag aria-label="{LABELS[id]} ziehen" title="Ziehen" tabindex={-1} onpointerdown={(e: PointerEvent) => (e.preventDefault(), (dragging = id), (passed = id))}>
               <GripVertical aria-hidden="true" />
             </Button>

@@ -1977,6 +1977,33 @@ async function checkArrange(p, tile) {
   assert.deepEqual(await shown(p), all);
 }
 
+/** On a phone a tile is dragged with the finger; the page must not scroll away instead. */
+async function checkTouchDrag() {
+  const context = await browser.newContext({ viewport: PHONE.viewport, locale: 'de-DE', hasTouch: true, isMobile: true });
+  const p = await context.newPage();
+  p.on('pageerror', (e) => problems.push(e.message));
+  await signIn(p);
+  await go(p, PHONE, 'Auswertungen');
+  await p.getByRole('button', { name: 'Kacheln anpassen' }).click();
+  const handle = p.locator('[data-tile="free"] [data-drag]');
+  await handle.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(300);
+  const middle = async (locator) => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const from = await middle(handle);
+  const to = await middle(p.locator('[data-tile="remaining"]'));
+  const touch = await context.newCDPSession(p);
+  const send = (type, point) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await send('touchStart', from);
+  for (let i = 1; i <= 12; i++) await send('touchMove', { x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12 });
+  await send('touchEnd');
+  assert.deepEqual(await shown(p), ['sold', 'free', 'remaining', 'comparison', 'open', 'paid'], 'dragged with the finger');
+  await p.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+  await context.close();
+}
+
 /** Where the marked parts of the page are. */
 const places = (p, selectors) =>
   p.evaluate(
@@ -2172,6 +2199,7 @@ async function checkReports() {
   }
 }
 await checkReports();
+await checkTouchDrag();
 
 await browser.close();
 assert.deepEqual(problems, []);
