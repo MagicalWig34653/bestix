@@ -22,6 +22,7 @@ pub mod passkeys;
 pub mod payments;
 pub mod proxy;
 pub mod render;
+pub mod reports;
 pub mod settings;
 pub mod shop;
 pub mod statement;

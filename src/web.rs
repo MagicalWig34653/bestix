@@ -7,7 +7,9 @@ use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{invoices, layout, mails, mcp, oauth, orders, organizers, payments, settings, shop};
+use crate::{
+    invoices, layout, mails, mcp, oauth, orders, organizers, payments, reports, settings, shop,
+};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
@@ -765,6 +767,78 @@ async fn message_send(
     Ok(Json(json!({ "recipients": recipients })))
 }
 
+// ---- Reports -------------------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ReportQuery {
+    organizer: u64,
+    event: Option<u64>,
+    compare: Option<u64>,
+}
+
+async fn report(State(app): Shared, s: Signed, Query(q): Query<ReportQuery>) -> Answer {
+    Ok(Json(
+        reports::read(
+            &app.db,
+            &app.config,
+            &s.actor,
+            q.organizer,
+            q.event,
+            q.compare,
+        )
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct TilesBody {
+    tiles: Vec<String>,
+    #[serde(default)]
+    wide: Vec<String>,
+}
+
+async fn tiles_save(State(app): Shared, s: Signed, Json(b): Json<TilesBody>) -> Answer {
+    reports::save_tiles(&app.db, &s.actor, &b.tiles, &b.wide).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct WeeklyBody {
+    organizer_id: u64,
+    enabled: bool,
+}
+
+async fn weekly_save(State(app): Shared, s: Signed, Json(b): Json<WeeklyBody>) -> Answer {
+    reports::set_weekly(&app.db, &s.actor, b.organizer_id, b.enabled).await?;
+    ok()
+}
+
+async fn link_create(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<Name>,
+) -> Result<Response> {
+    let url = &app.config.public_url;
+    let link = reports::create_link(&app.db, url, &s.actor, id, &b.name).await?;
+    Ok((StatusCode::CREATED, Json(link)).into_response())
+}
+
+async fn link_rename(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<Name>,
+) -> Answer {
+    reports::rename_link(&app.db, &s.actor, id, &b.name).await?;
+    ok()
+}
+
+async fn link_delete(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    reports::delete_link(&app.db, &s.actor, id).await?;
+    ok()
+}
+
 // ---- Payments and invoices ---------------------------------------------------------------------------------
 
 async fn payment_overview(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
@@ -1206,6 +1280,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/events", get(event_list).post(event_create))
         .route("/api/events/{id}", get(event_read).put(event_update))
         .route("/api/events/{id}/publish", post(event_publish))
+        .route("/api/reports", get(report))
+        .route("/api/reports/tiles", put(tiles_save))
+        .route("/api/reports/weekly", put(weekly_save))
+        .route("/api/events/{id}/links", post(link_create))
+        .route("/api/links/{id}", put(link_rename).delete(link_delete))
         .route("/api/payments", get(payment_overview))
         .route("/api/orders/{id}/paid", post(order_paid))
         .route("/api/orders/{id}/unpaid", post(order_unpaid))

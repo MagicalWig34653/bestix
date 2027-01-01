@@ -1,7 +1,7 @@
 //! Command line: serve (default), `migrate`, `healthcheck`, `user create`, `user link`, `--version`.
 
 use bestix::config::{self, Config};
-use bestix::{accounts, healthcheck, mails, orders, organizers, web};
+use bestix::{accounts, healthcheck, mails, orders, organizers, reports, web};
 use sqlx::MySqlPool;
 use sqlx::mysql::MySqlPoolOptions;
 use std::net::SocketAddr;
@@ -113,7 +113,8 @@ async fn send_mails(db: MySqlPool, config: Config) {
         };
         tick = tick.wrapping_add(1);
         let sent = mails::send_queued(&db, &config).await;
-        if let Err(e) = due.and(sent) {
+        let weekly = reports::send_weekly(&db, &config).await;
+        if let Err(e) = due.and(sent).and(weekly) {
             tracing::warn!(error = e.message(), "mails not sent");
         }
     }
