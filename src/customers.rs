@@ -1034,10 +1034,7 @@ pub async fn order_file(
                 .into_iter()
                 .find(|i| i.kind == name)
                 .ok_or(Error::NotFound)?;
-            Ok((
-                shop::invoice_file_name(&invoice),
-                crate::einvoice::pdf(&invoice)?,
-            ))
+            shop::invoice_file(db, s.organizer, &invoice).await
         }
         _ => Err(Error::NotFound),
     }

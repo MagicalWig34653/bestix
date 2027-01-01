@@ -485,3 +485,9 @@ Getippte, ungespeicherte Gruppenpreise bleiben beim Hinzufügen oder Entfernen e
 verloren, deshalb ohne Rückfrage); wer die Seite verlässt, wird gefragt. Die Bestätigungsseite verweist für die
 Karten auf das Konto, weil sie noch nicht per Mail kommen. In den Fenstern des Shops sagt der Knopf nach einem
 Fehlschlag nicht „Fehler“; die Verwaltung behält die Antwort aus dem Elementkatalog.
+
+## 2027-01-01 · Kundenkonten auf dem Stand mit Zahlungen und Dokumenten
+Die Migrationen der Mails gelten wie auf `main` (0010, 0011), die Kundenkonten sind deshalb 0012; das löst die
+Nummern vom 2026-12-28 ab. Die Rechnung im Konto trägt wie über den Bestell-Link die Gestaltung, mit der sie
+ausgestellt wurde (`shop::invoice_file` für beide Wege). Die Karten als PDF im Konto nutzen die Gestaltung aus
+„Dokumente“ noch nicht; dort ist die Karte weiter ein Muster.

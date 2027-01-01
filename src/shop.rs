@@ -873,7 +873,7 @@ pub(crate) fn payment(invoice: &Invoice, total: u64) -> Value {
     })
 }
 
-pub(crate) fn invoice_file_name(invoice: &Invoice) -> String {
+fn invoice_file_name(invoice: &Invoice) -> String {
     let number: String = invoice
         .number
         .chars()
@@ -945,9 +945,18 @@ pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<
 pub async fn invoice_pdf(db: &MySqlPool, key: &DataKey, token: &str) -> Result<(String, Vec<u8>)> {
     let found = by_token(db, token).await?;
     let invoice = invoice(db, key, &found).await?.ok_or(Error::NotFound)?;
-    let (design, font) = crate::documents::of_invoice(db, found.organizer, &invoice).await?;
-    let pdf = crate::einvoice::pdf_in(&invoice, &design, font.as_deref())?;
-    Ok((invoice_file_name(&invoice), pdf))
+    invoice_file(db, found.organizer, &invoice).await
+}
+
+/// An issued invoice as a PDF in the design it was written with: (file name, content).
+pub(crate) async fn invoice_file(
+    db: &MySqlPool,
+    organizer: u64,
+    invoice: &Invoice,
+) -> Result<(String, Vec<u8>)> {
+    let (design, font) = crate::documents::of_invoice(db, organizer, invoice).await?;
+    let pdf = crate::einvoice::pdf_in(invoice, &design, font.as_deref())?;
+    Ok((invoice_file_name(invoice), pdf))
 }
 
 #[cfg(test)]
