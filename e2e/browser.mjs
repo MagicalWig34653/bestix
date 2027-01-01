@@ -1826,6 +1826,22 @@ for (const view of VIEWS) {
   // The assistant page says what its technical words mean.
   await go(p, PHONE, 'Assistent');
   await p.getByText('Zugangsschlüssel').first().waitFor();
+  // The placeholders of the overview stay on the screen with large text too; the figures are held back to see them.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await p.route('**/api/reports?*', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await p.goto(`${BASE_URL}/#/`);
+  await p.reload();
+  await p.locator('[data-skeleton="tile"]').first().waitFor({ state: 'attached' });
+  await largeText(p);
+  const [wide, screen] = await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+  assert.ok(wide <= screen, `overview while loading: horizontal scrolling with large text (${wide} > ${screen})`);
+  await largeText(p, false);
+  release();
+  await p.unrouteAll({ behavior: 'wait' });
   // No page of the administration cuts anything off with large text.
   const cut = {};
   for (const route of ['', 'events', 'events/new', 'events/1', 'people', 'groups', 'assistant', 'settings', 'account', 'payments', 'invoices']) {

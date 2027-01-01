@@ -41,7 +41,7 @@
             <!-- The name as last time, unseen: a long one takes the same lines. -->
             <div class="relative mb-3">
               <p class="invisible m-0 text-xl font-bold break-words">{last.name || '\u00a0'}</p>
-              <Skeleton class="absolute top-1 bottom-1 left-0 w-48" />
+              <Skeleton class="absolute top-1 bottom-1 left-0 w-48 max-w-full" />
             </div>
             {#if !last.tiles.includes('remaining')}<p class="m-0">&nbsp;</p>{/if}
             <TilesPlaceholder tiles={last.tiles} wide={last.wide} />
