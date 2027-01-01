@@ -2135,6 +2135,14 @@ async function checkReports() {
   await p.getByRole('button', { name: /^Link kopieren.*Newsletter Januar/ }).click();
   assert.equal(await p.evaluate(() => navigator.clipboard.readText()), url);
   await p.getByRole('button', { name: /^Kopiert.*Newsletter Januar/ }).waitFor();
+  // A link is renamed without losing its count.
+  await p.getByRole('button', { name: /Newsletter Januar.*umbenennen/ }).click();
+  await p.getByLabel('Wofür?').fill('Newsletter Februar');
+  await shot(p, 'reports-rename-link-desktop-light');
+  await p.getByRole('button', { name: 'Speichern' }).click();
+  await links.getByText('Newsletter Februar', { exact: true }).waitFor();
+  assert.equal(await links.locator('p[id^="link-"]').innerText(), url);
+  await links.getByText('1 Karte', { exact: true }).waitFor();
 
   // The weekly report is off until switched on.
   const weekly = p.getByRole('switch', { name: /Montags per E-Mail/ });

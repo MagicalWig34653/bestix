@@ -4397,6 +4397,46 @@ async fn campaign_links_count_orders_without_cookies() {
         .await;
     assert_eq!(status, 403);
     let one = format!("/api/links/{}", link["id"]);
+    // A typo is corrected without losing the count; the address stays.
+    let (status, _) = reading
+        .call(Method::PUT, &one, json!({"name": "Plakat"}))
+        .await;
+    assert_eq!(status, 403);
+    a.call(Method::POST, &links, json!({"name": "Aushang"}))
+        .await;
+    for taken in ["aushang", " "] {
+        let (status, v) = a.call(Method::PUT, &one, json!({"name": taken})).await;
+        assert_eq!(status, 400, "{v}");
+    }
+    let (status, v) = a
+        .call(Method::PUT, &one, json!({"name": "Newsletter April"}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    let renamed = r["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == link["id"])
+        .unwrap();
+    assert_eq!(
+        (&renamed["name"], &renamed["url"], &renamed["tickets"]),
+        (&json!("Newsletter April"), &link["url"], &json!(2))
+    );
+    let other = r["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] != link["id"])
+        .unwrap();
+    let (status, _) = a
+        .call(
+            Method::DELETE,
+            &format!("/api/links/{}", other["id"]),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200);
     let (status, _) = reading.call(Method::DELETE, &one, json!({})).await;
     assert_eq!(status, 403);
     let (status, v) = a.call(Method::DELETE, &one, json!({})).await;
@@ -4567,6 +4607,13 @@ async fn an_assistant_reads_the_reports_like_the_interface() {
         json!({"event_id": now, "name": "Aushang"}),
     )
     .await;
+    parsed(
+        "campaign_link_rename",
+        json!({"id": link["id"], "name": "Plakat"}),
+    )
+    .await;
+    let v = parsed("report_read", json!({"organizer_id": 1, "event_id": now})).await;
+    assert_eq!(v["links"][0]["name"], "Plakat");
     assert!(
         !s.tool(token, "campaign_link_delete", json!({"id": link["id"]}))
             .await
