@@ -3468,6 +3468,32 @@ async fn deleting_the_account_keeps_the_invoices() {
 }
 
 #[tokio::test]
+async fn the_account_hands_out_the_invoice_in_the_design_it_was_written_with() {
+    let (s, server, a, event, ticket) = account_shop().await;
+    let (_, v) = a.upload_font("Hausschrift", OWN_FONT).await;
+    let path = format!("{DOCUMENTS}/invoice");
+    let (code, v) = a
+        .call(Method::PUT, &path, design(json!({"font_id": v["id"]})))
+        .await;
+    assert_eq!(code, 200, "{v}");
+    let (status, placed) = order(&s, ordered_by("robin@example.test", event, ticket)).await;
+    assert_eq!(status, 201, "{placed}");
+    let token = placed["token"].as_str().unwrap();
+    let from_link = reqwest::get(format!("{}/api/shop/orders/{token}/invoice", s.base))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let orders = robin.orders().await;
+    let (status, from_account) = robin.file(&orders[0], "invoice").await;
+    assert_eq!(status, 200);
+    assert_eq!(pdf_facts(&from_account), pdf_facts(&from_link));
+}
+
+#[tokio::test]
 async fn a_passkey_signs_a_customer_in_at_this_organizer_only() {
     let (s, server, a, _, _) = account_shop().await;
     let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
