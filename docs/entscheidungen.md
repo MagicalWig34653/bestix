@@ -536,3 +536,7 @@ Die Migrationen der Mails gelten wie auf `main` (0010, 0011), die Auswertungen s
 Nummern vom 2026-12-28 ab. Die Rechnung im Konto trägt wie über den Bestell-Link die Gestaltung, mit der sie
 ausgestellt wurde (`shop::invoice_file` für beide Wege). Die Karten als PDF im Konto nutzen die Gestaltung aus
 „Dokumente“ noch nicht; dort ist die Karte weiter ein Muster.
+
+## 2027-01-01 · Shop-Kopf am Handy: „Übersicht“
+Auf schmalen Bildschirmen heißt der Rückweg im Shop-Kopf „Übersicht“ statt „Alle Veranstaltungen“. Grund: Neben dem
+langen Wortlaut und „Anmelden“ brach der Name des Veranstalters mitten im Wort um.

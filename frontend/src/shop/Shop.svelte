@@ -69,7 +69,10 @@
           </a>
           <div class="flex flex-wrap items-center gap-x-2 sm:gap-x-4">
             {#if path !== '/'}
-              <a href="#{base || '/'}" class="inline-flex min-h-11 items-center text-sm font-medium text-ink">Alle Veranstaltungen</a>
+              <!-- The short word on a phone leaves the organizer's name its room. -->
+              <a href="#{base || '/'}" class="inline-flex min-h-11 items-center text-sm font-medium text-ink">
+                <span class="max-sm:hidden">Alle Veranstaltungen</span><span class="sm:hidden">Übersicht</span>
+              </a>
             {/if}
             <a href="#{base}/account" class="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-sm font-medium text-ink" aria-current={accountPath ? 'page' : undefined}>
               <!-- A phone has room for one of the two: the word to sign in, afterwards the symbol. -->
