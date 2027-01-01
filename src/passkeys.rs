@@ -13,12 +13,49 @@ use p256::pkcs8::DecodePublicKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{MySqlPool, Row};
+use sqlx::{AssertSqlSafe, MySqlPool, Row};
 
 const PRESENT: u8 = 0x01;
 const VERIFIED: u8 = 0x04;
 const WITH_CREDENTIAL: u8 = 0x40;
 const MAX_PER_PERSON: i64 = 20;
+
+/// Where passkeys are kept: staff and buyers are told apart by the tables, the checks are the same.
+pub struct Realm {
+    keys: &'static str,
+    challenges: &'static str,
+    owner: &'static str,
+    /// Who may sign in: a condition on the owner `u`, with one value for `scope` where it has one.
+    owners: &'static str,
+}
+
+pub const STAFF: Realm = Realm {
+    keys: "passkeys",
+    challenges: "passkey_challenges",
+    owner: "user_id",
+    owners: "users u ON u.id = p.user_id WHERE NOT u.disabled",
+};
+
+pub const BUYERS: Realm = Realm {
+    keys: "customer_passkeys",
+    challenges: "customer_passkey_challenges",
+    owner: "customer_id",
+    // An account belongs to one organizer.
+    owners: "customers u ON u.id = p.customer_id WHERE u.organizer_id = ?",
+};
+
+/// What the device shows next to a new passkey.
+pub struct Person<'a> {
+    /// Unique across realms: a device replaces a passkey with the same handle.
+    pub handle: &'a [u8],
+    pub name: &'a str,
+    pub display_name: &'a str,
+}
+
+fn sql(text: String) -> AssertSqlSafe<String> {
+    // Only table and column names of the two realms above are put in.
+    AssertSqlSafe(text)
+}
 
 /// Who the passkeys are for: the public address of this installation.
 pub struct Site<'a> {
@@ -75,15 +112,18 @@ fn bytes(value: &str) -> Option<Vec<u8>> {
 }
 
 /// A new challenge: for adding a passkey to `user`, or (`None`) for a sign-in.
-async fn challenge(db: &MySqlPool, user: Option<u64>) -> Result<String> {
-    sqlx::query("DELETE FROM passkey_challenges WHERE expires_at < UTC_TIMESTAMP()")
-        .execute(db)
-        .await?;
+async fn challenge(db: &MySqlPool, realm: &Realm, user: Option<u64>) -> Result<String> {
+    sqlx::query(sql(format!(
+        "DELETE FROM {} WHERE expires_at < UTC_TIMESTAMP()",
+        realm.challenges
+    )))
+    .execute(db)
+    .await?;
     let challenge = auth::secret();
-    sqlx::query(
-        "INSERT INTO passkey_challenges (challenge_hash, user_id, expires_at) \
-         VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 5 MINUTE)",
-    )
+    sqlx::query(sql(format!(
+        "INSERT INTO {} (challenge_hash, {}, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 5 MINUTE)",
+        realm.challenges, realm.owner
+    )))
     .bind(digest(&challenge))
     .bind(user)
     .execute(db)
@@ -94,6 +134,7 @@ async fn challenge(db: &MySqlPool, user: Option<u64>) -> Result<String> {
 /// Checks what the browser says it signed and uses up the challenge in it.
 async fn client_data(
     db: &MySqlPool,
+    realm: &Realm,
     site: &Site<'_>,
     json: &[u8],
     kind: &str,
@@ -106,9 +147,10 @@ async fn client_data(
     {
         return Ok(false);
     }
-    let used = sqlx::query(
-        "DELETE FROM passkey_challenges WHERE challenge_hash = ? AND user_id <=> ? AND expires_at > UTC_TIMESTAMP()",
-    )
+    let used = sqlx::query(sql(format!(
+        "DELETE FROM {} WHERE challenge_hash = ? AND {} <=> ? AND expires_at > UTC_TIMESTAMP()",
+        realm.challenges, realm.owner
+    )))
     .bind(digest(data["challenge"].as_str().unwrap_or_default()))
     .bind(user)
     .execute(db)
@@ -126,26 +168,26 @@ fn authenticator_data(site: &Site<'_>, data: &[u8]) -> Option<(u8, u32)> {
 
 pub async fn registration_options(
     db: &MySqlPool,
+    realm: &Realm,
     site: &Site<'_>,
     user_id: u64,
+    person: &Person<'_>,
     app_name: &str,
 ) -> Result<Value> {
-    let row = sqlx::query("SELECT email, name FROM users WHERE id = ?")
-        .bind(user_id)
-        .fetch_one(db)
-        .await?;
-    let exclude: Vec<String> =
-        sqlx::query_scalar("SELECT credential_id FROM passkeys WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_all(db)
-            .await?;
+    let exclude: Vec<String> = sqlx::query_scalar(sql(format!(
+        "SELECT credential_id FROM {} WHERE {} = ?",
+        realm.keys, realm.owner
+    )))
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
     Ok(json!({
-        "challenge": challenge(db, Some(user_id)).await?,
+        "challenge": challenge(db, realm, Some(user_id)).await?,
         "rp_id": site.id(),
         "rp_name": app_name,
-        "user_id": URL_SAFE_NO_PAD.encode(user_id.to_be_bytes()),
-        "user_name": row.try_get::<String, _>(0)?,
-        "display_name": row.try_get::<String, _>(1)?,
+        "user_id": URL_SAFE_NO_PAD.encode(person.handle),
+        "user_name": person.name,
+        "display_name": person.display_name,
         "exclude": exclude,
     }))
 }
@@ -153,6 +195,7 @@ pub async fn registration_options(
 /// Stores the passkey. The challenge was only handed out after the person's password.
 pub async fn register(
     db: &MySqlPool,
+    realm: &Realm,
     site: &Site<'_>,
     user_id: u64,
     new: &Registration,
@@ -161,7 +204,7 @@ pub async fn register(
         Error::Invalid("Der Passkey ließ sich nicht speichern. Bitte versuchen Sie es erneut.");
     let name = clean_name(&new.name, 100)?;
     let client = bytes(&new.client_data_json).ok_or(REFUSED)?;
-    if !client_data(db, site, &client, "webauthn.create", Some(user_id)).await? {
+    if !client_data(db, realm, site, &client, "webauthn.create", Some(user_id)).await? {
         return Err(REFUSED);
     }
     let data = bytes(&new.authenticator_data).ok_or(REFUSED)?;
@@ -180,20 +223,24 @@ pub async fn register(
     {
         return Err(REFUSED);
     }
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM passkeys WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(db)
-        .await?;
+    let count: i64 = sqlx::query_scalar(sql(format!(
+        "SELECT COUNT(*) FROM {} WHERE {} = ?",
+        realm.keys, realm.owner
+    )))
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
     if count >= MAX_PER_PERSON {
         return Err(Error::Invalid(
             "Mehr Passkeys sind nicht möglich. Bitte entfernen Sie zuerst einen.",
         ));
     }
     let credential = URL_SAFE_NO_PAD.encode(credential);
-    let done = sqlx::query(
-        "INSERT INTO passkeys (user_id, name, credential_hash, credential_id, public_key, sign_count, created_at) \
+    let done = sqlx::query(sql(format!(
+        "INSERT INTO {} ({}, name, credential_hash, credential_id, public_key, sign_count, created_at) \
          VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())",
-    )
+        realm.keys, realm.owner
+    )))
     .bind(user_id)
     .bind(name)
     .bind(digest(&credential))
@@ -212,12 +259,18 @@ pub async fn register(
 }
 
 /// Challenge for a sign-in. Nothing about any person is given away.
-pub async fn login_options(db: &MySqlPool, site: &Site<'_>) -> Result<Value> {
-    Ok(json!({"challenge": challenge(db, None).await?, "rp_id": site.id()}))
+pub async fn login_options(db: &MySqlPool, realm: &Realm, site: &Site<'_>) -> Result<Value> {
+    Ok(json!({"challenge": challenge(db, realm, None).await?, "rp_id": site.id()}))
 }
 
 /// The person the passkey belongs to, or `None` when anything does not fit.
-pub async fn verify_login(db: &MySqlPool, site: &Site<'_>, a: &Assertion) -> Result<Option<u64>> {
+pub async fn verify_login(
+    db: &MySqlPool,
+    realm: &Realm,
+    site: &Site<'_>,
+    scope: Option<u64>,
+    a: &Assertion,
+) -> Result<Option<u64>> {
     let (Some(client), Some(data), Some(signature)) = (
         bytes(&a.client_data_json),
         bytes(&a.authenticator_data),
@@ -225,16 +278,21 @@ pub async fn verify_login(db: &MySqlPool, site: &Site<'_>, a: &Assertion) -> Res
     ) else {
         return Ok(None);
     };
-    if !client_data(db, site, &client, "webauthn.get", None).await? {
+    if !client_data(db, realm, site, &client, "webauthn.get", None).await? {
         return Ok(None);
     }
-    let row = sqlx::query(
-        "SELECT p.id, p.user_id, p.public_key, p.sign_count FROM passkeys p JOIN users u ON u.id = p.user_id \
-         WHERE p.credential_hash = ? AND NOT u.disabled",
-    )
-    .bind(digest(&a.credential_id))
-    .fetch_optional(db)
-    .await?;
+    let lookup = sql(format!(
+        "SELECT p.id, p.{}, p.public_key, p.sign_count FROM {} p JOIN {} AND p.credential_hash = ?",
+        realm.owner, realm.keys, realm.owners
+    ));
+    let mut query = sqlx::query(lookup);
+    if let Some(scope) = scope {
+        query = query.bind(scope);
+    }
+    let row = query
+        .bind(digest(&a.credential_id))
+        .fetch_optional(db)
+        .await?;
     let (Some(row), Some((_, counter))) = (row, authenticator_data(site, &data)) else {
         return Ok(None);
     };
@@ -250,19 +308,23 @@ pub async fn verify_login(db: &MySqlPool, site: &Site<'_>, a: &Assertion) -> Res
     if !good || (stored > 0 && counter <= stored) {
         return Ok(None);
     }
-    sqlx::query("UPDATE passkeys SET sign_count = ?, last_used_at = UTC_TIMESTAMP() WHERE id = ?")
-        .bind(counter)
-        .bind(row.try_get::<u64, _>(0)?)
-        .execute(db)
-        .await?;
+    sqlx::query(sql(format!(
+        "UPDATE {} SET sign_count = ?, last_used_at = UTC_TIMESTAMP() WHERE id = ?",
+        realm.keys
+    )))
+    .bind(counter)
+    .bind(row.try_get::<u64, _>(0)?)
+    .execute(db)
+    .await?;
     Ok(Some(row.try_get(1)?))
 }
 
-pub async fn list(db: &MySqlPool, user_id: u64) -> Result<Vec<Passkey>> {
-    let rows = sqlx::query(
+pub async fn list(db: &MySqlPool, realm: &Realm, user_id: u64) -> Result<Vec<Passkey>> {
+    let rows = sqlx::query(sql(format!(
         "SELECT id, name, DATE_FORMAT(created_at, '%Y-%m-%dT%TZ'), DATE_FORMAT(last_used_at, '%Y-%m-%dT%TZ') \
-         FROM passkeys WHERE user_id = ? ORDER BY id",
-    )
+         FROM {} WHERE {} = ? ORDER BY id",
+        realm.keys, realm.owner
+    )))
     .bind(user_id)
     .fetch_all(db)
     .await?;
@@ -278,12 +340,15 @@ pub async fn list(db: &MySqlPool, user_id: u64) -> Result<Vec<Passkey>> {
         .collect()
 }
 
-pub async fn remove(db: &MySqlPool, user_id: u64, id: u64) -> Result<()> {
-    let done = sqlx::query("DELETE FROM passkeys WHERE id = ? AND user_id = ?")
-        .bind(id)
-        .bind(user_id)
-        .execute(db)
-        .await?;
+pub async fn remove(db: &MySqlPool, realm: &Realm, user_id: u64, id: u64) -> Result<()> {
+    let done = sqlx::query(sql(format!(
+        "DELETE FROM {} WHERE id = ? AND {} = ?",
+        realm.keys, realm.owner
+    )))
+    .bind(id)
+    .bind(user_id)
+    .execute(db)
+    .await?;
     if done.rows_affected() == 0 {
         return Err(Error::NotFound);
     }

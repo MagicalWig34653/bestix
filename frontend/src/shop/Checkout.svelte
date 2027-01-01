@@ -3,9 +3,11 @@
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { Checkbox } from '$lib/components/ui/checkbox';
+  import { Label } from '$lib/components/ui/label';
   import { api, ApiError, formatPrice, formatStart } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
+  import { buyer } from '$lib/shop/account.svelte';
   import { campaignFor, cart, chooseEvent, dropTask, emptyCart, pageHeading, prepareTask, selected, task, type ShopEvent } from '$lib/shop/shop.svelte';
   import Input from './Input.svelte';
   import TicketStack from '$lib/ticket/TicketStack.svelte';
@@ -19,21 +21,37 @@
     // Reloaded or opened directly: the choice comes first.
     if (selected(event).length === 0 || !event.open) location.replace(`#${base}/event/${id}`);
     else prepareTask().catch(() => {});
+    fill();
     return event;
   }
+
+  /** What the account knows fills the empty fields; typed input stays. */
+  function fill() {
+    const account = buyer.account;
+    if (!account) return void (cart.companyId = 0);
+    cart.name ||= account.name;
+    cart.street ||= account.street;
+    cart.postalCode ||= account.postal_code;
+    cart.city ||= account.city;
+  }
+
+  const companies = $derived(buyer.account?.companies.filter((c) => c.role !== 'invited') ?? []);
+  const forCompany = $derived(companies.find((c) => c.id === cart.companyId));
 
   let errors = $state<Record<string, string>>({});
   let failed = $state('');
   let busy = $state(false);
 
   const total = (event: ShopEvent) => selected(event).reduce((sum, t) => sum + t.price_cents * t.quantity, 0);
-  const needsAddress = (event: ShopEvent) => total(event) > 0 && (cart.company || total(event) > event.address_from_cents);
+  // A company account brings its billing address with it.
+  const needsAddress = (event: ShopEvent) =>
+    !forCompany && total(event) > 0 && (cart.company || total(event) > event.address_from_cents);
 
   function check(event: ShopEvent) {
     const found: Record<string, string> = {};
     if (!cart.name.trim()) found.name = 'Bitte geben Sie Ihren Namen an.';
-    if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*\.[^\s@.]{2,}$/.test(cart.email.trim())) found.email = 'Bitte geben Sie eine E-Mail-Adresse an, zum Beispiel name@example.de.';
-    if (cart.company && !cart.companyName.trim()) found.company = 'Bitte geben Sie den Namen der Firma an.';
+    if (!buyer.account && !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*\.[^\s@.]{2,}$/.test(cart.email.trim())) found.email = 'Bitte geben Sie eine E-Mail-Adresse an, zum Beispiel name@example.de.';
+    if (!forCompany && cart.company && !cart.companyName.trim()) found.company = 'Bitte geben Sie den Namen der Firma an.';
     if (needsAddress(event)) {
       if (!cart.street.trim()) found.street = 'Bitte geben Sie Straße und Hausnummer an.';
       if (!cart.postalCode.trim()) found.postal = 'Bitte geben Sie die Postleitzahl an.';
@@ -61,7 +79,9 @@
         items: selected(event).map((t) => ({ ticket_type_id: t.id, quantity: t.quantity })),
         name: cart.name,
         email: cart.email,
-        company: cart.company ? cart.companyName : '',
+        company: !forCompany && cart.company ? cart.companyName : '',
+        company_id: forCompany?.id ?? null,
+        signed_in: !!buyer.account,
         street: address ? cart.street : '',
         postal_code: address ? cart.postalCode : '',
         city: address ? cart.city : '',
@@ -69,12 +89,15 @@
         campaign: campaignFor(id),
         challenge,
         nonce,
-      });
+      }, buyer.account?.csrf);
+      if (buyer.account) buyer.refresh().catch(() => {});
       dropTask();
       emptyCart();
       location.hash = `${base}/order/${token}`;
     } catch (e) {
       failed = (e as Error).message;
+      // The sign-in ended: show what a guest sees before anything is ordered.
+      if (e instanceof ApiError && e.status === 401) buyer.refresh().catch(() => {});
       // Anything but a mistake in the form may have used the task up.
       if (!(e instanceof ApiError) || failed.includes('Sicherheitsprüfung')) dropTask();
     } finally {
@@ -99,13 +122,38 @@
       <Card.Root class="min-w-0 md:row-start-1">
         <Card.Content class="flex flex-col gap-4">
           <h1 class="m-0 text-xl font-semibold outline-none" use:pageHeading={`Ihre Angaben – ${event.organizer.name}`}>Ihre Angaben</h1>
+          {#if buyer.account}
+            <p class="m-0 break-words">Angemeldet als <b>{buyer.account.email}</b></p>
+          {:else}
+            <p class="m-0 text-sm text-muted-foreground">
+              Sie haben ein Konto? <a href="#{base}/account">Anmelden</a>. Bestellen geht auch ohne.
+            </p>
+          {/if}
+          {#if companies.length}
+            <div class="flex flex-col gap-1.5">
+              <Label for="buyer-for">Für wen bestellen Sie?</Label>
+              <select id="buyer-for" class="pick-list min-h-11 rounded-lg border border-input bg-card px-3 text-foreground" bind:value={cart.companyId}>
+                <option value={0}>Für mich</option>
+                {#each companies as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+              </select>
+            </div>
+          {/if}
+          {#if forCompany}
+            <p class="m-0 text-sm text-muted-foreground break-words">
+              Die Rechnung geht an {forCompany.name}, {forCompany.street}, {forCompany.postal_code} {forCompany.city}.
+            </p>
+          {/if}
           <Input id="buyer-name" label="Name" autocomplete="name" error={errors.name} bind:value={cart.name} />
-          <Input id="buyer-email" label="E-Mail" type="email" autocomplete="email" error={errors.email} bind:value={cart.email} />
-          <label class="flex min-h-11 items-center gap-3">
-            <Checkbox bind:checked={cart.company} />
-            <span>Ich bestelle als Firma</span>
-          </label>
-          {#if cart.company}
+          {#if !buyer.account}
+            <Input id="buyer-email" label="E-Mail" type="email" autocomplete="email" error={errors.email} bind:value={cart.email} />
+          {/if}
+          {#if !forCompany}
+            <label class="flex min-h-11 items-center gap-3">
+              <Checkbox bind:checked={cart.company} />
+              <span>Ich bestelle als Firma</span>
+            </label>
+          {/if}
+          {#if !forCompany && cart.company}
             <Input id="buyer-company" label="Firma" autocomplete="organization" error={errors.company} bind:value={cart.companyName} />
           {/if}
           {#if needsAddress(event)}

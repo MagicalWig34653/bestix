@@ -8,7 +8,8 @@ use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
 use crate::{
-    invoices, layout, mails, mcp, oauth, orders, organizers, payments, reports, settings, shop,
+    customer_groups, customers, invoices, layout, mails, mcp, oauth, orders, organizers, payments,
+    reports, settings, shop,
 };
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
@@ -84,7 +85,7 @@ struct Signed {
     csrf: String,
 }
 
-fn cookie(headers: &HeaderMap) -> Option<String> {
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -92,29 +93,33 @@ fn cookie(headers: &HeaderMap) -> Option<String> {
         .flat_map(|v| v.split(';'))
         .find_map(|p| {
             p.trim()
-                .strip_prefix(COOKIE)?
+                .strip_prefix(name)?
                 .strip_prefix('=')
                 .map(str::to_string)
         })
+}
+
+fn check_csrf(headers: &HeaderMap, csrf: &str) -> Result<()> {
+    let sent = headers
+        .get("x-csrf-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if auth::digest(sent) != auth::digest(csrf) {
+        return Err(Error::Forbidden(
+            "Die Seite ist veraltet. Bitte laden Sie sie neu.",
+        ));
+    }
+    Ok(())
 }
 
 impl FromRequestParts<Arc<App>> for Signed {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
-        let token = cookie(&parts.headers).ok_or(Error::NotSignedIn)?;
+        let token = cookie(&parts.headers, COOKIE).ok_or(Error::NotSignedIn)?;
         let (user_id, csrf) = auth::session(&app.db, &token).await?;
         if parts.method != Method::GET {
-            let sent = parts
-                .headers
-                .get("x-csrf-token")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default();
-            if auth::digest(sent) != auth::digest(&csrf) {
-                return Err(Error::Forbidden(
-                    "Die Seite ist veraltet. Bitte laden Sie sie neu.",
-                ));
-            }
+            check_csrf(&parts.headers, &csrf)?;
         }
         Ok(Signed {
             actor: accounts::actor(&app.db, user_id).await?,
@@ -159,14 +164,19 @@ struct ShopQuery {
 async fn shop_front(State(app): Shared, headers: HeaderMap, Query(q): Query<ShopQuery>) -> Answer {
     let own = shop::of_host(&app.db, host(&headers)).await?;
     let id = own.or(q.organizer).ok_or(Error::NotFound)?;
-    let mut front = shop::front(&app.db, id).await?;
+    let customer = buyer_of(&app, &headers, id).await?;
+    let mut front = shop::front(&app.db, id, customer.map(|c| c.id)).await?;
     front["own_domain"] = json!(own.is_some());
     Ok(Json(front))
 }
 
 async fn shop_event(State(app): Shared, headers: HeaderMap, Path(id): Path<u64>) -> Answer {
     let own = shop::of_host(&app.db, host(&headers)).await?;
-    Ok(Json(shop::event(&app.db, id, own).await?))
+    let organizer = shop::organizer_of(&app.db, id, own).await?;
+    let customer = buyer_of(&app, &headers, organizer).await?;
+    Ok(Json(
+        shop::event(&app.db, id, own, customer.map(|c| c.id)).await?,
+    ))
 }
 
 async fn shop_challenge(State(app): Shared) -> Answer {
@@ -181,7 +191,19 @@ async fn shop_order(
 ) -> Result<Response> {
     let ip = client_ip(&app, peer, &headers);
     let own = shop::of_host(&app.db, host(&headers)).await?;
-    let token = shop::order(&app.db, &app.config.data_key, &ip, own, body).await?;
+    let account = match body.signed_in {
+        true => {
+            let organizer = shop::organizer_of(&app.db, body.event_id, own).await?;
+            let session = buyer_of(&app, &headers, organizer)
+                .await?
+                .ok_or(Error::NotSignedIn)?;
+            check_csrf(&headers, &session.csrf)?;
+            Some(session)
+        }
+        false => None,
+    };
+    let key = &app.config.data_key;
+    let token = shop::order(&app.db, key, &ip, own, account.as_ref(), body).await?;
     Ok((StatusCode::CREATED, Json(json!({"token": token}))).into_response())
 }
 
@@ -298,6 +320,10 @@ fn download(name: &str, pdf: Vec<u8>) -> Response {
 }
 
 fn session_cookie(app: &App, value: &str, max_age: u32) -> (header::HeaderName, String) {
+    set_cookie(app, COOKIE, value, max_age)
+}
+
+fn set_cookie(app: &App, name: &str, value: &str, max_age: u32) -> (header::HeaderName, String) {
     let secure = if app.config.public_url.starts_with("https://") {
         "; Secure"
     } else {
@@ -305,7 +331,7 @@ fn session_cookie(app: &App, value: &str, max_age: u32) -> (header::HeaderName, 
     };
     (
         header::SET_COOKIE,
-        format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"),
+        format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"),
     )
 }
 
@@ -376,7 +402,7 @@ async fn passkey_login_challenge(
     // Counts against the address like a password attempt, so nobody can fill the table.
     let ip = client_ip(&app, peer, &headers);
     brake::attempt(&app.db, &ip, "passkey").await?;
-    let options = passkeys::login_options(&app.db, &site(&app)).await?;
+    let options = passkeys::login_options(&app.db, &passkeys::STAFF, &site(&app)).await?;
     Ok(Json(options))
 }
 
@@ -387,7 +413,9 @@ async fn passkey_login(
     Json(body): Json<Assertion>,
 ) -> Result<Response> {
     let ip = client_ip(&app, peer, &headers);
-    let Some(user_id) = passkeys::verify_login(&app.db, &site(&app), &body).await? else {
+    let Some(user_id) =
+        passkeys::verify_login(&app.db, &passkeys::STAFF, &site(&app), None, &body).await?
+    else {
         let message = "Die Anmeldung mit diesem Passkey hat nicht geklappt.";
         return Ok((StatusCode::UNAUTHORIZED, Json(json!({"error": message}))).into_response());
     };
@@ -396,7 +424,9 @@ async fn passkey_login(
 }
 
 async fn passkey_list(State(app): Shared, s: Signed) -> Answer {
-    Ok(Json(json!(passkeys::list(&app.db, s.actor.user_id).await?)))
+    Ok(Json(json!(
+        passkeys::list(&app.db, &passkeys::STAFF, s.actor.user_id).await?
+    )))
 }
 
 #[derive(Deserialize)]
@@ -411,8 +441,17 @@ async fn passkey_register_challenge(
 ) -> Answer {
     accounts::check_password(&app.db, s.actor.user_id, &b.password).await?;
     let name = settings::app_name(&app.db).await?;
+    let user = accounts::user(&app.db, s.actor.user_id).await?;
+    let person = passkeys::Person {
+        handle: &s.actor.user_id.to_be_bytes(),
+        name: &user.email,
+        display_name: &user.name,
+    };
+    let site = site(&app);
+    let realm = &passkeys::STAFF;
     let options =
-        passkeys::registration_options(&app.db, &site(&app), s.actor.user_id, &name).await?;
+        passkeys::registration_options(&app.db, realm, &site, s.actor.user_id, &person, &name)
+            .await?;
     Ok(Json(options))
 }
 
@@ -421,12 +460,13 @@ async fn passkey_add(
     s: Signed,
     Json(b): Json<Registration>,
 ) -> Result<Response> {
-    let id = passkeys::register(&app.db, &site(&app), s.actor.user_id, &b).await?;
+    let id =
+        passkeys::register(&app.db, &passkeys::STAFF, &site(&app), s.actor.user_id, &b).await?;
     Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
 }
 
 async fn passkey_remove(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
-    passkeys::remove(&app.db, s.actor.user_id, id).await?;
+    passkeys::remove(&app.db, &passkeys::STAFF, s.actor.user_id, id).await?;
     ok()
 }
 
@@ -1137,6 +1177,430 @@ async fn oauth_consent(State(app): Shared, s: Signed, Json(b): Json<Consent>) ->
     Ok(Json(json!({ "redirect": redirect })))
 }
 
+// ---- Buyer accounts ----------------------------------------------------------------------------------------
+
+/// One cookie per organizer, so an account at one never stands in for one at another.
+fn buyer_cookie(organizer: u64) -> String {
+    format!("bestix_customer_{organizer}")
+}
+
+/// The signed-in buyer of this organizer, if there is one.
+async fn buyer_of(
+    app: &App,
+    headers: &HeaderMap,
+    organizer: u64,
+) -> Result<Option<customers::Session>> {
+    let Some(token) = cookie(headers, &buyer_cookie(organizer)) else {
+        return Ok(None);
+    };
+    match customers::session(&app.db, &app.config.data_key, organizer, &token).await {
+        Err(Error::NotSignedIn) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+/// The organizer a request is about; a shop's own domain serves only its own.
+async fn account_organizer(app: &App, headers: &HeaderMap, organizer: u64) -> Result<u64> {
+    match shop::of_host(&app.db, host(headers)).await? {
+        Some(own) if own != organizer => Err(Error::NotFound),
+        _ => Ok(organizer),
+    }
+}
+
+/// A signed-in buyer. Changing requests also need the CSRF token of the session.
+struct Buyer(customers::Session);
+
+impl FromRequestParts<Arc<App>> for Buyer {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self> {
+        // Every route below names the organizer first.
+        let organizer = parts
+            .uri
+            .path()
+            .strip_prefix("/api/shop/")
+            .and_then(|rest| rest.split('/').next())
+            .and_then(|id| id.parse().ok())
+            .ok_or(Error::NotFound)?;
+        let organizer = account_organizer(app, &parts.headers, organizer).await?;
+        let session = buyer_of(app, &parts.headers, organizer)
+            .await?
+            .ok_or(Error::NotSignedIn)?;
+        if parts.method != Method::GET {
+            check_csrf(&parts.headers, &session.csrf)?;
+        }
+        Ok(Buyer(session))
+    }
+}
+
+/// A fresh session and what the shop needs to know about the buyer.
+async fn buyer_signed_in(app: &App, organizer: u64, customer: u64) -> Result<Response> {
+    let (token, csrf) = customers::start_session(&app.db, customer).await?;
+    let key = &app.config.data_key;
+    let session = customers::session(&app.db, key, organizer, &token).await?;
+    let view = customers::view(&app.db, key, &session).await?;
+    debug_assert_eq!(view["csrf"], csrf);
+    let cookie = set_cookie(app, &buyer_cookie(organizer), &token, 30 * 24 * 3600);
+    Ok(([cookie], Json(view)).into_response())
+}
+
+#[derive(Deserialize)]
+struct Email {
+    email: String,
+}
+
+async fn account_login(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(organizer): Path<u64>,
+    Json(b): Json<Email>,
+) -> Answer {
+    let organizer = account_organizer(&app, &headers, organizer).await?;
+    let ip = client_ip(&app, peer, &headers);
+    let request = customers::request_login(&app.db, &app.config, &ip, organizer, &b.email).await?;
+    Ok(Json(json!({"request": request})))
+}
+
+#[derive(Deserialize)]
+struct Link {
+    token: String,
+}
+
+async fn account_login_link(
+    State(app): Shared,
+    headers: HeaderMap,
+    Path(organizer): Path<u64>,
+    Json(b): Json<Link>,
+) -> Result<Response> {
+    let organizer = account_organizer(&app, &headers, organizer).await?;
+    let key = &app.config.data_key;
+    let customer = customers::login_by_link(&app.db, key, organizer, &b.token).await?;
+    buyer_signed_in(&app, organizer, customer).await
+}
+
+#[derive(Deserialize)]
+struct Code {
+    request: String,
+    code: String,
+}
+
+async fn account_login_code(
+    State(app): Shared,
+    headers: HeaderMap,
+    Path(organizer): Path<u64>,
+    Json(b): Json<Code>,
+) -> Result<Response> {
+    let organizer = account_organizer(&app, &headers, organizer).await?;
+    let key = &app.config.data_key;
+    let customer = customers::login_by_code(&app.db, key, organizer, &b.request, &b.code).await?;
+    buyer_signed_in(&app, organizer, customer).await
+}
+
+/// Passkeys are bound to the address the shop is opened at.
+async fn shop_origin(app: &App, headers: &HeaderMap) -> Result<String> {
+    let public = &app.config.public_url;
+    let Some(own) = shop::of_host(&app.db, host(headers)).await? else {
+        return Ok(public.clone());
+    };
+    Ok(shop::shop_url(public, own, &shop::host_name(host(headers))))
+}
+
+async fn account_passkey_login_challenge(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(organizer): Path<u64>,
+) -> Answer {
+    account_organizer(&app, &headers, organizer).await?;
+    let ip = client_ip(&app, peer, &headers);
+    brake::attempt(&app.db, &ip, "customer passkey").await?;
+    let origin = shop_origin(&app, &headers).await?;
+    let site = Site { origin: &origin };
+    Ok(Json(
+        passkeys::login_options(&app.db, &passkeys::BUYERS, &site).await?,
+    ))
+}
+
+async fn account_passkey_login(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(organizer): Path<u64>,
+    Json(body): Json<Assertion>,
+) -> Result<Response> {
+    let organizer = account_organizer(&app, &headers, organizer).await?;
+    let origin = shop_origin(&app, &headers).await?;
+    let site = Site { origin: &origin };
+    let realm = &passkeys::BUYERS;
+    let found = passkeys::verify_login(&app.db, realm, &site, Some(organizer), &body).await?;
+    let Some(customer) = found else {
+        let message = "Die Anmeldung mit diesem Passkey hat nicht geklappt.";
+        return Ok((StatusCode::UNAUTHORIZED, Json(json!({"error": message}))).into_response());
+    };
+    let ip = client_ip(&app, peer, &headers);
+    brake::succeeded(&app.db, &ip, "customer passkey").await?;
+    buyer_signed_in(&app, organizer, customer).await
+}
+
+/// Adding a passkey needs a sign-in that just happened, as there is no password to ask for.
+fn fresh(s: &customers::Session) -> Result<()> {
+    match s.fresh {
+        true => Ok(()),
+        false => Err(Error::Forbidden(
+            "Bitte melden Sie sich neu an, um einen Passkey hinzuzufügen.",
+        )),
+    }
+}
+
+async fn account_passkey_challenge(
+    State(app): Shared,
+    headers: HeaderMap,
+    Buyer(s): Buyer,
+) -> Answer {
+    fresh(&s)?;
+    let origin = shop_origin(&app, &headers).await?;
+    let name: String = sqlx::query_scalar("SELECT name FROM organizers WHERE id = ?")
+        .bind(s.organizer)
+        .fetch_one(&app.db)
+        .await?;
+    let handle = [b"c".as_slice(), &s.id.to_be_bytes()].concat();
+    let shown = format!("{} ({name})", s.email);
+    let person = passkeys::Person {
+        handle: &handle,
+        name: &shown,
+        display_name: &shown,
+    };
+    let system = settings::app_name(&app.db).await?;
+    let site = Site { origin: &origin };
+    let realm = &passkeys::BUYERS;
+    Ok(Json(
+        passkeys::registration_options(&app.db, realm, &site, s.id, &person, &system).await?,
+    ))
+}
+
+async fn account_passkey_add(
+    State(app): Shared,
+    headers: HeaderMap,
+    Buyer(s): Buyer,
+    Json(b): Json<Registration>,
+) -> Result<Response> {
+    fresh(&s)?;
+    let origin = shop_origin(&app, &headers).await?;
+    let site = Site { origin: &origin };
+    let id = passkeys::register(&app.db, &passkeys::BUYERS, &site, s.id, &b).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
+}
+
+async fn account_passkey_remove(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Path((_, id)): Path<(u64, u64)>,
+) -> Answer {
+    passkeys::remove(&app.db, &passkeys::BUYERS, s.id, id).await?;
+    ok()
+}
+
+async fn account_view(State(app): Shared, Buyer(s): Buyer) -> Answer {
+    Ok(Json(
+        customers::view(&app.db, &app.config.data_key, &s).await?,
+    ))
+}
+
+async fn account_save(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Json(b): Json<customers::Profile>,
+) -> Answer {
+    customers::save_profile(&app.db, &app.config.data_key, &s, &b).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct Sure {
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn account_delete(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Json(b): Json<Sure>,
+) -> Result<Response> {
+    if !b.confirm {
+        return Err(Error::Invalid("Bitte bestätigen Sie das Löschen."));
+    }
+    customers::delete(&app.db, &app.config.data_key, &s).await?;
+    let cookie = set_cookie(&app, &buyer_cookie(s.organizer), "", 0);
+    Ok(([cookie], Json(json!({"ok": true}))).into_response())
+}
+
+async fn account_logout(State(app): Shared, Buyer(s): Buyer) -> Result<Response> {
+    customers::sign_out(&app.db, &s).await?;
+    let cookie = set_cookie(&app, &buyer_cookie(s.organizer), "", 0);
+    Ok(([cookie], Json(json!({"ok": true}))).into_response())
+}
+
+async fn account_orders(State(app): Shared, Buyer(s): Buyer) -> Answer {
+    Ok(Json(json!(
+        customers::order_list(&app.db, &app.config.data_key, &s).await?
+    )))
+}
+
+async fn account_file(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Path((_, order, name)): Path<(u64, u64, String)>,
+) -> Result<Response> {
+    let key = &app.config.data_key;
+    let (file, pdf) = customers::order_file(&app.db, key, &s, order, &name).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{file}\""),
+            ),
+        ],
+        pdf,
+    )
+        .into_response())
+}
+
+async fn company_create(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Json(b): Json<customers::Address>,
+) -> Result<Response> {
+    let id = customers::create_company(&app.db, &app.config.data_key, &s, &b).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
+}
+
+async fn company_update(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Path((_, id)): Path<(u64, u64)>,
+    Json(b): Json<customers::Address>,
+) -> Answer {
+    customers::update_company(&app.db, &app.config.data_key, &s, id, &b).await?;
+    ok()
+}
+
+async fn company_accept(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Path((_, id)): Path<(u64, u64)>,
+) -> Answer {
+    customers::accept(&app.db, &s, id).await?;
+    ok()
+}
+
+async fn company_invite(
+    State(app): Shared,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Buyer(s): Buyer,
+    Path((_, id)): Path<(u64, u64)>,
+    Json(b): Json<Email>,
+) -> Answer {
+    let ip = client_ip(&app, peer, &headers);
+    customers::invite(&app.db, &app.config, &ip, &s, id, &b.email).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct Role {
+    role: String,
+}
+
+async fn company_role(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Path((_, id, member)): Path<(u64, u64, u64)>,
+    Json(b): Json<Role>,
+) -> Answer {
+    customers::set_role(&app.db, &s, id, member, &b.role).await?;
+    ok()
+}
+
+async fn company_remove(
+    State(app): Shared,
+    Buyer(s): Buyer,
+    Path((_, id, member)): Path<(u64, u64, u64)>,
+) -> Answer {
+    customers::remove_member(&app.db, &s, id, member).await?;
+    ok()
+}
+
+// ---- Customer groups ---------------------------------------------------------------------------------------
+
+async fn customer_group_list(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(
+        customer_groups::list(&app.db, key, &s.actor, id).await?,
+    ))
+}
+
+async fn customer_group_create(
+    State(app): Shared,
+    s: Signed,
+    Path(organizer): Path<u64>,
+    Json(b): Json<Name>,
+) -> Result<Response> {
+    let id = customer_groups::save(&app.db, &s.actor, organizer, None, &b.name).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": id}))).into_response())
+}
+
+async fn customer_group_update(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<Name>,
+) -> Answer {
+    customer_groups::save(&app.db, &s.actor, 0, Some(id), &b.name).await?;
+    ok()
+}
+
+async fn customer_group_delete(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    customer_groups::delete(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct GroupPrice {
+    /// Left out or null: the regular price again.
+    #[serde(default)]
+    price_cents: Option<u64>,
+}
+
+async fn customer_group_price(
+    State(app): Shared,
+    s: Signed,
+    Path((id, ticket)): Path<(u64, u64)>,
+    Json(b): Json<GroupPrice>,
+) -> Answer {
+    customer_groups::set_price(&app.db, &s.actor, id, ticket, b.price_cents).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct Assignment {
+    email: String,
+    #[serde(default)]
+    group_id: Option<u64>,
+}
+
+async fn customer_assign(
+    State(app): Shared,
+    s: Signed,
+    Path(organizer): Path<u64>,
+    Json(b): Json<Assignment>,
+) -> Answer {
+    let key = &app.config.data_key;
+    customer_groups::assign(&app.db, key, &s.actor, organizer, &b.email, b.group_id).await?;
+    ok()
+}
+
 /// Embedded interface. Routes live in the fragment, so only files are looked up here.
 async fn asset(uri: Uri) -> Response {
     let path = match uri.path().trim_start_matches('/') {
@@ -1258,6 +1722,78 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/shop/orders", post(shop_order))
         .route("/api/shop/orders/{token}", get(shop_confirmation))
         .route("/api/shop/orders/{token}/invoice", get(shop_invoice))
+        .route(
+            "/api/shop/{organizer}/account",
+            get(account_view).put(account_save).delete(account_delete),
+        )
+        .route("/api/shop/{organizer}/account/login", post(account_login))
+        .route(
+            "/api/shop/{organizer}/account/login/link",
+            post(account_login_link),
+        )
+        .route(
+            "/api/shop/{organizer}/account/login/code",
+            post(account_login_code),
+        )
+        .route(
+            "/api/shop/{organizer}/account/login/passkey/challenge",
+            post(account_passkey_login_challenge),
+        )
+        .route(
+            "/api/shop/{organizer}/account/login/passkey",
+            post(account_passkey_login),
+        )
+        .route("/api/shop/{organizer}/account/logout", post(account_logout))
+        .route(
+            "/api/shop/{organizer}/account/passkeys",
+            post(account_passkey_add),
+        )
+        .route(
+            "/api/shop/{organizer}/account/passkeys/challenge",
+            post(account_passkey_challenge),
+        )
+        .route(
+            "/api/shop/{organizer}/account/passkeys/{id}",
+            delete(account_passkey_remove),
+        )
+        .route("/api/shop/{organizer}/account/orders", get(account_orders))
+        .route(
+            "/api/shop/{organizer}/account/orders/{order}/{file}",
+            get(account_file),
+        )
+        .route(
+            "/api/shop/{organizer}/account/companies",
+            post(company_create),
+        )
+        .route(
+            "/api/shop/{organizer}/account/companies/{id}",
+            put(company_update),
+        )
+        .route(
+            "/api/shop/{organizer}/account/companies/{id}/accept",
+            post(company_accept),
+        )
+        .route(
+            "/api/shop/{organizer}/account/companies/{id}/members",
+            post(company_invite),
+        )
+        .route(
+            "/api/shop/{organizer}/account/companies/{id}/members/{member}",
+            put(company_role).delete(company_remove),
+        )
+        .route(
+            "/api/organizers/{id}/customer-groups",
+            get(customer_group_list).post(customer_group_create),
+        )
+        .route("/api/organizers/{id}/customers", post(customer_assign))
+        .route(
+            "/api/customer-groups/{id}",
+            put(customer_group_update).delete(customer_group_delete),
+        )
+        .route(
+            "/api/customer-groups/{id}/prices/{ticket}",
+            put(customer_group_price),
+        )
         .route("/api/organizers/{id}/documents", get(documents_read))
         .route("/api/organizers/{id}/documents/{kind}", put(document_save))
         .route(

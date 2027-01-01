@@ -30,10 +30,18 @@ pub struct NewOrder {
     pub city: String,
     pub buyer_reference: String,
     pub newsletter: bool,
+    /// The signed-in buyer, decided by the service: their group's prices apply.
+    pub account: Option<Account>,
     /// Code of the campaign link the buyer came through; empty or unknown ones are not counted.
     pub campaign: String,
     /// (ticket type, quantity)
     pub items: Vec<(u64, u32)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Account {
+    pub customer_id: u64,
+    pub company_id: Option<u64>,
 }
 
 pub struct Placed {
@@ -64,6 +72,27 @@ fn field<'a>(value: &'a str, max: usize, required: bool, message: &'static str) 
         return Err(Error::Invalid(message));
     }
     Ok(value)
+}
+
+/// An address that can receive the invoice and the tickets, without surrounding spaces.
+pub(crate) fn mail_address(email: &str) -> Result<&str> {
+    let email = email.trim();
+    if email.len() > 254
+        || email.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !email.split_once('@').is_some_and(|(local, domain)| {
+            // A domain without a dot or with a one letter ending cannot receive mail.
+            !local.is_empty()
+                && domain.split('.').all(|label| !label.is_empty())
+                && domain
+                    .rsplit_once('.')
+                    .is_some_and(|(_, last)| last.len() >= 2)
+        })
+    {
+        return Err(Error::Invalid(
+            "Die E-Mail-Adresse sieht nicht richtig aus.",
+        ));
+    }
+    Ok(email)
 }
 
 /// A connection whose next transaction sees what others have committed. With the default isolation level,
@@ -99,7 +128,7 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
         company => format!("{company} ({person})"),
     };
     let name = name.as_str();
-    let email = new.email.trim();
+    let email = mail_address(&new.email)?;
     let street = field(&new.street, 200, false, "Die Anschrift ist zu lang.")?;
     let postal_code = field(&new.postal_code, 12, false, "Die Postleitzahl ist zu lang.")?;
     let city = field(&new.city, 100, false, "Der Ort ist zu lang.")?;
@@ -111,21 +140,6 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     )?;
     let address = format!("{street}\n{postal_code} {city}");
     let address = address.trim();
-    if email.len() > 254
-        || email.chars().any(|c| c.is_whitespace() || c.is_control())
-        || !email.split_once('@').is_some_and(|(local, domain)| {
-            // A domain without a dot or with a one letter ending cannot receive the invoice and the tickets.
-            !local.is_empty()
-                && domain.split('.').all(|label| !label.is_empty())
-                && domain
-                    .rsplit_once('.')
-                    .is_some_and(|(_, last)| last.len() >= 2)
-        })
-    {
-        return Err(Error::Invalid(
-            "Die E-Mail-Adresse sieht nicht richtig aus.",
-        ));
-    }
     let mut wanted: BTreeMap<u64, u64> = BTreeMap::new();
     for (ticket, quantity) in &new.items {
         if *quantity == 0 {
@@ -166,8 +180,13 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     let mut places: BTreeMap<u64, u64> = BTreeMap::new();
     for (&ticket, &quantity) in &wanted {
         let row = sqlx::query(
-            "SELECT quota_id, name, price_cents, tax_rate_bp FROM ticket_types WHERE id = ? AND event_id = ?",
+            "SELECT t.quota_id, t.name, COALESCE(p.price_cents, t.price_cents), t.tax_rate_bp FROM ticket_types t \
+             LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
+             AND p.group_id = (SELECT group_id FROM customers WHERE id = ? AND organizer_id = ?) \
+             WHERE t.id = ? AND t.event_id = ?",
         )
+        .bind(new.account.map_or(0, |a| a.customer_id))
+        .bind(organizer)
         .bind(ticket)
         .bind(new.event_id)
         .fetch_optional(&mut *tx)
@@ -233,6 +252,13 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     if !company.is_empty() {
         sqlx::query("UPDATE orders SET buyer_person = ? WHERE id = ?")
             .bind(key.encrypt(organizer, "buyer_person", person)?)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(company) = new.account.and_then(|a| a.company_id) {
+        sqlx::query("UPDATE orders SET company_id = ? WHERE id = ?")
+            .bind(company)
             .bind(id)
             .execute(&mut *tx)
             .await?;

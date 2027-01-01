@@ -4,6 +4,7 @@
 use crate::accounts::{Actor, SETTINGS_MANAGE};
 use crate::auth::{self, brake};
 use crate::crypto::DataKey;
+use crate::customers;
 use crate::error::{Error, Result};
 use crate::events::venue_now;
 use crate::invoices::{self, Invoice};
@@ -437,17 +438,25 @@ async fn organizer(db: &MySqlPool, id: u64) -> Result<Value> {
 struct Ticket {
     id: u64,
     name: String,
+    /// What this buyer pays.
     price_cents: u64,
+    /// What a guest pays.
+    regular_cents: u64,
     /// None: no limit.
     remaining: Option<u64>,
     description: String,
 }
 
-async fn tickets(db: &MySqlPool, event: u64) -> Result<Vec<Ticket>> {
+/// `customer`: the signed-in buyer, whose group's prices apply.
+async fn tickets(db: &MySqlPool, event: u64, customer: Option<u64>) -> Result<Vec<Ticket>> {
     sqlx::query(
-        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used, t.description FROM ticket_types t \
-         JOIN quotas q ON q.id = t.quota_id WHERE t.event_id = ? ORDER BY t.position, t.id",
+        "SELECT t.id, t.name, COALESCE(p.price_cents, t.price_cents), q.capacity, q.used, t.description, \
+         t.price_cents FROM ticket_types t JOIN quotas q ON q.id = t.quota_id \
+         LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
+         AND p.group_id = (SELECT group_id FROM customers WHERE id = ?) \
+         WHERE t.event_id = ? ORDER BY t.position, t.id",
     )
+    .bind(customer.unwrap_or_default())
     .bind(event)
     .fetch_all(db)
     .await?
@@ -461,6 +470,7 @@ async fn tickets(db: &MySqlPool, event: u64) -> Result<Vec<Ticket>> {
             price_cents: r.try_get(2)?,
             remaining: capacity.map(|c| u64::from(c.saturating_sub(used))),
             description: r.try_get(5)?,
+            regular_cents: r.try_get(6)?,
         })
     })
     .collect()
@@ -521,7 +531,7 @@ async fn takes_payment(db: &MySqlPool, organizer: u64) -> Result<bool> {
 }
 
 /// The shop's start page: the organizer and what is on sale.
-pub async fn front(db: &MySqlPool, id: u64) -> Result<Value> {
+pub async fn front(db: &MySqlPool, id: u64, customer: Option<u64>) -> Result<Value> {
     let organizer = organizer(db, id).await?;
     let rows = sqlx::query(concat!(
         "SELECT id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, paper, punch FROM events \
@@ -535,7 +545,7 @@ pub async fn front(db: &MySqlPool, id: u64) -> Result<Value> {
     let mut events = Vec::new();
     for r in rows {
         let event: u64 = r.try_get(0)?;
-        let tickets = tickets(db, event).await?;
+        let tickets = tickets(db, event, customer).await?;
         events.push(json!({
             "id": event,
             "name": r.try_get::<String, _>(1)?,
@@ -550,9 +560,19 @@ pub async fn front(db: &MySqlPool, id: u64) -> Result<Value> {
     Ok(json!({"organizer": organizer, "events": events}))
 }
 
-pub async fn event(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<Value> {
+/// The organizer of an event on sale, to know whose account applies.
+pub async fn organizer_of(db: &MySqlPool, event: u64, only: Option<u64>) -> Result<u64> {
+    Ok(on_sale(db, event, only).await?.organizer)
+}
+
+pub async fn event(
+    db: &MySqlPool,
+    id: u64,
+    only: Option<u64>,
+    customer: Option<u64>,
+) -> Result<Value> {
     let e = on_sale(db, id, only).await?;
-    let tickets = tickets(db, id).await?;
+    let tickets = tickets(db, id, customer).await?;
     let paid = tickets.iter().any(|t| t.price_cents > 0);
     Ok(json!({
         "id": id,
@@ -570,7 +590,8 @@ pub async fn event(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<Value> 
         "address_from_cents": ADDRESS_FROM_CENTS,
         "organizer": organizer(db, e.organizer).await?,
         "ticket_types": tickets.iter().map(|t| json!({
-            "id": t.id, "name": t.name, "price_cents": t.price_cents, "remaining": t.remaining,
+            "id": t.id, "name": t.name, "price_cents": t.price_cents, "regular_cents": t.regular_cents,
+            "remaining": t.remaining,
             "description": t.description,
         })).collect::<Vec<_>>(),
     }))
@@ -677,6 +698,12 @@ pub struct Purchase {
     pub city: String,
     #[serde(default)]
     pub newsletter: bool,
+    /// The buyer expects to order with their account and its prices.
+    #[serde(default)]
+    pub signed_in: bool,
+    /// Ordered for this company of the account, billed to its address.
+    #[serde(default)]
+    pub company_id: Option<u64>,
     /// From a campaign link.
     #[serde(default)]
     pub campaign: String,
@@ -686,19 +713,40 @@ pub struct Purchase {
     pub nonce: u64,
 }
 
-/// A guest order. Returns the secret of the buyer's order page.
+/// An order of a guest, or of the signed-in buyer `account`. Returns the secret of the order page.
 pub async fn order(
     db: &MySqlPool,
     key: &DataKey,
     ip: &str,
     only: Option<u64>,
-    p: Purchase,
+    account: Option<&customers::Session>,
+    mut p: Purchase,
 ) -> Result<String> {
     on_sale(db, p.event_id, only).await.map_err(|e| match e {
         Error::NotFound => Error::Invalid("Für diese Veranstaltung gibt es gerade keine Karten."),
         e => e,
     })?;
-    let tickets = tickets(db, p.event_id).await?;
+    // The account decides the address the order goes to, and a company its billing address.
+    let company_id = match account {
+        Some(account) => {
+            p.email = account.email.clone();
+            if let Some(company) = p.company_id {
+                let address = customers::billing(db, key, account, company).await?;
+                (p.company, p.street, p.postal_code, p.city) = (
+                    address.name,
+                    address.street,
+                    address.postal_code,
+                    address.city,
+                );
+                if p.name.trim().is_empty() {
+                    p.name = customers::profile(db, key, account).await?.name;
+                }
+            }
+            p.company_id
+        }
+        None => None,
+    };
+    let tickets = tickets(db, p.event_id, account.map(|a| a.id)).await?;
     let total: u64 = p
         .items
         .iter()
@@ -709,6 +757,25 @@ pub async fn order(
         .fold(0, u64::saturating_add);
     let needs_address = total > 0 && (total > ADDRESS_FROM_CENTS || !p.company.trim().is_empty());
     let task = take(db, key, ip, &p.challenge, p.nonce).await?;
+    let given = customers::Address {
+        name: p.name.clone(),
+        street: if company_id.is_none() {
+            p.street.clone()
+        } else {
+            String::new()
+        },
+        postal_code: if company_id.is_none() {
+            p.postal_code.clone()
+        } else {
+            String::new()
+        },
+        city: if company_id.is_none() {
+            p.city.clone()
+        } else {
+            String::new()
+        },
+    };
+    let newsletter = p.newsletter;
     let placed = async {
         if needs_address
             && [&p.street, &p.postal_code, &p.city]
@@ -732,6 +799,10 @@ pub async fn order(
                 city: p.city,
                 buyer_reference: String::new(),
                 newsletter: p.newsletter,
+                account: account.map(|a| orders::Account {
+                    customer_id: a.id,
+                    company_id,
+                }),
                 campaign: p.campaign,
                 items: p
                     .items
@@ -744,7 +815,12 @@ pub async fn order(
     }
     .await;
     match placed {
-        Ok(placed) => Ok(placed.token),
+        Ok(placed) => {
+            if let Some(account) = account {
+                customers::ordered(db, key, account, &given, newsletter).await?;
+            }
+            Ok(placed.token)
+        }
         Err(e) => {
             give_back(db, &task).await?;
             Err(e)
@@ -790,6 +866,26 @@ fn qr_svg(text: &str) -> Option<String> {
     )
 }
 
+/// How to pay an open invoice by bank transfer.
+pub(crate) fn payment(invoice: &Invoice, total: u64) -> Value {
+    let s = &invoice.details.seller;
+    let qr = payments::giro_code(&s.name, &s.iban, &s.bic, total, &invoice.number)
+        .ok()
+        .and_then(|text| qr_svg(&text));
+    json!({
+        "recipient": s.name, "iban": s.iban, "bic": s.bic, "reference": invoice.number, "qr_svg": qr,
+    })
+}
+
+fn invoice_file_name(invoice: &Invoice) -> String {
+    let number: String = invoice
+        .number
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("Rechnung-{number}.pdf")
+}
+
 /// The buyer's order page: what was ordered and how to pay.
 pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<Value> {
     let found = by_token(db, token).await?;
@@ -826,15 +922,7 @@ pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<
     .await?;
     let invoice = invoice(db, key, &found).await?;
     let payment = match &invoice {
-        Some(i) if status == "reserved" => {
-            let s = &i.details.seller;
-            let qr = payments::giro_code(&s.name, &s.iban, &s.bic, total, &i.number)
-                .ok()
-                .and_then(|text| qr_svg(&text));
-            json!({
-                "recipient": s.name, "iban": s.iban, "bic": s.bic, "reference": i.number, "qr_svg": qr,
-            })
-        }
+        Some(i) if status == "reserved" => payment(i, total),
         _ => Value::Null,
     };
     Ok(json!({
@@ -861,14 +949,18 @@ pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<
 pub async fn invoice_pdf(db: &MySqlPool, key: &DataKey, token: &str) -> Result<(String, Vec<u8>)> {
     let found = by_token(db, token).await?;
     let invoice = invoice(db, key, &found).await?.ok_or(Error::NotFound)?;
-    let (design, font) = crate::documents::of_invoice(db, found.organizer, &invoice).await?;
-    let pdf = crate::einvoice::pdf_in(&invoice, &design, font.as_deref())?;
-    let name: String = invoice
-        .number
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    Ok((format!("Rechnung-{name}.pdf"), pdf))
+    invoice_file(db, found.organizer, &invoice).await
+}
+
+/// An issued invoice as a PDF in the design it was written with: (file name, content).
+pub(crate) async fn invoice_file(
+    db: &MySqlPool,
+    organizer: u64,
+    invoice: &Invoice,
+) -> Result<(String, Vec<u8>)> {
+    let (design, font) = crate::documents::of_invoice(db, organizer, invoice).await?;
+    let pdf = crate::einvoice::pdf_in(invoice, &design, font.as_deref())?;
+    Ok((invoice_file_name(invoice), pdf))
 }
 
 #[cfg(test)]

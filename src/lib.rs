@@ -5,6 +5,8 @@ pub mod accounts;
 pub mod auth;
 pub mod config;
 pub mod crypto;
+pub mod customer_groups;
+pub mod customers;
 pub mod documents;
 pub mod einvoice;
 pub mod error;
@@ -26,6 +28,7 @@ pub mod reports;
 pub mod settings;
 pub mod shop;
 pub mod statement;
+pub mod tickets;
 pub mod web;
 
 /// Brings the database to the current schema. Safe to call from every replica at once.

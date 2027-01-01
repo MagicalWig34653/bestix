@@ -17,6 +17,7 @@ pub const EVENTS_VIEW: &str = "events.view";
 pub const EVENTS_MANAGE: &str = "events.manage";
 pub const ORDERS_VIEW: &str = "orders.view";
 pub const PAYMENTS_MANAGE: &str = "payments.manage";
+pub const CUSTOMERS_MANAGE: &str = "customers.manage";
 pub const DESIGN_MANAGE: &str = "design.manage";
 
 /// All rights with their label for people.
@@ -27,6 +28,7 @@ pub const RIGHTS: &[(&str, &str)] = &[
     (EVENTS_MANAGE, "Veranstaltungen und Karten verwalten"),
     (ORDERS_VIEW, "Bestellungen ansehen"),
     (PAYMENTS_MANAGE, "Zahlungen, Rechnungen und Storno"),
+    (CUSTOMERS_MANAGE, "Kundengruppen und ihre Preise verwalten"),
     (DESIGN_MANAGE, "Dokumente gestalten"),
 ];
 
@@ -44,6 +46,7 @@ pub const ORGANIZER_RIGHTS: &[&str] = &[
     EVENTS_MANAGE,
     ORDERS_VIEW,
     PAYMENTS_MANAGE,
+    CUSTOMERS_MANAGE,
     DESIGN_MANAGE,
 ];
 

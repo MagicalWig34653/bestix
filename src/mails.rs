@@ -459,7 +459,7 @@ pub(crate) fn grouped(iban: &str) -> String {
 }
 
 /// "18.09.2027, 19:00 Uhr" from "2027-09-18T19:00".
-fn date_time(value: &str) -> String {
+pub(crate) fn date_time(value: &str) -> String {
     match (
         value.get(..4),
         value.get(5..7),

@@ -484,3 +484,59 @@ Käufern). Beim allerersten Besuch gilt die übliche Form.
 ## 2027-01-01 · Kampagnen-Links lassen sich umbenennen
 Neuer Name, gleiche Adresse, gleiche Zählung; in der Oberfläche und per MCP (`campaign_link_rename`). Grund: Bei einem
 Tippfehler blieb sonst nur Löschen, und damit ging die Zählung verloren (Befund der Abnahme).
+
+## 2026-12-28 · Kundenkonten bauen auf dem Mailversand auf
+Die Anmeldung braucht Mails; der Stand aus „Bau 06: Mails“ ist deshalb hier eingemischt statt ein zweiter Versand
+gebaut. Seine Migrationen heißen wegen `0007_oauth.sql` jetzt 0008 und 0009.
+
+## 2026-12-28 · Konto freiwillig, ohne Passwort, je Veranstalter
+Anmeldung mit Link oder Code aus einer Mail (15 Minuten, einmal gültig, höchstens 5 Versuche je Code) oder mit
+Passkey. Das Konto entsteht mit der ersten Anmeldung; damit ist die Adresse bestätigt, und erst dann erscheinen
+frühere Gastbestellungen. Die Antwort auf „E-Mail senden“ ist mit und ohne Konto dieselbe. Ein Passkey lässt sich
+nur kurz nach der Anmeldung hinzufügen. Sitzungen enden nach 30 Tagen, ohne Nutzung nach 7. Die Adresse ist der
+Schlüssel zu den Bestellungen und lässt sich deshalb noch nicht ändern. Gastkauf und Bestell-Link bleiben.
+
+## 2026-12-28 · Kein MCP-Werkzeug für das Konto der Käufer
+Wie beim Bestellen (2026-12-22): Ein Assistent hat die Rechte seiner Person in der Verwaltung, nicht die eines
+Käufers. Kundengruppen, ihre Preise und die Zuordnung gibt es in Oberfläche und MCP, mit dem neuen Recht
+`customers.manage` („Inhaber“ und volle Verwaltungsgruppen erhalten es).
+
+## 2026-12-28 · Preise je Gruppe und Kartenart, nur angemeldet
+Jede Person hat je Veranstalter höchstens eine Gruppe, zugeordnet über die Adresse, auch vor der ersten Anmeldung.
+Den Preis rechnet der Dienst beim Bestellen; bestehende Bestellungen ändern sich nicht. Ohne Anmeldung gilt der
+normale Preis, sonst verriete eine fremde Adresse ihre Gruppe. Eine Gruppe für ganze Firmen gibt es nicht.
+
+## 2026-12-28 · Firmenkonten
+Eine Firma hat eine Rechnungsadresse und mehrere Personen: „verwaltet“, „Mitglied“ oder „eingeladen“. Firmen-
+bestellungen sehen alle, die angenommen haben; die eigenen privaten Bestellungen sieht nur man selbst. Verwalten
+heißt Adresse ändern, einladen, entfernen. Geht die letzte verwaltende Person, übernimmt die nächste; geht die
+letzte überhaupt, wird die Firma entfernt und die Bestellungen bleiben bei der Adresse, die bestellt hat.
+
+## 2026-12-28 · Konto löschen
+Konto, Passkeys, Sitzungen, Firmenzugehörigkeit und die Zustimmung zu Neuigkeiten sind weg. Bestellungen und
+Rechnungen bleiben für die gesetzliche Frist. Wer sich mit derselben Adresse neu anmeldet, sieht sie wieder.
+Das Entfernen nach Ablauf der Frist ist noch nicht gebaut.
+
+## 2026-12-28 · Eintrittskarten zunächst als PDF im Konto
+Bezahlte (auch kostenlose) Bestellungen lassen sich als PDF laden, je Platz eine Karte mit Nummer (HMAC aus dem
+Datenschlüssel, nicht erratbar). Noch ohne QR-Code, weil es den Einlass nicht gibt; Wallet ist Bau 10.
+
+## 2026-12-28 · Eine Zustimmung zu Neuigkeiten je Adresse
+Das Konto zeigt sie auch, wenn sie beim Bestellen erteilt wurde; Abschalten im Konto widerruft sie auch an allen
+Bestellungen der Adresse.
+
+## 2026-12-28 · Nachbesserungen aus der Abnahme der Kundenkonten
+Getippte, ungespeicherte Gruppenpreise bleiben beim Hinzufügen oder Entfernen einer Person stehen (nichts geht
+verloren, deshalb ohne Rückfrage); wer die Seite verlässt, wird gefragt. Die Bestätigungsseite verweist für die
+Karten auf das Konto, weil sie noch nicht per Mail kommen. In den Fenstern des Shops sagt der Knopf nach einem
+Fehlschlag nicht „Fehler“; die Verwaltung behält die Antwort aus dem Elementkatalog.
+
+## 2027-01-01 · Kundenkonten auf dem Stand mit Zahlungen und Dokumenten
+Die Migrationen der Mails gelten wie auf `main` (0010, 0011), die Auswertungen sind 0012 und 0013, die Kundenkonten deshalb 0014; das löst die
+Nummern vom 2026-12-28 ab. Die Rechnung im Konto trägt wie über den Bestell-Link die Gestaltung, mit der sie
+ausgestellt wurde (`shop::invoice_file` für beide Wege). Die Karten als PDF im Konto nutzen die Gestaltung aus
+„Dokumente“ noch nicht; dort ist die Karte weiter ein Muster.
+
+## 2027-01-01 · Shop-Kopf am Handy: „Übersicht“
+Auf schmalen Bildschirmen heißt der Rückweg im Shop-Kopf „Übersicht“ statt „Alle Veranstaltungen“. Grund: Neben dem
+langen Wortlaut und „Anmelden“ brach der Name des Veranstalters mitten im Wort um.

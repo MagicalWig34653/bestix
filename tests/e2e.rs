@@ -10,7 +10,8 @@ use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_bestix");
 const PASSWORD: &str = "correct horse battery";
-const RIGHTS: [&str; 7] = [
+const RIGHTS: [&str; 8] = [
+    "customers.manage",
     "design.manage",
     "events.manage",
     "events.view",
@@ -806,6 +807,7 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
             ("events.manage", true),
             ("orders.view", true),
             ("payments.manage", true),
+            ("customers.manage", true),
             ("design.manage", true),
         ]
     );
@@ -2695,6 +2697,906 @@ async fn a_message_reaches_every_participant_once() {
     assert!(mail.text.contains("Leider fällt der Tag aus."));
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(server.received.lock().unwrap().len(), 7, "each mail once");
+}
+
+// ---- Customer accounts -----------------------------------------------------------------------------------------
+
+/// A buyer's browser: signed in to the account of one organizer.
+struct Buyer {
+    base: String,
+    organizer: u64,
+    cookie: String,
+    csrf: String,
+}
+
+impl Buyer {
+    async fn raw(&self, method: Method, path: &str, body: Value) -> reqwest::Response {
+        let mut r = Client::new()
+            .request(method.clone(), format!("{}{path}", self.base))
+            .header("cookie", &self.cookie)
+            .header("x-csrf-token", &self.csrf);
+        if method != Method::GET {
+            r = r.json(&body);
+        }
+        r.send().await.unwrap()
+    }
+
+    /// A call below `/api/shop/{organizer}/account`.
+    async fn call(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+        let path = format!("/api/shop/{}/account{path}", self.organizer);
+        let r = self.raw(method, &path, body).await;
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn account(&self) -> Value {
+        let (status, v) = self.call(Method::GET, "", Value::Null).await;
+        assert_eq!(status, 200, "{v}");
+        v
+    }
+
+    async fn orders(&self) -> Vec<Value> {
+        let (status, v) = self.call(Method::GET, "/orders", Value::Null).await;
+        assert_eq!(status, 200, "{v}");
+        v.as_array().unwrap().clone()
+    }
+
+    async fn file(&self, order: &Value, name: &str) -> (StatusCode, Vec<u8>) {
+        let path = format!(
+            "/api/shop/{}/account/orders/{}/{name}",
+            self.organizer,
+            order["id"].as_u64().unwrap()
+        );
+        let r = self.raw(Method::GET, &path, Value::Null).await;
+        (r.status(), r.bytes().await.unwrap().to_vec())
+    }
+
+    /// Orders while signed in.
+    async fn order(&self, mut body: Value) -> (StatusCode, Value) {
+        let s = Client::new();
+        let task: Value = s
+            .get(format!("{}/api/shop/challenge", self.base))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let challenge = task["challenge"].as_str().unwrap().to_string();
+        let bits = task["bits"].as_u64().unwrap() as u32;
+        let nonce = (0u64..)
+            .find(|n| verification::leading_zero_bits(&challenge, *n) >= bits)
+            .unwrap();
+        body["challenge"] = json!(challenge);
+        body["nonce"] = json!(nonce);
+        body["signed_in"] = json!(true);
+        let r = self.raw(Method::POST, "/api/shop/orders", body).await;
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+}
+
+impl MailServer {
+    fn count(&self) -> usize {
+        self.received.lock().unwrap().len()
+    }
+
+    /// The first mail after `from` to this address whose text contains `needle`.
+    async fn find(&self, from: usize, to: &str, needle: &str) -> Mail {
+        for _ in 0..150 {
+            let raw = self.received.lock().unwrap().clone();
+            let found = raw.iter().skip(from).map(|m| read_mail(m)).find(|m| {
+                m.to.to_lowercase().contains(&to.to_lowercase()) && m.text.contains(needle)
+            });
+            if let Some(mail) = found {
+                return mail;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no mail to {to} with {needle}");
+    }
+}
+
+/// What the sign-in mail carries: (the secret of the link, the code).
+fn sign_in_secrets(mail: &Mail) -> (String, String) {
+    let token = mail
+        .text
+        .split("account/login/")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no link in {}", mail.text));
+    let code = mail
+        .text
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|part| part.len() == 6)
+        .unwrap_or_else(|| panic!("no code in {}", mail.text));
+    (token.to_string(), code.to_string())
+}
+
+/// Asks for the sign-in mail: (the browser's request, link secret, code).
+async fn ask_to_sign_in(
+    s: &Service,
+    server: &MailServer,
+    organizer: u64,
+    email: &str,
+) -> (String, String, String) {
+    let from = server.count();
+    let (status, v) = public(
+        s,
+        Method::POST,
+        &format!("/api/shop/{organizer}/account/login"),
+        None,
+        json!({"email": email}),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let mail = server.find(from, email, "account/login/").await;
+    let (token, code) = sign_in_secrets(&mail);
+    (v["request"].as_str().unwrap().to_string(), token, code)
+}
+
+/// Completes a sign-in: the buyer, or the status that refused it.
+async fn complete(
+    s: &Service,
+    organizer: u64,
+    way: &str,
+    body: Value,
+) -> Result<Buyer, StatusCode> {
+    let r = post(
+        &s.base,
+        &format!("/api/shop/{organizer}/account/login/{way}"),
+        &body,
+    )
+    .await;
+    if r.status() != 200 {
+        return Err(r.status());
+    }
+    let cookie = r.headers()["set-cookie"].to_str().unwrap().to_string();
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+        "{cookie}"
+    );
+    let v: Value = r.json().await.unwrap();
+    Ok(Buyer {
+        base: s.base.clone(),
+        organizer,
+        cookie: cookie.split(';').next().unwrap().to_string(),
+        csrf: v["csrf"].as_str().unwrap().to_string(),
+    })
+}
+
+async fn signed_in_buyer(s: &Service, server: &MailServer, organizer: u64, email: &str) -> Buyer {
+    let (_, token, _) = ask_to_sign_in(s, server, organizer, email).await;
+    complete(s, organizer, "link", json!({"token": token}))
+        .await
+        .unwrap_or_else(|status| panic!("sign-in of {email}: {status}"))
+}
+
+/// A shop with mail that can sell paid tickets: (service, mail server, admin, event, ticket).
+async fn account_shop() -> (Service, MailServer, Session, u64, u64) {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let (event, ticket) = on_sale(&a, "Fachtag Herbst 2027", 12900, 50, 10).await;
+    (s, server, a, event, ticket)
+}
+
+fn ordered_by(email: &str, event: u64, ticket: u64) -> Value {
+    let mut body = buyer(event, ticket, 1);
+    body["email"] = json!(email);
+    body
+}
+
+async fn database(s: &Service) -> MySqlConnection {
+    MySqlConnection::connect(&s.db_url).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_customer_signs_in_by_link_or_code_and_never_with_a_password() {
+    let (s, server, _a, _, _) = account_shop().await;
+    let robin = "robin@example.test";
+
+    // Without a session there is no account, and the staff's password is no way in.
+    let (status, _) = shop_get(&s, "/api/shop/1/account").await;
+    assert_eq!(status, 401);
+    let (status, _) = shop_get(&s, "/api/shop/1/account/orders").await;
+    assert_eq!(status, 401);
+    let (status, v) = public(
+        &s,
+        Method::POST,
+        "/api/shop/1/account/login",
+        None,
+        json!({"email": "no address"}),
+    )
+    .await;
+    assert_eq!(status, 400, "{v}");
+
+    // The link works once.
+    let (_, token, _) = ask_to_sign_in(&s, &server, 1, robin).await;
+    let me = complete(&s, 1, "link", json!({"token": token}))
+        .await
+        .unwrap();
+    assert_eq!(me.account().await["email"], robin);
+    let again = complete(&s, 1, "link", json!({"token": token})).await;
+    assert_eq!(again.err(), Some(StatusCode::BAD_REQUEST));
+
+    // The code works only in the browser that asked, and only a few times.
+    let (request, token, code) = ask_to_sign_in(&s, &server, 1, robin).await;
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let other = complete(&s, 1, "code", json!({"request": "x", "code": code})).await;
+    assert_eq!(other.err(), Some(StatusCode::BAD_REQUEST));
+    let me = complete(&s, 1, "code", json!({"request": request, "code": code}))
+        .await
+        .unwrap();
+    assert_eq!(me.account().await["email"], robin);
+    // Both ways of one mail are used up together.
+    let used = complete(&s, 1, "link", json!({"token": token})).await;
+    assert_eq!(used.err(), Some(StatusCode::BAD_REQUEST));
+    let (request, token, code) = ask_to_sign_in(&s, &server, 1, robin).await;
+    for _ in 0..5 {
+        let guess = complete(&s, 1, "code", json!({"request": request, "code": wrong})).await;
+        assert_eq!(guess.err(), Some(StatusCode::BAD_REQUEST));
+    }
+    let late = complete(&s, 1, "code", json!({"request": request, "code": code})).await;
+    assert_eq!(late.err(), Some(StatusCode::BAD_REQUEST));
+    drop(token);
+
+    // Nobody can fill someone's inbox.
+    let mut refused = false;
+    for _ in 0..8 {
+        let (status, _) = public(
+            &s,
+            Method::POST,
+            "/api/shop/1/account/login",
+            None,
+            json!({"email": robin}),
+        )
+        .await;
+        refused |= status == 429;
+    }
+    assert!(refused);
+
+    // Changing needs the token of the session; signing out ends it.
+    let r = Client::new()
+        .put(format!("{}/api/shop/1/account", s.base))
+        .header("cookie", &me.cookie)
+        .json(&json!({"name": "Mallory"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let (status, v) = me
+        .call(
+            Method::PUT,
+            "",
+            json!({"name": "Robin Beispiel", "street": "Musterweg 3", "postal_code": "12345",
+                   "city": "Beispielstadt", "newsletter": true}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let account = me.account().await;
+    assert_eq!(account["name"], "Robin Beispiel");
+    assert_eq!(account["city"], "Beispielstadt");
+    assert_eq!(account["newsletter"], true);
+    // Personal data is stored encrypted only.
+    let mut db = database(&s).await;
+    let stored: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT email FROM customers UNION ALL SELECT profile FROM customers")
+            .fetch_all(&mut db)
+            .await
+            .unwrap();
+    for value in stored {
+        let text = String::from_utf8_lossy(&value);
+        assert!(
+            !text.contains("robin") && !text.contains("Beispiel"),
+            "{text}"
+        );
+    }
+    assert_eq!(me.call(Method::POST, "/logout", json!({})).await.0, 200);
+    assert_eq!(me.call(Method::GET, "", Value::Null).await.0, 401);
+}
+
+#[tokio::test]
+async fn guest_orders_appear_only_after_the_address_is_confirmed_and_stay_private() {
+    let (s, server, _a, event, ticket) = account_shop().await;
+    let (status, placed) = order(&s, ordered_by("Robin@Example.test", event, ticket)).await;
+    assert_eq!(status, 201, "{placed}");
+    assert_eq!(
+        order(&s, ordered_by("kim@example.test", event, ticket))
+            .await
+            .0,
+        201
+    );
+
+    // Asking for the mail alone shows nothing.
+    let (_, token, _) = ask_to_sign_in(&s, &server, 1, "robin@example.test").await;
+    assert_eq!(shop_get(&s, "/api/shop/1/account/orders").await.0, 401);
+    let robin = complete(&s, 1, "link", json!({"token": token}))
+        .await
+        .unwrap();
+    let orders = robin.orders().await;
+    assert_eq!(orders.len(), 1, "{orders:?}");
+    let own = &orders[0];
+    assert_eq!(own["status"], "reserved");
+    assert_eq!(own["total_cents"], 12900);
+    assert_eq!(own["event"]["name"], "Fachtag Herbst 2027");
+    // Open payments say how to pay.
+    assert_eq!(own["payment"]["iban"], "DE02120300000000202051");
+    let (status, pdf) = robin.file(own, "invoice").await;
+    assert_eq!(status, 200);
+    assert!(pdf.starts_with(b"%PDF"));
+    // Cards exist once the order is paid.
+    assert_eq!(robin.file(own, "tickets").await.0, 404);
+    let mut db = database(&s).await;
+    sqlx::query("UPDATE orders SET status = 'paid', paid_at = UTC_TIMESTAMP() WHERE id = ?")
+        .bind(own["id"].as_u64().unwrap())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let own = robin.orders().await[0].clone();
+    assert_eq!(own["payment"], Value::Null);
+    let (status, pdf) = robin.file(&own, "tickets").await;
+    assert_eq!(status, 200);
+    assert!(pdf.starts_with(b"%PDF"));
+
+    // Someone else's order does not exist: not in the list, not as a file.
+    let kim = signed_in_buyer(&s, &server, 1, "kim@example.test").await;
+    let others = kim.orders().await;
+    assert_eq!(others.len(), 1);
+    assert_ne!(others[0]["id"], own["id"]);
+    for name in ["invoice", "tickets", "cancellation"] {
+        assert_eq!(kim.file(&own, name).await.0, 404, "{name}");
+    }
+    // A later order made while signed in is in the account, always with the account's address.
+    let mut body = ordered_by("someone-else@example.test", event, ticket);
+    body["name"] = json!("Kim Muster");
+    let (status, v) = kim.order(body).await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(kim.orders().await.len(), 2);
+    assert_eq!(robin.orders().await.len(), 1);
+    assert_eq!(kim.account().await["name"], "Kim Muster");
+}
+
+#[tokio::test]
+async fn an_account_belongs_to_one_organizer() {
+    let (s, server, a, event, ticket) = account_shop().await;
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        order(&s, ordered_by("robin@example.test", event, ticket))
+            .await
+            .0,
+        201
+    );
+    let (_, token, _) = ask_to_sign_in(&s, &server, 1, "robin@example.test").await;
+    // The secret of one organizer's mail opens nothing at another.
+    let elsewhere = complete(&s, 2, "link", json!({"token": token})).await;
+    assert_eq!(elsewhere.err(), Some(StatusCode::BAD_REQUEST));
+    let one = complete(&s, 1, "link", json!({"token": token}))
+        .await
+        .unwrap();
+    // The session of one organizer is none at the other, whatever the cookie is called.
+    let value = one.cookie.split_once('=').unwrap().1;
+    let forged = Buyer {
+        base: s.base.clone(),
+        organizer: 2,
+        cookie: format!("bestix_customer_2={value}"),
+        csrf: one.csrf.clone(),
+    };
+    assert_eq!(forged.call(Method::GET, "", Value::Null).await.0, 401);
+    let two = signed_in_buyer(&s, &server, 2, "robin@example.test").await;
+    assert_eq!(two.orders().await.len(), 0);
+    let own = one.orders().await[0].clone();
+    assert_eq!(two.file(&own, "invoice").await.0, 404);
+    // Deleting one leaves the other.
+    assert_eq!(
+        two.call(Method::DELETE, "", json!({"confirm": true}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(one.account().await["email"], "robin@example.test");
+    drop(a);
+}
+
+#[tokio::test]
+async fn a_company_shares_its_orders_and_billing_address() {
+    let (s, server, _a, event, ticket) = account_shop().await;
+    let boss = signed_in_buyer(&s, &server, 1, "boss@example.test").await;
+    let firm = json!({"name": "Beispiel GmbH", "street": "Firmenweg 5", "postal_code": "54321", "city": "Musterdorf"});
+    let (status, v) = boss.call(Method::POST, "/companies", firm).await;
+    assert_eq!(status, 201, "{v}");
+    let company = v["id"].as_u64().unwrap();
+    let members = format!("/companies/{company}/members");
+
+    let from = server.count();
+    let (status, v) = boss
+        .call(Method::POST, &members, json!({"email": "kim@example.test"}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    server.find(from, "kim@example.test", "Beispiel GmbH").await;
+
+    // The company pays, whatever the form says about the address.
+    let mut body = ordered_by("boss@example.test", event, ticket);
+    body["company_id"] = json!(company);
+    body["name"] = json!("Alex Chef");
+    let (status, placed) = boss.order(body).await;
+    assert_eq!(status, 201, "{placed}");
+    let (_, page) = shop_get(
+        &s,
+        &format!("/api/shop/orders/{}", placed["token"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(page["status"], "reserved", "{page}");
+    // A private order of the same person.
+    let (status, _) = boss
+        .order(ordered_by("boss@example.test", event, ticket))
+        .await;
+    assert_eq!(status, 201);
+    assert_eq!(boss.orders().await.len(), 2);
+
+    // Invited is not yet a member.
+    let kim = signed_in_buyer(&s, &server, 1, "kim@example.test").await;
+    assert_eq!(kim.orders().await.len(), 0);
+    let account = kim.account().await;
+    assert_eq!(account["companies"][0]["role"], "invited");
+    assert_eq!(account["companies"][0]["members"], json!([]));
+    // Declining takes the invitation away; a new one can follow.
+    let own = account["companies"][0]["me"].as_u64().unwrap();
+    let decline = format!("{members}/{own}");
+    assert_eq!(kim.call(Method::DELETE, &decline, json!({})).await.0, 200);
+    assert_eq!(kim.account().await["companies"], json!([]));
+    let (status, v) = boss
+        .call(Method::POST, &members, json!({"email": "kim@example.test"}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let mut body = ordered_by("kim@example.test", event, ticket);
+    body["company_id"] = json!(company);
+    assert_eq!(kim.order(body.clone()).await.0, 404);
+    let accept = format!("/companies/{company}/accept");
+    assert_eq!(kim.call(Method::POST, &accept, json!({})).await.0, 200);
+    let shared = kim.orders().await;
+    assert_eq!(shared.len(), 1, "{shared:?}");
+    assert_eq!(shared[0]["company"], "Beispiel GmbH");
+    let (status, pdf) = kim.file(&shared[0], "invoice").await;
+    assert_eq!(status, 200);
+    assert!(pdf.starts_with(b"%PDF"));
+    assert_eq!(kim.order(body).await.0, 201);
+    assert_eq!(boss.orders().await.len(), 3);
+
+    // A member manages nothing; strangers see no company at all.
+    let change = json!({"name": "Andere GmbH", "street": "X 1", "postal_code": "1", "city": "Y"});
+    let path = format!("/companies/{company}");
+    assert_eq!(kim.call(Method::PUT, &path, change.clone()).await.0, 403);
+    assert_eq!(
+        kim.call(Method::POST, &members, json!({"email": "eve@example.test"}))
+            .await
+            .0,
+        403
+    );
+    let eve = signed_in_buyer(&s, &server, 1, "eve@example.test").await;
+    assert_eq!(eve.account().await["companies"], json!([]));
+    assert_eq!(eve.call(Method::PUT, &path, change).await.0, 404);
+    assert_eq!(eve.call(Method::POST, &accept, json!({})).await.0, 404);
+    assert_eq!(eve.file(&shared[0], "invoice").await.0, 404);
+
+    // The only administrator cannot walk away from the others; removed members lose sight.
+    let list = boss.account().await["companies"][0]["members"].clone();
+    let id_of = |email: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["email"] == email)
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap()
+    };
+    let myself = format!("{members}/{}", id_of("boss@example.test"));
+    assert_eq!(boss.call(Method::DELETE, &myself, json!({})).await.0, 400);
+    let other = format!("{members}/{}", id_of("kim@example.test"));
+    assert_eq!(boss.call(Method::DELETE, &other, json!({})).await.0, 200);
+    assert_eq!(kim.orders().await.len(), 0);
+    assert_eq!(boss.orders().await.len(), 3);
+}
+
+#[tokio::test]
+async fn customer_groups_have_their_own_prices_computed_by_the_service() {
+    let (s, server, a, event, ticket) = account_shop().await;
+    let (status, v) = a
+        .call(
+            Method::POST,
+            "/api/organizers/1/customer-groups",
+            json!({"name": "Mitglieder"}),
+        )
+        .await;
+    assert_eq!(status, 201, "{v}");
+    let group = v["id"].as_u64().unwrap();
+    let price = format!("/api/customer-groups/{group}/prices/{ticket}");
+    let (status, v) = a
+        .call(Method::PUT, &price, json!({"price_cents": 9900}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, v) = a
+        .call(
+            Method::POST,
+            "/api/organizers/1/customers",
+            json!({"email": "robin@example.test", "group_id": group}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, list) = a.get("/api/organizers/1/customer-groups").await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(
+        list["groups"][0]["members"][0]["email"],
+        "robin@example.test"
+    );
+    assert_eq!(list["groups"][0]["prices"][0]["price_cents"], 9900);
+
+    // Typing a member's address as a guest buys nothing cheaper, and what the browser says about prices is ignored.
+    let mut body = ordered_by("robin@example.test", event, ticket);
+    body["price_cents"] = json!(1);
+    body["items"][0]["price_cents"] = json!(1);
+    let (status, placed) = order(&s, body).await;
+    assert_eq!(status, 201, "{placed}");
+    let (_, page) = shop_get(
+        &s,
+        &format!("/api/shop/orders/{}", placed["token"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(page["total_cents"], 12900);
+    let (_, shown) = shop_get(&s, &format!("/api/shop/events/{event}")).await;
+    assert_eq!(shown["ticket_types"][0]["price_cents"], 12900);
+
+    // Signed in, the group's price is shown and charged.
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let r = robin
+        .raw(
+            Method::GET,
+            &format!("/api/shop/events/{event}"),
+            Value::Null,
+        )
+        .await;
+    let shown: Value = r.json().await.unwrap();
+    assert_eq!(shown["ticket_types"][0]["price_cents"], 9900);
+    assert_eq!(shown["ticket_types"][0]["regular_cents"], 12900);
+    let (status, placed) = robin
+        .order(ordered_by("robin@example.test", event, ticket))
+        .await;
+    assert_eq!(status, 201, "{placed}");
+    let orders = robin.orders().await;
+    assert_eq!(orders.last().map(|_| ()), Some(()));
+    let totals: Vec<u64> = orders
+        .iter()
+        .map(|o| o["total_cents"].as_u64().unwrap())
+        .collect();
+    assert!(totals.contains(&9900), "{totals:?}");
+    // Who expects to be signed in and is not, does not pay more than shown: nothing is ordered.
+    let mut body = ordered_by("robin@example.test", event, ticket);
+    body["signed_in"] = json!(true);
+    assert_eq!(order(&s, body).await.0, 401);
+
+    // Saving a draft again keeps the group prices of ticket types that keep their name.
+    let draft = json!({
+        "organizer_id": 1, "name": "Entwurf", "starts_at": "2027-10-01T10:00", "location": "Halle",
+        "ticket_types": [{"name": "Teilnahmekarte", "price_cents": 5000}],
+    });
+    let (status, v) = a.call(Method::POST, "/api/events", draft.clone()).await;
+    assert_eq!(status, 201, "{v}");
+    let other = v["id"].as_u64().unwrap();
+    let (_, read) = a.get(&format!("/api/events/{other}")).await;
+    let other_ticket = read["ticket_types"][0]["id"].as_u64().unwrap();
+    let path = format!("/api/customer-groups/{group}/prices/{other_ticket}");
+    assert_eq!(
+        a.call(Method::PUT, &path, json!({"price_cents": 4000}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        a.call(Method::PUT, &format!("/api/events/{other}"), draft)
+            .await
+            .0,
+        200
+    );
+    let (_, list) = a.get("/api/organizers/1/customer-groups").await;
+    assert_eq!(
+        list["groups"][0]["prices"].as_array().unwrap().len(),
+        2,
+        "{list}"
+    );
+
+    // Only with the right, and only within the own organizer.
+    let reader = group_id(&a, 1, "Nur Lesen").await;
+    let sam = invited(&s, &a, "sam@example.test", &[reader]).await;
+    assert_eq!(sam.get("/api/organizers/1/customer-groups").await.0, 403);
+    assert_eq!(
+        sam.call(Method::PUT, &price, json!({"price_cents": 1}))
+            .await
+            .0,
+        403
+    );
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    let (_, v) = a
+        .call(
+            Method::POST,
+            "/api/organizers/2/customer-groups",
+            json!({"name": "Fremde"}),
+        )
+        .await;
+    let foreign = v["id"].as_u64().unwrap();
+    let path = format!("/api/customer-groups/{foreign}/prices/{ticket}");
+    assert_eq!(
+        a.call(Method::PUT, &path, json!({"price_cents": 1}))
+            .await
+            .0,
+        404
+    );
+    let (status, _) = a
+        .call(
+            Method::POST,
+            "/api/organizers/1/customers",
+            json!({"email": "robin@example.test", "group_id": foreign}),
+        )
+        .await;
+    assert_eq!(status, 404);
+
+    // The same through the assistant.
+    let (status, created) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "Laptop", "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let token = created["token"].as_str().unwrap();
+    let (ok, out) = s
+        .tool(
+            token,
+            "customer_group_save",
+            json!({"organizer_id": 1, "name": "Presse"}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let press = serde_json::from_str::<Value>(&out).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let (ok, out) = s
+        .tool(
+            token,
+            "customer_group_price_set",
+            json!({"id": press, "ticket_type_id": ticket, "price_cents": 0}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(
+            token,
+            "customer_group_assign",
+            json!({"organizer_id": 1, "email": "robin@example.test", "group_id": press}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(token, "customer_groups_list", json!({"organizer_id": 1}))
+        .await;
+    assert!(
+        ok && out.contains("Presse") && out.contains("robin@example.test"),
+        "{out}"
+    );
+    // Free for this group: paid at once, without an invoice.
+    let (status, placed) = robin
+        .order(ordered_by("robin@example.test", event, ticket))
+        .await;
+    assert_eq!(status, 201, "{placed}");
+    let (_, page) = shop_get(
+        &s,
+        &format!("/api/shop/orders/{}", placed["token"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(
+        (page["total_cents"].as_u64(), page["status"].as_str()),
+        (Some(0), Some("paid"))
+    );
+    let (ok, out) = s
+        .tool(
+            token,
+            "customer_group_delete",
+            json!({"id": press, "confirm": true}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let r = robin
+        .raw(
+            Method::GET,
+            &format!("/api/shop/events/{event}"),
+            Value::Null,
+        )
+        .await;
+    let shown: Value = r.json().await.unwrap();
+    assert_eq!(shown["ticket_types"][0]["price_cents"], 12900);
+}
+
+#[tokio::test]
+async fn deleting_the_account_keeps_the_invoices() {
+    let (s, server, _a, event, ticket) = account_shop().await;
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let mut body = ordered_by("robin@example.test", event, ticket);
+    body["newsletter"] = json!(true);
+    let (status, placed) = robin.order(body).await;
+    assert_eq!(status, 201, "{placed}");
+    let firm = json!({"name": "Beispiel GmbH", "street": "Firmenweg 5", "postal_code": "54321", "city": "Musterdorf"});
+    let (status, v) = robin.call(Method::POST, "/companies", firm).await;
+    assert_eq!(status, 201, "{v}");
+    let members = format!("/companies/{}/members", v["id"].as_u64().unwrap());
+    let invite = json!({"email": "never-signed-in@example.test"});
+    assert_eq!(robin.call(Method::POST, &members, invite).await.0, 200);
+    let mut db = database(&s).await;
+    let count = async |db: &mut MySqlConnection, sql: &'static str| -> i64 {
+        sqlx::query_scalar(sql).fetch_one(db).await.unwrap()
+    };
+    let invoices = count(&mut db, "SELECT COUNT(*) FROM invoices").await;
+    assert_eq!(invoices, 1);
+
+    assert_eq!(robin.call(Method::DELETE, "", json!({})).await.0, 400);
+    assert_eq!(
+        robin
+            .call(Method::DELETE, "", json!({"confirm": true}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(robin.call(Method::GET, "", Value::Null).await.0, 401);
+    for sql in [
+        "SELECT COUNT(*) FROM customers",
+        "SELECT COUNT(*) FROM customer_sessions",
+        "SELECT COUNT(*) FROM customer_passkeys",
+        "SELECT COUNT(*) FROM companies",
+        "SELECT COUNT(*) FROM orders WHERE newsletter",
+    ] {
+        assert_eq!(count(&mut db, sql).await, 0, "{sql}");
+    }
+    assert_eq!(
+        count(&mut db, "SELECT COUNT(*) FROM invoices").await,
+        invoices
+    );
+    // The order link keeps working, invoice included.
+    let token = placed["token"].as_str().unwrap();
+    let r = reqwest::get(format!("{}/api/shop/orders/{token}/invoice", s.base))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+#[tokio::test]
+async fn the_account_hands_out_the_invoice_in_the_design_it_was_written_with() {
+    let (s, server, a, event, ticket) = account_shop().await;
+    let (_, v) = a.upload_font("Hausschrift", OWN_FONT).await;
+    let path = format!("{DOCUMENTS}/invoice");
+    let (code, v) = a
+        .call(Method::PUT, &path, design(json!({"font_id": v["id"]})))
+        .await;
+    assert_eq!(code, 200, "{v}");
+    let (status, placed) = order(&s, ordered_by("robin@example.test", event, ticket)).await;
+    assert_eq!(status, 201, "{placed}");
+    let token = placed["token"].as_str().unwrap();
+    let from_link = reqwest::get(format!("{}/api/shop/orders/{token}/invoice", s.base))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let orders = robin.orders().await;
+    let (status, from_account) = robin.file(&orders[0], "invoice").await;
+    assert_eq!(status, 200);
+    assert_eq!(pdf_facts(&from_account), pdf_facts(&from_link));
+}
+
+#[tokio::test]
+async fn cards_are_in_the_account_once_the_payment_is_recorded() {
+    let (s, server, a, event, ticket) = account_shop().await;
+    let (status, placed) = order(&s, ordered_by("robin@example.test", event, ticket)).await;
+    assert_eq!(status, 201, "{placed}");
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let open = robin.orders().await.remove(0);
+    assert_ne!(robin.file(&open, "tickets").await.0, 200);
+
+    let id = open["id"].as_u64().unwrap();
+    let (status, v) = act(&a, id, "paid").await;
+    assert_eq!(status, 200, "{v}");
+
+    let paid = robin.orders().await.remove(0);
+    assert_eq!(paid["status"], "paid");
+    let (status, cards) = robin.file(&paid, "tickets").await;
+    assert_eq!(status, 200);
+    assert!(cards.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn a_passkey_signs_a_customer_in_at_this_organizer_only() {
+    let (s, server, a, _, _) = account_shop().await;
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let mut key = Authenticator::new(9);
+    let (status, challenge) = robin
+        .call(Method::POST, "/passkeys/challenge", json!({}))
+        .await;
+    assert_eq!(status, 200, "{challenge}");
+    let (status, v) = robin
+        .call(Method::POST, "/passkeys", key.register(&challenge, &s.base))
+        .await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(robin.account().await["passkeys"][0]["name"], "Laptop");
+
+    let ask = async |organizer: u64| -> Value {
+        let path = format!("/api/shop/{organizer}/account/login/passkey/challenge");
+        post(&s.base, &path, &json!({})).await.json().await.unwrap()
+    };
+    let challenge = ask(2).await;
+    let elsewhere = complete(&s, 2, "passkey", key.assert(&challenge, &s.base, VERIFIED)).await;
+    assert_eq!(elsewhere.err(), Some(StatusCode::UNAUTHORIZED));
+    // A customer's passkey opens no administration.
+    let challenge = passkey_challenge(&s.base).await;
+    let staff = post(
+        &s.base,
+        "/api/login/passkey",
+        &key.assert(&challenge, &s.base, VERIFIED),
+    )
+    .await;
+    assert_eq!(staff.status(), 401);
+    let challenge = ask(1).await;
+    let me = complete(&s, 1, "passkey", key.assert(&challenge, &s.base, VERIFIED))
+        .await
+        .unwrap();
+    assert_eq!(me.account().await["email"], "robin@example.test");
+
+    // Adding one needs a fresh sign-in.
+    let mut db = database(&s).await;
+    sqlx::query("UPDATE customer_sessions SET signed_in_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(
+        me.call(Method::POST, "/passkeys/challenge", json!({}))
+            .await
+            .0,
+        403
+    );
+    let id = me.account().await["passkeys"][0]["id"].as_u64().unwrap();
+    assert_eq!(
+        me.call(Method::DELETE, &format!("/passkeys/{id}"), json!({}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(me.account().await["passkeys"], json!([]));
+    drop(a);
+}
+
+#[tokio::test]
+async fn the_account_shows_and_withdraws_the_consent_given_while_ordering() {
+    let (s, server, _a, event, ticket) = account_shop().await;
+    let mut body = ordered_by("robin@example.test", event, ticket);
+    body["newsletter"] = json!(true);
+    let (status, placed) = order(&s, body).await;
+    assert_eq!(status, 201, "{placed}");
+    // The consent of the guest order is the one the account shows.
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    assert_eq!(robin.account().await["newsletter"], true);
+    // Switching it off withdraws it everywhere.
+    let own =
+        json!({"name": "Robin", "street": "", "postal_code": "", "city": "", "newsletter": false});
+    let (status, v) = robin.call(Method::PUT, "", own).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(robin.account().await["newsletter"], false);
+    let mut db = database(&s).await;
+    let consents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM orders WHERE newsletter")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(consents, 0);
 }
 
 // ---- Documents: one designer for invoice, ticket and certificate ----

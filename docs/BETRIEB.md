@@ -71,7 +71,8 @@ Hand geänderte Werte). Vor jedem Speichern bleibt die bisherige Datei als `.env
 Name, steht in der Oberfläche unter „Einstellungen“.
 
 ## Mailversand
-Bestellbestätigung mit Rechnung, Erinnerungen und Nachrichten an Teilnehmer brauchen einen Mailserver. Tragen Sie
+Bestellbestätigung mit Rechnung, Erinnerungen, Nachrichten an Teilnehmer und die Anmeldung im Kundenkonto brauchen
+einen Mailserver. Tragen Sie
 in `.env` zwei Zeilen ein und führen Sie `deploy/compose/update.sh --redeploy` aus:
 ```bash
 BESTIX_SMTP_URL=smtps://benutzer:passwort@mail.example.test
@@ -79,7 +80,7 @@ BESTIX_MAIL_FROM=tickets@example.test
 ```
 Für STARTTLS: `smtp://benutzer:passwort@mail.example.test:587?tls=required`. Sonderzeichen in Benutzer und
 Passwort prozentkodiert schreiben (`@` als `%40`, `$` als `%24`). Unverschlüsselt wird nur an den eigenen Rechner
-gesendet. Ohne diese Zeilen läuft alles wie bisher, nur ohne Mails; die Seite „Mails“ sagt das. Antworten gehen an
+gesendet. Ohne diese Zeilen läuft alles wie bisher, nur ohne Mails und damit ohne Anmeldung im Kundenkonto; die Seite „Mails“ sagt das. Antworten gehen an
 die „E-Mail für Rückfragen“ des Veranstalters. Zum Ausliefern gehören beim Absender SPF, DKIM und DMARC im DNS.
 Was sich nicht zustellen ließ, zeigt die Seite „Mails“. Im Docker Swarm ist der Mailversand noch nicht vorgesehen.
 

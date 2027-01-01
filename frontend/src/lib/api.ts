@@ -24,13 +24,14 @@ export function whenSignedOut(handler: () => void) {
   onSignedOut = handler;
 }
 
-export async function api<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> {
+/** `buyer`: the token of a shop account, which is a session of its own next to the administration's. */
+export async function api<T = unknown>(path: string, method = 'GET', body?: unknown, buyer?: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers: {
-        ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-csrf-token': csrf }),
+        ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-csrf-token': buyer ?? csrf }),
       },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
       signal: AbortSignal.timeout(20_000),
@@ -40,7 +41,8 @@ export async function api<T = unknown>(path: string, method = 'GET', body?: unkn
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && path !== '/login') onSignedOut();
+    // A shop account that ended says nothing about the administration.
+    if (response.status === 401 && path !== '/login' && !path.startsWith('/shop/')) onSignedOut();
     throw new ApiError(data?.error ?? 'Der Server antwortet gerade nicht richtig. Bitte versuchen Sie es erneut.', response.status, data?.field, data?.organizer ?? undefined);
   }
   return data as T;

@@ -56,7 +56,7 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       const open = async (title) => {
         if (device === 'mobile' && !['Übersicht', 'Veranstaltungen'].includes(title))
           await page.getByRole('button', { name: 'Mehr' }).click();
-        await page.getByRole('navigation').getByRole('link', { name: title }).click();
+        await page.getByRole('navigation').getByRole('link', { name: title, exact: true }).click();
         await page.getByRole('heading', { level: 1, name: title }).waitFor();
       };
 

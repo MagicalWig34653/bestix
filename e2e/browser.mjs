@@ -2,7 +2,7 @@
 // Env: BASE_URL, ADMIN_LINK, SHOTS (folder for screenshots), PLAYWRIGHT_DIR (folder with node_modules/playwright).
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { checkMotion } from './motion.mjs';
 import { mailServer } from './mail-server.mjs';
@@ -108,7 +108,7 @@ async function asksBeforeLeaving(page, field, name) {
 async function go(page, view, title) {
   if (view.name === 'mobile' && !['Übersicht', 'Veranstaltungen', 'Zahlungen'].includes(title))
     await page.getByRole('button', { name: 'Mehr' }).click();
-  await page.getByRole('navigation').getByRole('link', { name: title }).click();
+  await page.getByRole('navigation').getByRole('link', { name: title, exact: true }).click();
   await page.getByRole('heading', { level: 1, name: title }).waitFor();
 }
 
@@ -142,7 +142,7 @@ await signIn(page);
 
 // The menu in its order; `behind` are the entries a phone shows only after "Mehr".
 const menu = (p) => p.getByRole('navigation').getByRole('link').allInnerTexts().then((all) => all.map((t) => t.trim()));
-assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Auswertungen', 'Zahlungen', 'Rechnungen', 'Mails', 'Dokumente', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
+assert.deepEqual(await menu(page), ['Übersicht', 'Veranstaltungen', 'Auswertungen', 'Zahlungen', 'Rechnungen', 'Kundengruppen', 'Mails', 'Dokumente', 'Team', 'Gruppen', 'Assistent', 'Einstellungen', 'Mein Konto']);
 
 // Before there is any event, "Auswertungen" says what it will show.
 for (const view of VIEWS) {
@@ -856,6 +856,32 @@ async function shopShot(p, name) {
   await shot(p, name);
 }
 
+/** The header is one line and the organizer's name keeps its words whole in it, on the narrowest common phone too. */
+async function headerWhole(page, name) {
+  await page.evaluate(() => document.fonts.ready);
+  const usual = page.viewportSize();
+  const widths = usual.width === PHONE.viewport.width ? [360, usual.width] : [usual.width];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: usual.height });
+    const broken = await page
+      .locator('header')
+      .getByText('Akademie Beispielstadt')
+      .evaluate((element) => {
+        const node = element.firstChild;
+        return [...node.textContent.matchAll(/\S+/g)]
+          .filter((word) => {
+            const range = document.createRange();
+            range.setStart(node, word.index);
+            range.setEnd(node, word.index + word[0].length);
+            return range.getClientRects().length > 1;
+          })
+          .map((word) => word[0]);
+      });
+    assert.deepEqual(broken, [], `${name} at ${width} px: the organizer's name breaks inside a word`);
+    assert.ok((await page.locator('header').boundingBox()).height <= 72, `${name} at ${width} px: the header takes two lines`);
+  }
+}
+
 /** The whole purchase as a buyer does it. `quantity` cheap tickets stay sold out for later runs. */
 async function buy(view, scheme) {
   const p = await open(view, scheme);
@@ -898,7 +924,7 @@ async function buy(view, scheme) {
   assert.equal(await p.locator('[aria-current="step"]').innerText(), 'Karten');
   await shopShot(p, `shop-event-${suffix}`);
   // At the usual text size the header is one line: name and way back side by side.
-  assert.ok((await p.locator('header').boundingBox()).height <= 72, 'shop header takes two lines');
+  await headerWhole(p, `shop-event-${suffix}`);
   if (view.name === 'mobile' && scheme === 'light') {
     // Text twice as large: the organizer keeps its name and the order bar leaves the page readable.
     await largeText(p);
@@ -908,7 +934,7 @@ async function buy(view, scheme) {
     // Header and order bar grow with the text, and what stays on the screen leaves most of it to the page.
     const bar = p.getByRole('button', { name: 'Weiter' }).locator('..');
     for (const [label, text] of [
-      ['header link', p.locator('header').getByRole('link', { name: 'Alle Veranstaltungen' })],
+      ['header link', p.locator('header').getByRole('link', { name: /^(Alle Veranstaltungen|Übersicht)$/ })],
       ['order bar', bar.getByText('2 × Teilnahmekarte')],
       ['order bar button', p.getByRole('button', { name: 'Weiter' })],
     ])
@@ -980,7 +1006,7 @@ async function buy(view, scheme) {
   assert.match(download.suggestedFilename(), /^Rechnung-RE-.*\.pdf$/);
   await p.reload();
   await p.getByRole('heading', { level: 1, name: 'Danke, Ihre Plätze sind reserviert' }).waitFor();
-  await p.getByText('bekommen Sie Ihre Karten per E-Mail').waitFor();
+  await p.getByText('können Sie Ihre Karten als PDF in Ihrem Konto laden').waitFor();
   assert.equal(await p.getByText('noch nicht verschickt').count(), 0);
   assert.equal(await p.title(), 'Bestellung – Akademie Beispielstadt');
   await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -2147,7 +2173,10 @@ async function checkReports() {
   // The weekly report is off until switched on.
   const weekly = p.getByRole('switch', { name: /Montags per E-Mail/ });
   assert.equal(await weekly.getAttribute('aria-checked'), 'false');
+  // Reloading before the answer is there would cancel the save.
+  const saved = p.waitForResponse((r) => r.url().endsWith('/api/reports/weekly') && r.request().method() === 'PUT');
   await weekly.click();
+  assert.equal((await saved).status(), 200);
   await p.reload();
   await p.locator('#weekly[aria-checked="true"]').waitFor();
 
@@ -2209,6 +2238,447 @@ async function checkReports() {
 }
 await checkReports();
 await checkTouchDrag();
+
+// Customer accounts: a group with its own price, a guest who later signs in, cards, a passkey, a company.
+{
+  const staff = await open(VIEWS[0], 'light');
+  await staff.addInitScript(() => localStorage.setItem('bestix-organizer', '1'));
+  await signIn(staff);
+  const admin = (path, method = 'GET', body) =>
+    staff.evaluate(
+      async ([path, method, body]) => {
+        const me = await (await fetch('/api/me')).json();
+        const r = await fetch(`/api${path}`, {
+          method,
+          headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrf },
+          body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(`${path}: ${data.error}`);
+        return data;
+      },
+      [path, method, body],
+    );
+  const { id: eventId } = await admin('/events', 'POST', {
+    organizer_id: 1, name: 'Jahrestagung 2027', starts_at: '2027-11-12T09:00', location: 'Stadthalle Beispielstadt',
+    ticket_types: [{ name: 'Teilnahmekarte', price_cents: 12900 }, { name: 'Gastkarte', price_cents: 0 }],
+  });
+  await admin(`/events/${eventId}/publish`, 'POST');
+  const shopUrl = (await admin('/organizers/1/shop')).shop_url;
+  const shop = shopUrl.includes('#') ? shopUrl : `${shopUrl}#`;
+
+  /** The pages of one signed-in browser in every size and scheme. */
+  async function everywhere(from, route, name, ready) {
+    for (const view of VIEWS)
+      for (const scheme of ['light', 'dark']) {
+        const p = await open(view, scheme);
+        await p.context().addCookies(await from.context().cookies());
+        await p.goto(`${shop}${route}`);
+        await ready(p);
+        await shot(p, `${name}-${view.name}-${scheme}`);
+        await p.screenshot({ path: `${SHOTS}/${name}-full-${view.name}-${scheme}.png`, fullPage: true, animations: 'disabled' });
+        await p.context().close();
+      }
+  }
+
+  // The organizer creates a group with its price and names a member.
+  await go(staff, VIEWS[0], 'Kundengruppen');
+  await staff.getByText('Es gibt noch keine Kundengruppe.').waitFor();
+  await shot(staff, 'customer-groups-empty-desktop-light');
+  await staff.getByRole('button', { name: 'Neue Kundengruppe' }).click();
+  await staff.getByLabel('Name').fill('Mitglieder');
+  await staff.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await staff.getByRole('heading', { level: 2, name: 'Mitglieder' }).waitFor();
+  await staff.getByLabel('E-Mail-Adresse der Person').fill('robin.neu@example.test');
+  await staff.getByRole('button', { name: 'Hinzufügen' }).click();
+  await staff.getByText('noch nicht angemeldet').waitFor();
+  const tagung = staff.getByRole('group', { name: /Jahrestagung 2027/ });
+  await tagung.getByLabel(/Teilnahmekarte/).fill('neunundneunzig');
+  await staff.getByRole('button', { name: 'Preise speichern' }).click();
+  await staff.getByText('ist kein Preis').waitFor();
+  await tagung.getByLabel(/Teilnahmekarte/).fill('99');
+  await staff.getByRole('button', { name: 'Preise speichern' }).click();
+  await staff.getByText('Preise gespeichert.').waitFor();
+  for (const view of VIEWS)
+    for (const scheme of ['light', 'dark']) {
+      await staff.setViewportSize(view.viewport);
+      await staff.emulateMedia({ colorScheme: scheme });
+      await staff.screenshot({ path: `${SHOTS}/customer-groups-full-${view.name}-${scheme}.png`, fullPage: true, animations: 'disabled' });
+      await shot(staff, `customer-groups-${view.name}-${scheme}`);
+    }
+
+  // First an order as a guest, at the regular price.
+  const robin = await open(VIEWS[1], 'light');
+  // Robin orders from an address of their own (the run is a trusted proxy): the orders of the sections above
+  // have used up what one address may place in a quarter of an hour.
+  await robin.context().setExtraHTTPHeaders({ 'x-forwarded-for': '192.0.2.10' });
+  const orderOnPage = async (p, ticket) => {
+    await p.goto(`${shop}/event/${eventId}`);
+    await p.getByRole('button', { name: `Eine ${ticket} mehr` }).click();
+    await p.getByRole('button', { name: 'Weiter' }).click();
+    await p.getByRole('heading', { level: 1, name: 'Ihre Angaben' }).waitFor();
+  };
+  const send = async (p, button = 'Zahlungspflichtig bestellen') => {
+    await p.getByRole('button', { name: button }).click();
+    await p.getByRole('heading', { level: 2, name: 'So geht es weiter' }).waitFor({ timeout: 60000 });
+  };
+  await orderOnPage(robin, 'Teilnahmekarte');
+  await robin.getByText('Sie haben ein Konto?').waitFor();
+  await robin.getByLabel('Name', { exact: true }).fill('Robin Neu');
+  await robin.getByLabel('E-Mail', { exact: true }).fill('robin.neu@example.test');
+  await send(robin);
+
+  // Signing in: by the code from the mail.
+  await robin.goto(`${shop}/account`);
+  await robin.getByRole('heading', { level: 1, name: 'Anmelden' }).waitFor();
+  await shopShot(robin, 'account-sign-in-mobile-light');
+  await robin.getByRole('button', { name: 'E-Mail zum Anmelden senden' }).click();
+  await robin.getByText('Bitte geben Sie eine E-Mail-Adresse an').waitFor();
+  const before = mails.received.length;
+  await robin.getByLabel('E-Mail', { exact: true }).fill('robin.neu@example.test');
+  await robin.getByRole('button', { name: 'E-Mail zum Anmelden senden' }).click();
+  await robin.getByRole('heading', { level: 1, name: 'Schauen Sie in Ihr Postfach' }).waitFor();
+  await shopShot(robin, 'account-check-mail-mobile-light');
+  const signInMail = await mails.find((m) => m.to.includes('robin.neu@') && m.text.includes('account/login/'), before);
+  const code = signInMail.text.match(/\b\d{6}\b/)[0];
+  await robin.getByLabel('Code aus der E-Mail').fill(code === '000000' ? '111111' : '000000');
+  await robin.getByRole('button', { name: 'Anmelden', exact: true }).click();
+  await robin.getByText('Der Code passt nicht').waitFor();
+  await shopShot(robin, 'account-wrong-code-mobile-light');
+  await robin.getByLabel('Code aus der E-Mail').fill(code);
+  await robin.getByRole('button', { name: 'Anmelden', exact: true }).click();
+  // The guest order of this address is there now, with what is still to be paid.
+  await robin.getByRole('heading', { level: 2, name: 'Offene Zahlungen' }).waitFor();
+  await robin.getByText('DE02 1203 0000 0000 2020 51').waitFor();
+  await robin.getByText('Mitglieder').waitFor();
+
+  // Signed in, the member sees and pays the group's price; a free card is there at once, as a PDF.
+  await robin.goto(`${shop}/event/${eventId}`);
+  await robin.getByText('Ihr Preis, sonst 129,00 €').waitFor();
+  await shopShot(robin, 'account-own-price-mobile-light');
+  await orderOnPage(robin, 'Teilnahmekarte');
+  await robin.getByText('Angemeldet als').waitFor();
+  assert.equal(await robin.getByLabel('E-Mail', { exact: true }).count(), 0);
+  // A fresh account knows no name yet; this order fills the profile.
+  await robin.getByLabel('Name', { exact: true }).fill('Robin Neu');
+  await send(robin);
+  await robin.getByText('99,00 €').first().waitFor();
+  await orderOnPage(robin, 'Gastkarte');
+  await send(robin, 'Verbindlich anmelden');
+  await robin.goto(`${shop}/account`);
+  const [download] = await Promise.all([
+    robin.waitForEvent('download'),
+    robin.getByRole('link', { name: 'Karten als PDF' }).click(),
+  ]);
+  await download.saveAs(`${SHOTS}/account-cards.pdf`);
+  assert.equal(readFileSync(`${SHOTS}/account-cards.pdf`).subarray(0, 4).toString(), '%PDF');
+  await everywhere(robin, '/account', 'account-orders', (p) => p.getByRole('heading', { level: 2, name: 'Rechnungen' }).waitFor());
+
+  // Own data and a passkey.
+  await robin.goto(`${shop}/account/data`);
+  await robin.getByLabel('Name', { exact: true }).fill('Robin Neu');
+  await robin.getByRole('checkbox', { name: /Neuigkeiten/ }).click();
+  await robin.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await robin.getByText('Gespeichert.').waitFor();
+  const device = await robin.context().newCDPSession(robin);
+  await device.send('WebAuthn.enable');
+  await device.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  await robin.getByLabel(/Name für den Passkey/).fill('Handy');
+  await robin.getByRole('button', { name: 'Passkey hinzufügen' }).click();
+  await robin.getByRole('button', { name: 'Passkey Handy entfernen' }).waitFor();
+  await everywhere(robin, '/account/data', 'account-data', (p) => p.getByRole('heading', { level: 2, name: 'Meine Daten' }).waitFor());
+  await robin.getByRole('button', { name: 'Abmelden' }).click();
+  await robin.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
+  await robin.goto(`${shop}/account`);
+  await robin.getByRole('button', { name: 'Mit Passkey anmelden' }).click();
+  await robin.getByRole('heading', { level: 2, name: 'Bestellungen und Karten' }).waitFor();
+
+  // A company: Robin sets it up and invites Kim, who accepts and sees what the company orders.
+  await robin.goto(`${shop}/account/company`);
+  await robin.getByRole('button', { name: 'Firmenkonto anlegen' }).click();
+  await robin.getByLabel('Name der Firma').fill('Beispiel GmbH');
+  await robin.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await robin.getByRole('dialog').getByText('Bitte geben Sie Straße').waitFor();
+  await robin.getByLabel('Straße und Hausnummer').fill('Firmenweg 5');
+  await robin.getByLabel('Postleitzahl').fill('54321');
+  await robin.getByLabel('Ort', { exact: true }).fill('Musterdorf');
+  await shot(robin, 'account-company-new-mobile-light');
+  await robin.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await robin.getByRole('heading', { level: 2, name: 'Beispiel GmbH' }).waitFor();
+  const invited = mails.received.length;
+  await robin.getByRole('button', { name: 'Person einladen' }).click();
+  await robin.getByLabel('E-Mail', { exact: true }).fill('kim.neu@example.test');
+  await robin.getByRole('button', { name: 'Einladung senden' }).click();
+  await robin.getByText('Die Einladung an kim.neu@example.test ist unterwegs.').waitFor();
+  await mails.find((m) => m.to.includes('kim.neu@') && m.text.includes('Beispiel GmbH'), invited);
+  await everywhere(robin, '/account/company', 'account-company', (p) => p.getByRole('heading', { level: 2, name: 'Beispiel GmbH' }).waitFor());
+
+  // Kim signs in with the link from the mail.
+  const kim = await open(VIEWS[0], 'light');
+  await kim.goto(`${shop}/account`);
+  const asked = mails.received.length;
+  await kim.getByLabel('E-Mail', { exact: true }).fill('kim.neu@example.test');
+  await kim.getByRole('button', { name: 'E-Mail zum Anmelden senden' }).click();
+  await kim.getByRole('heading', { level: 1, name: 'Schauen Sie in Ihr Postfach' }).waitFor();
+  const kimMail = await mails.find((m) => m.to.includes('kim.neu@') && m.text.includes('account/login/'), asked);
+  const link = kimMail.text.match(/https?:\/\/\S+account\/login\/[\w-]+/)[0];
+  await kim.goto(link);
+  await shot(kim, 'account-link-desktop-light');
+  await kim.getByRole('button', { name: 'Jetzt anmelden' }).click();
+  await kim.getByText('Noch keine Bestellung').waitFor();
+  await shot(kim, 'account-orders-empty-desktop-light');
+  await kim.goto(link);
+  await kim.reload();
+  await kim.getByRole('button', { name: 'Jetzt anmelden' }).click();
+  await kim.getByText('abgelaufen oder wurde schon benutzt').waitFor();
+  await shot(kim, 'account-link-used-desktop-light');
+  await kim.goto(`${shop}/account/company`);
+  await kim.getByRole('heading', { level: 2, name: 'Einladung: Beispiel GmbH' }).waitFor();
+  await shot(kim, 'account-invitation-desktop-light');
+  await kim.getByRole('button', { name: 'Annehmen' }).click();
+  await kim.getByText('Sie gehören jetzt zu Beispiel GmbH.').waitFor();
+
+  // An order for the company: billed to it, and every member sees it.
+  await orderOnPage(robin, 'Teilnahmekarte');
+  await robin.getByLabel('Für wen bestellen Sie?').selectOption({ label: 'Beispiel GmbH' });
+  await robin.getByText('Die Rechnung geht an Beispiel GmbH, Firmenweg 5').waitFor();
+  assert.equal(await robin.getByLabel('Straße und Hausnummer').count(), 0);
+  await shopShot(robin, 'account-company-checkout-mobile-light');
+  await send(robin);
+  await kim.goto(`${shop}/account`);
+  await kim.getByText('Für Beispiel GmbH').waitFor();
+  assert.equal(await kim.getByRole('heading', { level: 3, name: 'Jahrestagung 2027' }).count(), 1, 'only the company order');
+
+  // Loading and failing.
+  await kim.route('**/account/orders', (r) => r.abort());
+  await kim.reload();
+  await kim.getByRole('button', { name: 'Erneut versuchen' }).waitFor();
+  await shot(kim, 'account-orders-error-desktop-light');
+  await kim.unroute('**/account/orders');
+
+  // With large text nothing of the account is cut off.
+  for (const [route, name] of [['/account', 'account-orders'], ['/account/data', 'account-data'], ['/account/company', 'account-company']]) {
+    await robin.goto(`${shop}${route}`);
+    await robin.getByRole('navigation', { name: 'Mein Konto' }).waitFor();
+    await robin.locator('main [data-slot="card"]').first().waitFor();
+    await readableLarge(robin, `${name}-large-text-mobile-light`);
+  }
+
+  // Deleting the account.
+  await robin.goto(`${shop}/account/data`);
+  await robin.getByRole('button', { name: 'Konto löschen' }).click();
+  await shot(robin, 'account-delete-mobile-light');
+  await robin.getByRole('dialog').getByRole('button', { name: 'Konto löschen' }).click();
+  await robin.getByRole('link', { name: 'Anmelden' }).waitFor();
+
+  // Findings of the acceptance. Each is checked on its own and all that fail are reported together.
+  const findings = [];
+  const check = async (name, fn) => {
+    try {
+      await fn();
+    } catch (e) {
+      findings.push(`${name}: ${e.message.split('\n')[0]}`);
+    }
+  };
+  const lee = await open(VIEWS[1], 'light');
+  await lee.context().setExtraHTTPHeaders({ 'x-forwarded-for': '192.0.2.11' });
+  lee.setDefaultTimeout(6000);
+  const place = async (ticket, button, news = false) => {
+    await orderOnPage(lee, ticket);
+    await lee.getByLabel('Name', { exact: true }).fill('Lee Neu');
+    const email = lee.getByLabel('E-Mail', { exact: true });
+    if (await email.count()) await email.fill('lee.neu@example.test');
+    if (news) await lee.getByRole('checkbox', { name: /Neuigkeiten/ }).click();
+    await send(lee, button);
+  };
+  const visibleWord = async () => {
+    const box = await lee.locator('header').getByText('Anmelden', { exact: true }).boundingBox();
+    assert.ok(box && box.width > 30, 'the word is not to be seen');
+    assert.ok((await lee.locator('header').boundingBox()).height <= 72, 'the header takes two lines');
+  };
+
+  await check('4 free card', async () => {
+    await place('Gastkarte', 'Verbindlich anmelden', true);
+    await lee.getByText('Ihre Karten liegen als PDF in Ihrem Konto').waitFor();
+    await lee.getByRole('link', { name: 'Zum Konto' }).waitFor();
+    assert.equal(await lee.getByText(/Karten per E-Mail an/).count(), 0);
+    await shot(lee, 'account-confirmation-free-mobile-light');
+  });
+  await check('4 reserved', async () => {
+    await place('Teilnahmekarte');
+    await lee.getByText('können Sie Ihre Karten als PDF in Ihrem Konto laden').waitFor();
+    assert.equal(await lee.getByText(/Karten per E-Mail an/).count(), 0);
+  });
+  await check('header word', async () => {
+    await lee.goto(`${shop}/`);
+    await lee.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
+    await visibleWord();
+    // A page below the front also carries the way back, next to the name and the word.
+    await lee.goto(`${shop}/account`);
+    await lee.getByRole('heading', { level: 1, name: 'Anmelden' }).waitFor();
+    await headerWhole(lee, 'account sign in');
+  });
+  await check('3 account not loading', async () => {
+    const whoAmI = (url) => url.pathname === '/api/shop/1/account';
+    await lee.route(whoAmI, (r) => r.abort());
+    await lee.goto(`${shop}/account`);
+    await lee.reload();
+    try {
+      await lee.getByRole('button', { name: 'Erneut versuchen' }).waitFor();
+      assert.equal(await lee.getByText('Wird geladen').count(), 0);
+      await shot(lee, 'account-load-error-mobile-light');
+    } finally {
+      await lee.unroute(whoAmI);
+    }
+    await lee.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await lee.getByRole('heading', { level: 1, name: 'Anmelden' }).waitFor();
+  });
+
+  const signInByLink = async (page, address) => {
+    await page.goto(`${shop}/account`);
+    await page.reload();
+    const from = mails.received.length;
+    await page.getByLabel('E-Mail', { exact: true }).fill(address);
+    await page.getByRole('button', { name: 'E-Mail zum Anmelden senden' }).click();
+    const mail = await mails.find((m) => m.to.includes(address) && m.text.includes('account/login/'), from);
+    const link = mail.text.match(/https?:\/\/\S+account\/login\/[\w-]+/)[0];
+    await page.goto(link);
+    await page.getByRole('button', { name: 'Jetzt anmelden' }).click();
+    await page.getByRole('navigation', { name: 'Mein Konto' }).waitFor();
+    return link;
+  };
+  const used = await signInByLink(lee, 'lee.neu@example.test');
+
+  await check('7 orders tell apart', async () => {
+    await lee.goto(`${shop}/account`);
+    await lee.getByRole('heading', { level: 2, name: 'Rechnungen' }).waitFor();
+    const main = await lee.locator('main').innerText();
+    const numbered = [...main.matchAll(/^Bestellung Nr\. (\d+) vom \d{1,2}\. \S+ \d{4}/gm)].map((m) => m[1]);
+    assert.ok(new Set(numbered).size >= 2, 'orders have no number and date');
+    const invoice = main.match(/RE-\d{4}-\d+/)[0];
+    assert.ok(main.includes(`Rechnung ${invoice}`), 'the order does not name its invoice');
+    assert.match(main, /zu Bestellung Nr\. \d+/);
+    await lee.screenshot({ path: `${SHOTS}/account-orders-numbered-full-mobile-light.png`, fullPage: true, animations: 'disabled' });
+  });
+  await check('1 consent', async () => {
+    await lee.goto(`${shop}/account/data`);
+    const news = lee.getByRole('checkbox', { name: /Neuigkeiten/ });
+    await news.waitFor();
+    assert.equal(await news.getAttribute('aria-checked'), 'true');
+    await news.click();
+    await lee.getByRole('button', { name: 'Speichern', exact: true }).click();
+    await lee.getByText('Gespeichert.').waitFor();
+    await lee.reload();
+    assert.equal(await news.getAttribute('aria-checked'), 'false');
+  });
+  const dialog = lee.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: 'Speichern', exact: true });
+  await check('6 company form', async () => {
+    await lee.goto(`${shop}/account/company`);
+    await lee.getByRole('button', { name: 'Firmenkonto anlegen' }).click();
+    await save.click();
+    for (const text of ['den Namen der Firma', 'Straße und Hausnummer', 'die Postleitzahl', 'den Ort'])
+      await dialog.getByText(`Bitte geben Sie ${text} an.`).waitFor();
+    assert.equal(await dialog.locator('input[aria-invalid="true"]').count(), 4);
+    assert.equal(await dialog.getByLabel('Name der Firma').evaluate((e) => e === document.activeElement), true);
+    await shot(lee, 'account-company-missing-mobile-light');
+  });
+  await lee.goto(`${shop}/account/company`);
+  await lee.reload();
+  await lee.getByRole('button', { name: 'Firmenkonto anlegen' }).click();
+  await dialog.getByLabel('Name der Firma').fill('Muster KG');
+  await dialog.getByLabel('Straße und Hausnummer').fill('Werkweg 2');
+  await dialog.getByLabel('Postleitzahl').fill('54321');
+  await dialog.getByLabel('Ort', { exact: true }).fill('Musterdorf');
+  await check('button says no "Fehler"', async () => {
+    await lee.route('**/account/companies', (r) => r.abort());
+    try {
+      await save.click();
+      await dialog.getByText('Keine Verbindung zum Server').waitFor();
+      assert.equal(await dialog.locator('button[data-answer="Fehler"]').count(), 0);
+    } finally {
+      await lee.unroute('**/account/companies');
+    }
+  });
+  await save.click();
+  await lee.getByRole('heading', { level: 2, name: 'Muster KG' }).waitFor();
+  const invitedFrom = mails.received.length;
+  await lee.getByRole('button', { name: 'Person einladen' }).click();
+  await lee.getByLabel('E-Mail', { exact: true }).fill('toni.neu@example.test');
+  await lee.getByRole('button', { name: 'Einladung senden' }).click();
+  await lee.getByText('ist unterwegs.').waitFor();
+  await mails.find((m) => m.to.includes('toni.neu@') && m.text.includes('Muster KG'), invitedFrom);
+  const leaving = async (says) => {
+    await lee.goto(`${shop}/account/company`);
+    await lee.reload();
+    await lee.getByRole('button', { name: 'Firma verlassen' }).click();
+    await dialog.getByText(says).waitFor();
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+  };
+  await check('5 last person leaves', async () => {
+    await leaving('Das Firmenkonto wird gelöscht');
+    await lee.getByRole('button', { name: 'Firma verlassen' }).click();
+    assert.equal(await dialog.getByText('nicht mehr sichtbar').count(), 0);
+    await shot(lee, 'account-company-leave-last-mobile-light');
+  });
+  const toni = await open(VIEWS[1], 'light');
+  toni.setDefaultTimeout(6000);
+  await signInByLink(toni, 'toni.neu@example.test');
+  await check('5 invitation after sign-in', async () => {
+    await toni.getByText('Muster KG lädt Sie ein').waitFor();
+    await shot(toni, 'account-invited-notice-mobile-light');
+    await toni.getByRole('link', { name: 'Einladung ansehen' }).click();
+    await toni.getByRole('heading', { level: 2, name: 'Einladung: Muster KG' }).waitFor();
+  });
+  await toni.goto(`${shop}/account/company`);
+  await toni.getByRole('button', { name: 'Annehmen' }).click();
+  await toni.getByText('Sie gehören jetzt zu Muster KG.').waitFor();
+  await check('5 one of several leaves', () => leaving('nicht mehr sichtbar'));
+
+  await check('used link', async () => {
+    await lee.goto(used);
+    await lee.reload();
+    await lee.getByRole('button', { name: 'Jetzt anmelden' }).click();
+    await lee.getByText('abgelaufen oder wurde schon benutzt').waitFor();
+    const again = lee.getByRole('link', { name: 'Neue E-Mail anfordern' });
+    assert.match(await again.getAttribute('class'), /bg-primary/);
+    assert.equal(await lee.getByRole('button', { name: 'Jetzt anmelden' }).count(), 0);
+    await shot(lee, 'account-link-used-mobile-light');
+  });
+
+  await check('2 unsaved prices', async () => {
+    staff.setDefaultTimeout(6000);
+    await staff.setViewportSize(VIEWS[0].viewport);
+    await staff.emulateMedia({ colorScheme: 'light' });
+    await staff.reload();
+    const price = staff.getByRole('group', { name: /Jahrestagung 2027/ }).getByLabel(/Gastkarte/);
+    await price.fill('5');
+    await staff.getByLabel('E-Mail-Adresse der Person').fill('sam.neu@example.test');
+    await staff.getByRole('button', { name: 'Hinzufügen' }).click();
+    await staff.getByText('gehört jetzt zur Gruppe.').waitFor();
+    assert.equal(await price.inputValue(), '5', 'typed price lost when a person was added');
+    const away = staff.getByRole('navigation').getByRole('link', { name: 'Veranstaltungen', exact: true });
+    await away.click();
+    const asked = staff.getByRole('dialog', { name: 'Eingaben verwerfen?' });
+    await asked.waitFor();
+    await shot(staff, 'customer-groups-unsaved-desktop-light');
+    await asked.getByRole('button', { name: 'Abbrechen' }).click();
+    assert.equal(await price.inputValue(), '5');
+    await staff.getByRole('button', { name: 'Preise speichern' }).click();
+    await staff.getByText('Preise gespeichert.').waitFor();
+    await away.click();
+    await staff.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
+  });
+  assert.deepEqual(findings, []);
+  await lee.context().close();
+  await toni.context().close();
+
+  await kim.context().close();
+  await robin.context().close();
+  await staff.context().close();
+}
 
 await browser.close();
 assert.deepEqual(problems, []);
