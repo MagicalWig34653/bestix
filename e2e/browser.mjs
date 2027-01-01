@@ -1910,6 +1910,118 @@ for (const view of VIEWS) {
   }
 }
 
+const shown = (p) => p.locator('[data-tile]').evaluateAll((all) => all.map((e) => e.dataset.tile));
+const width = async (locator) => (await locator.boundingBox()).width;
+
+// Each person puts the tiles in order and sizes them; the overview shows the same.
+async function checkArrange(p, tile) {
+  const all = ['sold', 'remaining', 'comparison', 'free', 'open', 'paid'];
+  const arrange = () => p.getByRole('button', { name: 'Kacheln anpassen' }).click();
+  const press = (name) => p.getByRole('button', { name, exact: true }).click();
+  const save = async () => {
+    await press('Speichern');
+    await p.getByRole('button', { name: 'Kacheln anpassen' }).waitFor();
+  };
+  await arrange();
+  // Dragged by its handle to the front.
+  const from = await p.locator('[data-tile="paid"] [data-drag]').boundingBox();
+  const to = await tile('sold').boundingBox();
+  await p.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await p.mouse.up();
+  assert.deepEqual(await shown(p), ['paid', 'sold', 'remaining', 'comparison', 'free', 'open']);
+  // The same with buttons, for the keyboard.
+  await p.getByRole('button', { name: 'Restzeit nach vorne', exact: true }).focus();
+  await p.keyboard.press('Enter');
+  assert.deepEqual(await shown(p), ['paid', 'remaining', 'sold', 'comparison', 'free', 'open']);
+  await press('Verkaufte Karten breiter');
+  assert.ok((await width(tile('sold'))) > 1.8 * (await width(tile('paid'))), 'the wide tile takes two places');
+  await press('Freie Plätze ausblenden');
+  await shot(p, 'reports-arrange-changed-desktop-light');
+
+  // Leaving with an unsaved order asks first.
+  await p.getByRole('navigation').getByRole('link', { name: 'Übersicht' }).click();
+  await p.getByRole('dialog').getByText('Eingaben verwerfen?').waitFor();
+  await p.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+  await save();
+  const chosen = ['paid', 'remaining', 'sold', 'comparison', 'open'];
+  assert.deepEqual(await shown(p), chosen);
+  await p.reload();
+  await tile('sold').and(p.locator('[data-wide]')).waitFor();
+  assert.deepEqual(await shown(p), chosen);
+  await go(p, VIEWS[0], 'Übersicht');
+  await tile('sold').and(p.locator('[data-wide]')).waitFor();
+  assert.deepEqual(await shown(p), chosen);
+
+  // "Abbrechen" throws the changes away.
+  await go(p, VIEWS[0], 'Auswertungen');
+  await arrange();
+  await press('Verkaufte Karten schmaler');
+  await press('Verkaufte Karten ausblenden');
+  await press('Abbrechen');
+  assert.deepEqual(await shown(p), chosen);
+  assert.equal(await p.locator('[data-tile="sold"][data-wide]').count(), 1);
+
+  // Back to every tile in the usual order, with one wide one for the pictures.
+  await arrange();
+  await press('Freie Plätze einblenden');
+  await press('Verkaufte Karten nach vorne');
+  await press('Verkaufte Karten nach vorne');
+  for (let i = 0; i < 3; i++) await press('Bezahlte Bestellungen nach hinten');
+  const last = async () => (await shown(p)).indexOf('paid') === 5;
+  while (!(await last())) await press('Bezahlte Bestellungen nach hinten');
+  while ((await shown(p)).indexOf('free') !== 3) await press('Freie Plätze nach vorne');
+  assert.deepEqual(await shown(p), all);
+  await save();
+  assert.deepEqual(await shown(p), all);
+}
+
+/** Where the marked parts of the page are. */
+const places = (p, selectors) =>
+  p.evaluate(
+    (list) =>
+      list.map((selector) =>
+        [...document.querySelectorAll(selector)].map((e) => {
+          const r = e.getBoundingClientRect();
+          return [r.x, r.y, r.width, r.height].map(Math.round);
+        }),
+      ),
+    selectors,
+  );
+
+/** The placeholder has the shape of the page: nothing moves when the figures arrive. */
+async function loadsWithoutJumping(q, name, path, parts) {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await q.route(path, async (r) => {
+    await held;
+    await r.continue();
+  });
+  await q.reload();
+  await q.locator(`${parts[0][0]}:visible`).first().waitFor();
+  await q.locator('main [data-printer]').first().waitFor();
+  await q.evaluate(() => document.fonts.ready);
+  // Let the page finish rising before anything is measured.
+  await q.waitForTimeout(400);
+  const before = await places(q, parts.map((part) => part[0]));
+  release();
+  await q.locator('[data-tile]').first().waitFor();
+  await q.waitForTimeout(400);
+  const after = await places(q, parts.map((part) => part[1]));
+  await q.unroute(path);
+  after.forEach((boxes, i) => {
+    assert.equal(before[i].length, boxes.length, `${name}: ${parts[i][1]} count`);
+    boxes.forEach((box, n) =>
+      box.forEach((value, k) => {
+        // The height of the last part may grow; nothing lies below it on the screen.
+        if (k === 3 && parts[i][2] === 'top') return;
+        assert.ok(Math.abs(value - before[i][n][k]) <= 2, `${name}: ${parts[i][1]} #${n} moved: ${before[i][n]} -> ${box}`);
+      }),
+    );
+  });
+}
+
 // Sales figures: tiles, curve and comparison, the person's own tiles, a campaign link and the weekly report.
 async function checkReports() {
   const p = await open(VIEWS[0], 'light');
@@ -1946,6 +2058,8 @@ async function checkReports() {
   // 42 now, 34 at the same time a year before.
   assert.match(await tile('comparison').innerText(), /\+8[\s\S]*Winterforum 2026 hatte zur gleichen Zeit 34/);
   assert.match(await tile('free').innerText(), /18/);
+  // The tile counts the paid orders; their amount stands below.
+  assert.match(await tile('paid').innerText(), /Bezahlte Bestellungen\s+5\s+zusammen 882,00\s€/);
   const curve = p.getByRole('img', { name: /Verkaufskurve: Winterforum 2027 steht bei 42 Karten/ });
   await curve.focus();
   await p.keyboard.press('ArrowLeft');
@@ -1988,8 +2102,10 @@ async function checkReports() {
   await p.getByText('Ohne Link bestellt: 42 Karten').waitFor();
   assert.match(await tile('sold').innerText(), /43\s*von 60/);
   await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await p.getByRole('button', { name: 'Link „Newsletter Januar“ kopieren' }).click();
+  // The button is named by what it says, before and after.
+  await p.getByRole('button', { name: /^Link kopieren.*Newsletter Januar/ }).click();
   assert.equal(await p.evaluate(() => navigator.clipboard.readText()), url);
+  await p.getByRole('button', { name: /^Kopiert.*Newsletter Januar/ }).waitFor();
 
   // The weekly report is off until switched on.
   const weekly = p.getByRole('switch', { name: /Montags per E-Mail/ });
@@ -1998,20 +2114,7 @@ async function checkReports() {
   await p.reload();
   await p.locator('#weekly[aria-checked="true"]').waitFor();
 
-  // Each person chooses the tiles; the overview shows the same.
-  await p.getByRole('button', { name: 'Kacheln anpassen' }).click();
-  await p.getByRole('dialog').getByLabel('Freie Plätze').click();
-  await shot(p, 'reports-tiles-dialog-desktop-light');
-  await p.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
-  await tile('free').waitFor({ state: 'detached' });
-  await go(p, VIEWS[0], 'Übersicht');
-  await tile('sold').waitFor();
-  assert.equal(await tile('free').count(), 0);
-  await go(p, VIEWS[0], 'Auswertungen');
-  await p.getByRole('button', { name: 'Kacheln anpassen' }).click();
-  await p.getByRole('dialog').getByLabel('Freie Plätze').click();
-  await p.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
-  await tile('free').waitFor();
+  await checkArrange(p, tile);
   await p.context().close();
 
   for (const view of VIEWS) {
@@ -2021,9 +2124,24 @@ async function checkReports() {
       await signIn(q);
       await q.locator('[data-tile="sold"]').waitFor();
       await shot(q, `overview-figures-${suffix}`);
+      await loadsWithoutJumping(q, `overview-${suffix}`, '**/api/reports?*', [
+        ['[data-skeleton="tile"]', '[data-tile]'],
+        ['[data-status]', '[data-status]', 'top'],
+      ]);
       await go(q, view, 'Auswertungen');
       await q.locator('[data-current]').waitFor();
       await shot(q, `reports-${suffix}`);
+      await loadsWithoutJumping(q, `reports-${suffix}`, '**/api/reports?*', [
+        ['[data-skeleton="tile"]', '[data-tile]'],
+        ['[data-skeleton="pick"]', 'main select'],
+        ['[data-skeleton="chart"]', '[data-chart]', 'top'],
+      ]);
+      await q.getByRole('button', { name: 'Kacheln anpassen' }).click();
+      await q.locator('[data-drag]').first().waitFor();
+      await shot(q, `reports-arrange-${suffix}`);
+      await q.screenshot({ path: `${SHOTS}/reports-arrange-full-${suffix}.png`, fullPage: true, animations: 'disabled' });
+      if (view.name === 'mobile') await readableLarge(q, `reports-arrange-large-text-${suffix}`);
+      await q.getByRole('button', { name: 'Abbrechen', exact: true }).click();
       await q.screenshot({ path: `${SHOTS}/reports-full-${suffix}.png`, fullPage: true, animations: 'disabled' });
       await q.getByRole('button', { name: 'Link „Newsletter Januar“ löschen' }).click();
       await q.getByRole('dialog').waitFor();

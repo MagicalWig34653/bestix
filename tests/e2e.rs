@@ -4424,7 +4424,30 @@ async fn every_person_chooses_their_own_tiles() {
         .await;
     assert_eq!(status, 200, "{v}");
     let (_, r) = a.get("/api/reports?organizer=1").await;
-    assert_eq!(r["tiles"], json!(["sold", "open"]));
+    // The tiles stay in the order the person put them in, all in the normal size.
+    assert_eq!(r["tiles"], json!(["open", "sold"]));
+    assert_eq!(r["wide"], json!([]));
+
+    let (status, v) = a
+        .call(
+            Method::PUT,
+            tiles,
+            json!({"tiles": ["paid", "sold", "paid", "free"], "wide": ["sold", "open"]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (_, r) = a.get("/api/reports?organizer=1").await;
+    assert_eq!(r["tiles"], json!(["paid", "sold", "free"]));
+    // Only a tile that is shown has a size.
+    assert_eq!(r["wide"], json!(["sold"]));
+    let (status, v) = a
+        .call(
+            Method::PUT,
+            tiles,
+            json!({"tiles": ["sold"], "wide": ["cookies"]}),
+        )
+        .await;
+    assert_eq!(status, 400, "{v}");
 
     let kim = invited(
         &s,
@@ -4440,6 +4463,7 @@ async fn every_person_chooses_their_own_tiles() {
         json!(["sold", "remaining", "comparison", "free"])
     );
     assert_eq!(r["tiles"], r["available"]);
+    assert_eq!(r["wide"], json!([]));
 }
 
 /// The subjects of everything received so far that is a weekly report.
@@ -4553,14 +4577,19 @@ async fn an_assistant_reads_the_reports_like_the_interface() {
         json!({"id": link["id"], "confirm": true}),
     )
     .await;
-    parsed("report_tiles_save", json!({"tiles": ["sold"]})).await;
+    parsed(
+        "report_tiles_save",
+        json!({"tiles": ["remaining", "sold"], "wide": ["remaining"]}),
+    )
+    .await;
     parsed(
         "report_weekly_set",
         json!({"organizer_id": 1, "enabled": true}),
     )
     .await;
     let v = parsed("report_read", json!({"organizer_id": 1})).await;
-    assert_eq!(v["tiles"], json!(["sold"]));
+    assert_eq!(v["tiles"], json!(["remaining", "sold"]));
+    assert_eq!(v["wide"], json!(["remaining"]));
     assert_eq!(v["weekly"], json!({"enabled": true, "configured": false}));
     assert_eq!(v["links"], json!([]));
 }
