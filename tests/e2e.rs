@@ -3494,6 +3494,26 @@ async fn the_account_hands_out_the_invoice_in_the_design_it_was_written_with() {
 }
 
 #[tokio::test]
+async fn cards_are_in_the_account_once_the_payment_is_recorded() {
+    let (s, server, a, event, ticket) = account_shop().await;
+    let (status, placed) = order(&s, ordered_by("robin@example.test", event, ticket)).await;
+    assert_eq!(status, 201, "{placed}");
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let open = robin.orders().await.remove(0);
+    assert_ne!(robin.file(&open, "tickets").await.0, 200);
+
+    let id = open["id"].as_u64().unwrap();
+    let (status, v) = act(&a, id, "paid").await;
+    assert_eq!(status, 200, "{v}");
+
+    let paid = robin.orders().await.remove(0);
+    assert_eq!(paid["status"], "paid");
+    let (status, cards) = robin.file(&paid, "tickets").await;
+    assert_eq!(status, 200);
+    assert!(cards.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
 async fn a_passkey_signs_a_customer_in_at_this_organizer_only() {
     let (s, server, a, _, _) = account_shop().await;
     let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
