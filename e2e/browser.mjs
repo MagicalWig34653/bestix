@@ -2173,7 +2173,10 @@ async function checkReports() {
   // The weekly report is off until switched on.
   const weekly = p.getByRole('switch', { name: /Montags per E-Mail/ });
   assert.equal(await weekly.getAttribute('aria-checked'), 'false');
+  // Reloading before the answer is there would cancel the save.
+  const saved = p.waitForResponse((r) => r.url().endsWith('/api/reports/weekly') && r.request().method() === 'PUT');
   await weekly.click();
+  assert.equal((await saved).status(), 200);
   await p.reload();
   await p.locator('#weekly[aria-checked="true"]').waitFor();
 
