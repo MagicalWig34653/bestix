@@ -18,8 +18,6 @@ const VIEWS = [
   { name: 'mobile', viewport: { width: 390, height: 844 } },
 ];
 const PHONE = VIEWS[2];
-// The way back to the list of events; the shop uses the short word on a phone.
-const WAY_BACK = /^(Alle Veranstaltungen|Übersicht)$/;
 mkdirSync(SHOTS, { recursive: true });
 
 // German date fields, as people see them.
@@ -672,7 +670,7 @@ for (const view of VIEWS) {
     assert.ok(clear, `${view.name}: publish button hidden behind a floating bar`);
     await shot(p, `event-form-end-${view.name}-${scheme}`);
     // Leaving the filled form asks first.
-    await p.getByRole('link', { name: WAY_BACK }).click();
+    await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
     await p.getByRole('button', { name: 'Verwerfen' }).click();
     await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
     for (const [title, file, ready] of [
@@ -924,7 +922,7 @@ async function buy(view, scheme) {
     // Header and order bar grow with the text, and what stays on the screen leaves most of it to the page.
     const bar = p.getByRole('button', { name: 'Weiter' }).locator('..');
     for (const [label, text] of [
-      ['header link', p.locator('header').getByRole('link', { name: WAY_BACK })],
+      ['header link', p.locator('header').getByRole('link', { name: /^(Alle Veranstaltungen|Übersicht)$/ })],
       ['order bar', bar.getByText('2 × Teilnahmekarte')],
       ['order bar button', p.getByRole('button', { name: 'Weiter' })],
     ])
@@ -1769,20 +1767,20 @@ for (const view of VIEWS) {
   await go(p, PHONE, 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Nicht gespeichert');
-  await p.getByRole('link', { name: WAY_BACK }).click();
+  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
   const ask = p.getByRole('dialog', { name: 'Eingaben verwerfen?' });
   await ask.waitFor();
   await shot(p, 'event-leave-mobile-light');
   await ask.getByRole('button', { name: 'Abbrechen' }).click();
   await ask.waitFor({ state: 'detached' });
   assert.equal(await p.getByLabel('Name', { exact: true }).inputValue(), 'Nicht gespeichert');
-  await p.getByRole('link', { name: WAY_BACK }).click();
+  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
   await ask.getByRole('button', { name: 'Verwerfen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
   // Nothing typed, nothing to ask.
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByRole('heading', { level: 1, name: 'Neue Veranstaltung' }).waitFor();
-  await p.getByRole('link', { name: WAY_BACK }).click();
+  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
   await readableLarge(p, 'events-large-text-mobile-light');
   // The settings ask as well, for the general fields and for those of a shop, and not once they are saved.
