@@ -1973,6 +1973,7 @@ async function checkArrange(p, tile) {
   while (!(await last())) await press('Bezahlte Bestellungen nach hinten');
   while ((await shown(p)).indexOf('free') !== 3) await press('Freie Plätze nach vorne');
   assert.deepEqual(await shown(p), all);
+  await press('Bezahlte Bestellungen breiter');
   await save();
   assert.deepEqual(await shown(p), all);
 }

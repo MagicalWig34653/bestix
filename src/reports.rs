@@ -426,7 +426,11 @@ pub async fn save_tiles(
             kept.push(tile);
         }
     }
-    let wide: Vec<&str> = kept.iter().copied().filter(|t| wide.iter().any(|w| w == t)).collect();
+    let wide: Vec<&str> = kept
+        .iter()
+        .copied()
+        .filter(|t| wide.iter().any(|w| w == t))
+        .collect();
     sqlx::query("REPLACE INTO user_tiles (user_id, tiles, wide) VALUES (?, ?, ?)")
         .bind(actor.user_id)
         .bind(kept.join(","))

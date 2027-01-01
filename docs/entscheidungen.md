@@ -452,6 +452,7 @@ Bestellungen. Geld sieht nur, wer Bestellungen ansehen darf. Die Auswertungen ä
 ## 2026-12-30 · Kacheln je Person heißt: jede Person wählt ihre Kacheln
 Gleiche Kacheln auf „Übersicht“ (nächste Veranstaltung) und „Auswertungen“, gespeichert je Person, nicht je
 Veranstalter. Ohne Wahl sieht man alle, die das eigene Recht zulässt. Die Reihenfolge ist fest.
+(Die feste Reihenfolge ist seit 2027-01-01 überholt, siehe unten.)
 
 ## 2026-12-30 · Kampagnen-Links ohne Cookies
 Die Kennung steht in der Adresse (`…/event/<Nummer>?k=<Code>`) und bleibt nur im Arbeitsspeicher der Seite, auch
@@ -462,3 +463,20 @@ mitgezählt. Gezählt werden bestellte Karten, keine Aufrufe: Dafür müsste jed
 Montags ab 8 Uhr Ortszeit, erstmals am Montag nach dem Einschalten; nur kommende Veranstaltungen, ohne Angaben zu
 Käufern, mit den Rechten der Person zum Zeitpunkt des Versands. Ein eigener Weg neben der Warteschlange der
 Käufer-Mails, weil jene an einer Bestellung hängt; jede Replica darf senden, mindestens einmal.
+
+## 2027-01-01 · Kacheln je Person verschiebbar und in zwei Größen
+Löst „Die Reihenfolge ist fest“ (2026-12-30) ab: Nach SPEC §2.1 ordnet jede Person ihre Kacheln selbst an. „Kacheln
+anpassen“ schaltet auf der Seite „Auswertungen“ um: ziehen am Griff oder Pfeile (Tastatur), zwei Größen (ein oder
+zwei Plätze), ausblenden; erst „Speichern“ gilt, Verlassen fragt nach. Die Übersicht zeigt dieselbe Anordnung, per
+MCP geht sie mit `report_tiles_save` (`tiles` in Reihenfolge, `wide`). Die Größe steht in einer eigenen Spalte, damit
+das ältere Programm nach einem Rückweg die Wahl weiter lesen kann. Freie Höhen oder eine freie Fläche gibt es nicht.
+Grund: Befunde der Abnahme.
+
+## 2027-01-01 · „Bezahlte Bestellungen“ zählt Bestellungen
+Die große Zahl ist die Anzahl, der Bestellwert steht darunter („zusammen …“). Grund: Die Überschrift verspricht
+Bestellungen, nicht Geld.
+
+## 2027-01-01 · Platzhalter merken sich die Form der letzten Ansicht
+Damit beim Laden nichts springt, merkt sich der Browser je Veranstalter Anordnung der Kacheln, Name der nächsten
+Veranstaltung und die gewählten Einträge der beiden Auswahllisten (`localStorage`, keine Zahlen, keine Angaben zu
+Käufern). Beim allerersten Besuch gilt die übliche Form.
