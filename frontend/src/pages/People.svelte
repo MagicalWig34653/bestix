@@ -65,7 +65,7 @@
     groups.filter((g) => user.group_ids.includes(g.id)).map((g) => groupLabel(g, groups)).join(', ') || 'Keine Gruppe';
 </script>
 
-<Page title="Personen" intro="Wer sich anmelden darf. Rechte kommen über Gruppen.">
+<Page title="Team" intro="Wer sich anmelden darf. Rechte kommen über Gruppen.">
   {#snippet actions()}
     <Button class="min-h-11" onclick={() => edit(null)}><Plus size={18} aria-hidden="true" />Person einladen</Button>
   {/snippet}

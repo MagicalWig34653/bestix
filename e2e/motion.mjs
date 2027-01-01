@@ -114,7 +114,7 @@ export async function checkMotion({ browser, base, shop, password, shots, proble
       // The printer appears only when loading takes longer than half a second.
       release = await hold('**/api/users*');
       await reset();
-      await open('Personen').catch(() => {});
+      await open('Team').catch(() => {});
       await page.waitForTimeout(250);
       assert.equal(await page.locator('[data-printer]').count(), 0, `${label}: no printer before half a second`);
       const first = page.locator('[data-slot="skeleton"]').first();

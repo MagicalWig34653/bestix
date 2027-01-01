@@ -69,7 +69,7 @@
         {/key}
       {:else}
         <Notice kind="warning" title="Diese Seite ist für Sie nicht freigeschaltet">
-          Wer Personen verwaltet, kann Ihnen das Recht geben. <a class="block min-h-11 py-2 font-medium" href="#/">Zur Übersicht</a>
+          Wer das Team verwaltet, kann Ihnen das Recht geben. <a class="block min-h-11 py-2 font-medium" href="#/">Zur Übersicht</a>
         </Notice>
       {/if}
     </Shell>

@@ -5,10 +5,12 @@ Im Aufbau: Eintrittskarten werden noch nicht per Mail verschickt und haben noch 
 
 Vorhanden: Shop je Veranstalter (auch unter eigener Domain) mit Gastbestellung, Zahlung per Überweisung und
 Rechnung (ZUGFeRD, XRechnung), freiwillige Kundenkonten ohne Passwort (auch für Firmen; Bestellungen, Karten als PDF,
-Rechnungen), Kundengruppen mit eigenen Preisen, Mails an Käufer mit eigenen Texten, Veranstaltungen anlegen und veröffentlichen,
+Rechnungen), Kundengruppen mit eigenen Preisen, Mails an Käufer mit eigenen Texten, Gestaltung von Rechnung, Karte und
+Teilnahmebescheinigung mit eigenen Schriften (als Muster), Zahlungen abhaken (von Hand oder mit Kontoauszug CAMT/CSV),
+Storno, Erstattung, Erinnerung, Rechnungsliste mit Export (CSV, PDF), Veranstaltungen anlegen und veröffentlichen,
 Anmeldung mit Passwort oder Passkey, Personen und Gruppen mit Rechten je Veranstalter, Zugang für KI-Assistenten
-(MCP, mit Anmeldung über OAuth oder mit Schlüssel), helle und dunkle Oberfläche,
-Betrieb mit Docker Compose oder Docker Swarm.
+(MCP, mit Anmeldung über OAuth oder mit Schlüssel), helle und dunkle Oberfläche, Betrieb mit Docker Compose oder Docker
+Swarm.
 
 - Betreiben: Branch [`deploy`](https://github.com/MagicalWig34653/bestix/tree/deploy), Anleitung in [docs/BETRIEB.md](docs/BETRIEB.md)
 - Entwickeln: `make test`, `make e2e`, `make operator-test` (braucht Rust, Node 24, Docker, für `make e2e` auch Java)

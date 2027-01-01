@@ -945,7 +945,9 @@ pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<
 pub async fn invoice_pdf(db: &MySqlPool, key: &DataKey, token: &str) -> Result<(String, Vec<u8>)> {
     let found = by_token(db, token).await?;
     let invoice = invoice(db, key, &found).await?.ok_or(Error::NotFound)?;
-    Ok((invoice_file_name(&invoice), crate::einvoice::pdf(&invoice)?))
+    let (design, font) = crate::documents::of_invoice(db, found.organizer, &invoice).await?;
+    let pdf = crate::einvoice::pdf_in(&invoice, &design, font.as_deref())?;
+    Ok((invoice_file_name(&invoice), pdf))
 }
 
 #[cfg(test)]

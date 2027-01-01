@@ -2,8 +2,8 @@
 //! only this installation can make, so an entry check can later tell a real card without a list of them.
 
 use crate::crypto::DataKey;
-use crate::einvoice::{printable, wrap};
 use crate::error::{Error, Result};
+use crate::layout::{Type, printable};
 use hmac::{Hmac, KeyInit, Mac};
 use krilla::Document;
 use krilla::color::rgb;
@@ -83,8 +83,9 @@ pub fn pdf(key: &DataKey, cards: &Cards<'_>, kinds: &[&str]) -> Result<Vec<u8>> 
         // Top of the next line; its baseline lies one letter size lower, so that large letters stay clear.
         let mut y = 54.0;
         let mut text = |y: &mut f32, value: &str, font: &(Font, FontRef), size: f32| {
-            // Narrower for large letters.
-            for line in wrap(&printable(value, &font.1), (820.0 / size) as usize) {
+            let width = 475.0;
+            for line in (Type { own: None }).wrap(value, size, std::ptr::eq(font, &bold), width) {
+                let line = printable(&line, &font.1);
                 surface.draw_text(
                     Point::from_xy(60.0, *y + size),
                     font.0.clone(),

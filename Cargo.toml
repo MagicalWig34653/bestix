@@ -17,7 +17,7 @@ axum = "0.8.9"
 base64 = "0.22"
 hmac = { version = "0.13", default-features = false }
 krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
-# Which characters the invoice font has; the version krilla uses.
+# Characters and glyph widths of the fonts; the parser krilla uses.
 skrifa = { version = "0.42", default-features = false, features = ["std"] }
 lopdf = { version = "0.48", default-features = false }
 mime_guess = "2"
@@ -25,6 +25,8 @@ mime_guess = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # Checks a shop's own domain and certificate.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Reads CAMT bank statements; refuses document type definitions.
+roxmltree = "0.20"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "alloc"] }
 rand = "0.9"
 rust-embed = "8"

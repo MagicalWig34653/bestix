@@ -84,7 +84,7 @@
     </ul>
     <ul class="menu m-0 flex list-none justify-around p-1.5 md:hidden" use:travelMark={{ rise: 'main > div' }}>
       {#each visible.filter((e) => e.tab) as e (e.route)}
-        <li class="min-w-0 flex-1">
+        <li class="flex-auto">
           <a
             href="#{e.route}"
             onclick={() => (menuOpen = false)}
@@ -95,7 +95,7 @@
           </a>
         </li>
       {/each}
-      <li class="min-w-0 flex-1">
+      <li class="flex-auto">
         <button
           type="button"
           class="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-full text-[length:min(0.75rem,max(12px,3.2vw))] font-semibold {behindMore || menuOpen

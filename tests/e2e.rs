@@ -10,8 +10,9 @@ use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_bestix");
 const PASSWORD: &str = "correct horse battery";
-const RIGHTS: [&str; 7] = [
+const RIGHTS: [&str; 8] = [
     "customers.manage",
+    "design.manage",
     "events.manage",
     "events.view",
     "orders.view",
@@ -690,8 +691,8 @@ async fn people_and_groups_have_a_full_lifecycle_with_rights() {
             .0,
         200
     );
-    // The starting group and the four roles of the first organizer remain.
-    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 5);
+    // The starting group and the five roles of the first organizer remain.
+    assert_eq!(a.get("/api/groups").await.1.as_array().unwrap().len(), 6);
 }
 
 #[tokio::test]
@@ -807,6 +808,7 @@ async fn an_assistant_works_through_mcp_with_the_rights_of_its_owner() {
             ("orders.view", true),
             ("payments.manage", true),
             ("customers.manage", true),
+            ("design.manage", true),
         ]
     );
     let (ok, out) = s
@@ -2349,324 +2351,6 @@ async fn an_address_that_cannot_receive_mail_is_refused() {
     }
 }
 
-const CALLBACK: &str = "https://client.example.test/callback";
-const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-/// S256 of `VERIFIER` (the example of RFC 7636).
-const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-
-fn unfollowing() -> Client {
-    Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap()
-}
-
-/// One query or form parameter of a redirect target.
-fn param(url: &str, name: &str) -> Option<String> {
-    url::Url::parse(url)
-        .unwrap()
-        .query_pairs()
-        .find(|(k, _)| k == name)
-        .map(|(_, v)| v.into_owned())
-}
-
-impl Service {
-    async fn register_client(&self, redirect: &str) -> (StatusCode, Value) {
-        let r = Client::new()
-            .post(format!("{}/oauth/register", self.base))
-            .json(&json!({"client_name": "Example Assistant", "redirect_uris": [redirect]}))
-            .send()
-            .await
-            .unwrap();
-        (r.status(), r.json().await.unwrap_or(Value::Null))
-    }
-
-    async fn token(&self, form: &[(&str, &str)]) -> (StatusCode, Value) {
-        let r = Client::new()
-            .post(format!("{}/oauth/token", self.base))
-            .form(form)
-            .send()
-            .await
-            .unwrap();
-        (r.status(), r.json().await.unwrap_or(Value::Null))
-    }
-
-    async fn redeem(&self, client: &str, code: &str, verifier: &str) -> (StatusCode, Value) {
-        self.token(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", client),
-            ("code", code),
-            ("redirect_uri", CALLBACK),
-            ("code_verifier", verifier),
-        ])
-        .await
-    }
-
-    async fn refresh(&self, client: &str, refresh: &str) -> (StatusCode, Value) {
-        self.token(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", client),
-            ("refresh_token", refresh),
-        ])
-        .await
-    }
-
-    async fn status_with(&self, token: &str) -> StatusCode {
-        self.mcp(token, "ping", json!({})).await.0
-    }
-}
-
-fn request_of(client: &str, redirect: &str) -> Value {
-    json!({
-        "response_type": "code", "client_id": client, "redirect_uri": redirect,
-        "code_challenge": CHALLENGE, "code_challenge_method": "S256", "state": "xyz 1&2",
-    })
-}
-
-impl Session {
-    async fn consent(&self, request: Value, allow: bool) -> (StatusCode, Value) {
-        let body = json!({"request": request, "allow": allow});
-        self.call(Method::POST, "/api/oauth/consent", body).await
-    }
-
-    /// Consents and returns the code the client gets back.
-    async fn code_for(&self, client: &str) -> String {
-        let (status, v) = self.consent(request_of(client, CALLBACK), true).await;
-        assert_eq!(status, 200, "{v}");
-        param(v["redirect"].as_str().unwrap(), "code").expect("code")
-    }
-}
-
-#[tokio::test]
-async fn an_assistant_connects_with_oauth_after_the_person_agreed() {
-    let s = start().await;
-    let a = s.admin().await;
-
-    // Without a token the endpoint says where to learn how to get one.
-    let r = Client::new()
-        .post(format!("{}/mcp", s.base))
-        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 401);
-    let hint = r.headers()["www-authenticate"]
-        .to_str()
-        .unwrap()
-        .to_string();
-    let resource_metadata = format!("{}/.well-known/oauth-protected-resource/mcp", s.base);
-    assert!(hint.contains(&resource_metadata), "{hint}");
-    let resource: Value = reqwest::get(&resource_metadata)
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(resource["resource"], format!("{}/mcp", s.base));
-    assert_eq!(resource["authorization_servers"][0], s.base);
-    let server: Value = reqwest::get(format!("{}/.well-known/oauth-authorization-server", s.base))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(server["issuer"], s.base);
-    assert_eq!(
-        server["authorization_endpoint"],
-        format!("{}/oauth/authorize", s.base)
-    );
-    assert_eq!(server["token_endpoint"], format!("{}/oauth/token", s.base));
-    assert_eq!(
-        server["registration_endpoint"],
-        format!("{}/oauth/register", s.base)
-    );
-    assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
-
-    // Clients register themselves; a code never travels over a plain connection.
-    let (status, v) = s
-        .register_client("http://client.example.test/callback")
-        .await;
-    assert_eq!(status, 400, "{v}");
-    assert_eq!(v["error"], "invalid_redirect_uri");
-    let (status, v) = s.register_client(CALLBACK).await;
-    assert_eq!(status, 201, "{v}");
-    assert_eq!(v["token_endpoint_auth_method"], "none");
-    let client = v["client_id"].as_str().unwrap().to_string();
-
-    // The browser arrives: to the consent page, or back to the client with what is wrong.
-    let ask = |extra: &'static str| {
-        let url = format!(
-            "{}/oauth/authorize?response_type=code&client_id={client}&redirect_uri={CALLBACK}&state=s1{extra}",
-            s.base
-        );
-        async move {
-            let r = unfollowing().get(url).send().await.unwrap();
-            assert_eq!(r.status(), 303);
-            r.headers()["location"].to_str().unwrap().to_string()
-        }
-    };
-    let good = ask(
-        "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
-    )
-    .await;
-    assert!(
-        good.starts_with(&format!("{}/#/authorize?", s.base)),
-        "{good}"
-    );
-    let bad = ask("").await;
-    assert!(bad.starts_with(CALLBACK), "{bad}");
-    assert_eq!(param(&bad, "error").unwrap(), "invalid_request");
-    assert_eq!(param(&bad, "state").unwrap(), "s1");
-
-    // What the consent page shows, only to a signed-in person.
-    let query = format!(
-        "/api/oauth/request?response_type=code&client_id={client}&redirect_uri={CALLBACK}&code_challenge={CHALLENGE}&code_challenge_method=S256"
-    );
-    let r = reqwest::get(format!("{}{query}", s.base)).await.unwrap();
-    assert_eq!(r.status(), 401);
-    let (status, v) = a.get(&query).await;
-    assert_eq!(status, 200, "{v}");
-    assert_eq!(v["client_name"], "Example Assistant");
-    assert_eq!(v["host"], "client.example.test");
-    // Nobody to ask about: "not there", so the page offers no second try.
-    let (status, v) = a.get(&query.replace(&client, "unknown")).await;
-    assert_eq!(status, 404, "{v}");
-    // An address the client did not register gets nothing, not even an error.
-    let elsewhere = request_of(&client, "https://other.example.test/callback");
-    let (status, v) = a.consent(elsewhere, true).await;
-    assert_eq!(status, 400, "{v}");
-    assert!(v["redirect"].is_null());
-    let r = Client::new()
-        .post(format!("{}/api/oauth/consent", s.base))
-        .header("cookie", &a.cookie)
-        .json(&json!({"request": request_of(&client, CALLBACK), "allow": true}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 403, "consent needs the CSRF token");
-
-    let (_, v) = a.consent(request_of(&client, CALLBACK), false).await;
-    let denied = v["redirect"].as_str().unwrap();
-    assert_eq!(param(denied, "error").unwrap(), "access_denied");
-    assert!(param(denied, "code").is_none());
-    let (_, v) = a.consent(request_of(&client, CALLBACK), true).await;
-    let agreed = v["redirect"].as_str().unwrap();
-    assert_eq!(param(agreed, "state").unwrap(), "xyz 1&2");
-    assert_eq!(param(agreed, "iss").unwrap(), s.base);
-
-    // A code works once, and only with the verifier of whoever started.
-    let code = param(agreed, "code").unwrap();
-    let (status, v) = s.redeem(&client, &code, &"a".repeat(43)).await;
-    assert_eq!(
-        (status.as_u16(), &v["error"]),
-        (400, &json!("invalid_grant"))
-    );
-    let code = a.code_for(&client).await;
-    let (status, first) = s.redeem(&client, &code, VERIFIER).await;
-    assert_eq!(status, 200, "{first}");
-    assert_eq!(first["token_type"], "Bearer");
-    assert_eq!(first["expires_in"], 3600);
-    let access = first["access_token"].as_str().unwrap();
-    let refresh = first["refresh_token"].as_str().unwrap();
-    let (status, v) = s.redeem(&client, &code, VERIFIER).await;
-    assert_eq!(
-        (status.as_u16(), &v["error"]),
-        (400, &json!("invalid_grant"))
-    );
-
-    // It acts for the person, and the person sees the connection in both ways.
-    let (ok, who) = s.tool(access, "account_read", json!({})).await;
-    assert!(ok && who.contains("admin@example.test"), "{who}");
-    let (_, list) = a.get("/api/tokens").await;
-    assert_eq!(list[0]["name"], "Example Assistant", "{list}");
-    assert_eq!(list[0]["connection"], true);
-    let (ok, listed) = s.tool(access, "tokens_list", json!({})).await;
-    assert!(ok && listed.contains("Example Assistant"), "{listed}");
-
-    // Renewing replaces both; a second use of the old renewal token ends the connection.
-    let (status, second) = s.refresh(&client, refresh).await;
-    assert_eq!(status, 200, "{second}");
-    let access2 = second["access_token"].as_str().unwrap();
-    assert_eq!(s.status_with(access).await, 401);
-    assert_eq!(s.status_with(access2).await, 200);
-    let (status, v) = s.refresh(&client, refresh).await;
-    assert_eq!(
-        (status.as_u16(), &v["error"]),
-        (400, &json!("invalid_grant"))
-    );
-    assert_eq!(s.status_with(access2).await, 401);
-    assert_eq!(a.get("/api/tokens").await.1, json!([]));
-
-    // An access token runs out; renewing brings a new one.
-    let code = a.code_for(&client).await;
-    let (_, v) = s.redeem(&client, &code, VERIFIER).await;
-    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
-    sqlx::query("UPDATE oauth_grants SET access_expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE")
-        .execute(&mut db)
-        .await
-        .unwrap();
-    assert_eq!(
-        s.status_with(v["access_token"].as_str().unwrap()).await,
-        401
-    );
-    let (status, v) = s
-        .refresh(&client, v["refresh_token"].as_str().unwrap())
-        .await;
-    assert_eq!(status, 200, "{v}");
-    let access = v["access_token"].as_str().unwrap().to_string();
-    assert_eq!(s.status_with(&access).await, 200);
-
-    // Withdrawn by the person: nothing works any more.
-    let (_, list) = a.get("/api/tokens").await;
-    let (ok, out) = s
-        .tool(
-            &access,
-            "token_revoke",
-            json!({"id": list[0]["id"], "confirm": true}),
-        )
-        .await;
-    assert!(ok, "{out}");
-    assert_eq!(s.status_with(&access).await, 401);
-    let (status, _) = s
-        .refresh(&client, v["refresh_token"].as_str().unwrap())
-        .await;
-    assert_eq!(status, 400);
-
-    // A program on the person's own computer may listen on any port.
-    let (_, v) = s.register_client("http://127.0.0.1/callback").await;
-    let local = v["client_id"].as_str().unwrap();
-    let (status, v) = a
-        .consent(request_of(local, "http://127.0.0.1:51234/callback"), true)
-        .await;
-    assert_eq!(status, 200, "{v}");
-}
-
-#[tokio::test]
-async fn a_new_password_link_ends_oauth_connections_and_pending_consents() {
-    let s = start().await;
-    let a = s.admin().await;
-    let (_, v) = s.register_client(CALLBACK).await;
-    let client = v["client_id"].as_str().unwrap().to_string();
-    let code = a.code_for(&client).await;
-    let (_, connected) = s.redeem(&client, &code, VERIFIER).await;
-    let access = connected["access_token"].as_str().unwrap();
-    assert_eq!(s.status_with(access).await, 200);
-    // Agreed, but the assistant has not fetched its tokens yet.
-    let pending = a.code_for(&client).await;
-
-    let id = a.me["id"].as_u64().unwrap();
-    let link = format!("/api/users/{id}/password-link");
-    let (_, link) = a.call(Method::POST, &link, json!({})).await;
-    s.set_password(&token_in(link["link"].as_str().unwrap()), PASSWORD)
-        .await;
-
-    assert_eq!(s.status_with(access).await, 401);
-    let refresh = connected["refresh_token"].as_str().unwrap();
-    assert_eq!(s.refresh(&client, refresh).await.0, 400);
-    let (status, v) = s.redeem(&client, &pending, VERIFIER).await;
-    assert_eq!(status, 400, "{v}");
-}
-
 // ---- Mails ----------------------------------------------------------------------------------------------------
 
 /// A mail server that only keeps what it is given.
@@ -3867,4 +3551,1464 @@ async fn the_account_shows_and_withdraws_the_consent_given_while_ordering() {
         .await
         .unwrap();
     assert_eq!(consents, 0);
+}
+
+// ---- Documents: one designer for invoice, ticket and certificate ----
+
+const DOCUMENTS: &str = "/api/organizers/1/documents";
+/// A second font file at hand, standing for one an organizer brings along.
+const OWN_FONT: &[u8] = include_bytes!("../src/fonts/LiberationSans-Bold.ttf");
+
+fn design(changes: Value) -> Value {
+    let mut base = json!({"format": "a4", "font_id": 0, "color": "#1f6f50", "title": "",
+        "text": "", "footer": "", "payment_code": false});
+    for (name, value) in changes.as_object().unwrap() {
+        base[name] = value.clone();
+    }
+    base
+}
+
+fn base64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+// ---- Payments and invoices ----------------------------------------------------------------------------------
+
+/// A published event, the seller's data and one open order per (name, address, quantity) at 129 € a ticket.
+/// Returns (order id, order page token, invoice number).
+async fn open_orders(
+    s: &Service,
+    a: &Session,
+    buyers: &[(&str, &str, u32)],
+) -> Vec<(u64, String, String)> {
+    let (status, v) = a.save_shop(organizer_data()).await;
+    assert_eq!(status, 200, "{v}");
+    let (event, ticket) = on_sale(a, "Fachtag Herbst 2027", 12900, 50, 4).await;
+    let mut out = Vec::new();
+    for (name, email, quantity) in buyers {
+        let mut body = buyer(event, ticket, *quantity);
+        body["name"] = json!(name);
+        body["email"] = json!(email);
+        body["street"] = json!("Musterstraße 4");
+        body["postal_code"] = json!("12345");
+        body["city"] = json!("Beispielstadt");
+        let (status, v) = order(s, body).await;
+        assert_eq!(status, 201, "{v}");
+        let token = v["token"].as_str().unwrap().to_string();
+        let (_, page) = shop_get(s, &format!("/api/shop/orders/{token}")).await;
+        let number = page["payment"]["reference"].as_str().unwrap().to_string();
+        let (_, overview) = a.get("/api/payments?organizer=1").await;
+        let id = overview["open"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{overview}"))
+            .iter()
+            .find(|o| o["number"] == number.as_str())
+            .unwrap()["order_id"]
+            .as_u64()
+            .unwrap();
+        out.push((id, token, number));
+    }
+    out
+}
+
+async fn overview(a: &Session) -> Value {
+    let (status, v) = a.get("/api/payments?organizer=1").await;
+    assert_eq!(status, 200, "{v}");
+    v
+}
+
+fn numbers_of(list: &Value) -> Vec<&str> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["number"].as_str().unwrap())
+        .collect()
+}
+
+async fn act(a: &Session, order: u64, action: &str) -> (StatusCode, Value) {
+    a.call(
+        Method::POST,
+        &format!("/api/orders/{order}/{action}"),
+        json!({}),
+    )
+    .await
+}
+
+async fn upload(a: &Session, text: &[u8]) -> (StatusCode, Value) {
+    a.call(
+        Method::POST,
+        "/api/statements",
+        json!({"organizer_id": 1, "content_base64": b64_standard(text)}),
+    )
+    .await
+}
+
+fn b64_standard(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Page size in points and the names of the embedded fonts.
+fn pdf_facts(bytes: &[u8]) -> ((f32, f32), Vec<String>) {
+    let doc = lopdf::Document::load_mem(bytes).expect("a PDF");
+    let page = *doc.get_pages().values().next().unwrap();
+    let media = doc.get_dictionary(page).unwrap().get(b"MediaBox").unwrap();
+    let media: Vec<f32> = media
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_float().unwrap())
+        .collect();
+    let mut fonts: Vec<String> = doc
+        .objects
+        .values()
+        .filter_map(|o| o.as_dict().ok()?.get(b"BaseFont").ok()?.as_name().ok())
+        .map(|n| {
+            String::from_utf8_lossy(n)
+                .split('+')
+                .next_back()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    fonts.sort();
+    fonts.dedup();
+    ((media[2], media[3]), fonts)
+}
+
+impl Session {
+    async fn download(&self, path: &str, body: &Value) -> Vec<u8> {
+        let r = Client::new()
+            .post(format!("{}{path}", self.base))
+            .header("cookie", &self.cookie)
+            .header("x-csrf-token", &self.csrf)
+            .json(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.headers()["content-type"], "application/pdf");
+        r.bytes().await.unwrap().to_vec()
+    }
+
+    async fn upload_font(&self, name: &str, data: &[u8]) -> (StatusCode, Value) {
+        let body = json!({"name": name, "data": base64(data)});
+        self.call(Method::POST, "/api/organizers/1/fonts", body)
+            .await
+    }
+
+    /// The words of a preview, in one string.
+    async fn preview(&self, kind: &str, body: Value) -> (String, Value) {
+        let path = format!("{DOCUMENTS}/{kind}/preview");
+        let (code, v) = self.call(Method::POST, &path, body).await;
+        assert_eq!(code, 200, "{v}");
+        let words: Vec<&str> = v["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["items"].as_array().unwrap())
+            .filter_map(|i| i["value"].as_str())
+            .collect();
+        (words.join(" "), v)
+    }
+}
+
+#[tokio::test]
+async fn invoice_ticket_and_certificate_are_designed_in_web_and_assistant() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (code, v) = a.get(DOCUMENTS).await;
+    assert_eq!(code, 200, "{v}");
+    for kind in ["invoice", "ticket", "certificate"] {
+        assert!(v["designs"][kind]["color"].is_string(), "{kind}: {v}");
+    }
+    assert_eq!(v["designs"]["ticket"]["format"], "a4_fold");
+    assert_eq!(v["designs"]["invoice"]["payment_code"], true);
+    assert_eq!(v["fonts"], json!([]));
+
+    let ticket = design(json!({"format": "a6", "title": "Einlasskarte",
+        "text": "Bitte zeigen Sie die Karte am Eingang, {name}."}));
+    let path = format!("{DOCUMENTS}/ticket");
+    let (code, v) = a.call(Method::PUT, &path, ticket).await;
+    assert_eq!(code, 200, "{v}");
+    let (_, v) = a.get(DOCUMENTS).await;
+    assert_eq!(v["designs"]["ticket"]["title"], "Einlasskarte");
+
+    // Mistakes are named at their field and change nothing.
+    for (changes, field, word) in [
+        (json!({"format": "a3"}), "format", "Format"),
+        (json!({"format": "a6", "color": "green"}), "color", "Farbe"),
+        (json!({"format": "a6", "color": "#ffffee"}), "color", "hell"),
+        (
+            json!({"format": "a6", "text": "Hallo {vorname}"}),
+            "text",
+            "{vorname}",
+        ),
+        (json!({"format": "a6", "font_id": 99}), "font_id", "Schrift"),
+        (
+            json!({"format": "a6", "text": "x ".repeat(400)}),
+            "text",
+            "600",
+        ),
+        (
+            json!({"format": "a6", "text": "Zeile\n".repeat(40)}),
+            "text",
+            "passt",
+        ),
+    ] {
+        let (code, v) = a.call(Method::PUT, &path, design(changes)).await;
+        assert_eq!(code, 400, "{v}");
+        assert_eq!(v["field"], field, "{v}");
+        assert!(v["error"].as_str().unwrap().contains(word), "{v}");
+    }
+
+    // An invoice knows no place to fill in.
+    let invoice = format!("{DOCUMENTS}/invoice");
+    let (code, v) = a
+        .call(
+            Method::PUT,
+            &invoice,
+            design(json!({"text": "Bis bald in {ort}"})),
+        )
+        .await;
+    assert_eq!(
+        (code, v["field"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("text")),
+        "{v}"
+    );
+
+    // The preview fills in the placeholders; the PDF has the chosen size.
+    let (words, v) = a
+        .preview(
+            "ticket",
+            design(json!({"format": "a6",
+        "text": "Gültig für {name} bei {veranstaltung}."})),
+        )
+        .await;
+    assert!(words.contains("Gültig für Robin Muster"), "{words}");
+    assert!(words.contains("Muster"), "{words}");
+    assert!(v["pages"][0]["width"].as_f64().unwrap() < 300.0, "{v}");
+    let small = a
+        .download(
+            &format!("{DOCUMENTS}/ticket/pdf"),
+            &design(json!({"format": "a6"})),
+        )
+        .await;
+    let ((w, h), _) = pdf_facts(&small);
+    assert!(
+        (w - 298.0).abs() < 2.0 && (h - 420.0).abs() < 2.0,
+        "A6: {w} x {h}"
+    );
+    let folded = a
+        .download(
+            &format!("{DOCUMENTS}/ticket/pdf"),
+            &design(json!({"format": "a4_fold"})),
+        )
+        .await;
+    let ((w, h), _) = pdf_facts(&folded);
+    assert!(
+        (w - 595.0).abs() < 2.0 && (h - 842.0).abs() < 2.0,
+        "A4: {w} x {h}"
+    );
+
+    // With an event of the organizer the preview shows that one.
+    on_sale(&a, "Fachtag Herbst 2027", 0, 5, 4).await;
+    let standard = a.get(DOCUMENTS).await.1["designs"]["certificate"].clone();
+    let (words, _) = a.preview("certificate", standard).await;
+    assert!(words.contains("Teilnahmebescheinigung"), "{words}");
+    assert!(words.contains("Fachtag Herbst 2027"), "{words}");
+    assert!(
+        words.contains("18.09.2027") && !words.contains('{'),
+        "{words}"
+    );
+    let (words, _) = a
+        .preview(
+            "invoice",
+            design(json!({"text": "Danke für Ihre Bestellung.",
+        "payment_code": true})),
+        )
+        .await;
+    assert!(words.contains("Danke für Ihre Bestellung."), "{words}");
+    assert!(words.contains("Rechnung"), "{words}");
+
+    // The assistant follows the same rules.
+    let (_, t) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "laptop", "password": PASSWORD}),
+        )
+        .await;
+    let token = t["token"].as_str().unwrap().to_string();
+    let (ok, out) = s
+        .tool(
+            &token,
+            "document_save",
+            json!({"organizer_id": 1, "kind": "certificate",
+        "footer": "Kim Muster, Leitung"}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let (ok, out) = s
+        .tool(&token, "documents_read", json!({"organizer_id": 1}))
+        .await;
+    assert!(ok, "{out}");
+    let read: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        read["designs"]["certificate"]["footer"],
+        "Kim Muster, Leitung"
+    );
+    assert_eq!(read["designs"]["ticket"]["title"], "Einlasskarte");
+    let (ok, out) = s
+        .tool(
+            &token,
+            "document_preview",
+            json!({"organizer_id": 1, "kind": "certificate"}),
+        )
+        .await;
+    assert!(ok && out.contains("Kim Muster, Leitung"), "{out}");
+    let (ok, out) = s
+        .tool(
+            &token,
+            "document_save",
+            json!({"organizer_id": 1, "kind": "ticket", "color": "red"}),
+        )
+        .await;
+    assert!(!ok && out.contains("Farbe"), "{out}");
+}
+
+#[tokio::test]
+async fn own_fonts_are_checked_used_and_protected() {
+    let s = start().await;
+    let a = s.admin().await;
+    for (data, word) in [
+        (b"not a font at all".as_slice(), "TTF"),
+        (b"wOF2 packed for the web".as_slice(), "TTF"),
+        (&OWN_FONT[..2000], "lesen"),
+    ] {
+        let (code, v) = a.upload_font("Kaputt", data).await;
+        assert_eq!(code, 400, "{v}");
+        assert!(v["error"].as_str().unwrap().contains(word), "{v}");
+    }
+    let (code, v) = a.upload_font("Hausschrift", OWN_FONT).await;
+    assert_eq!(code, 201, "{v}");
+    let font = v["id"].as_u64().unwrap();
+    let (_, v) = a.get(DOCUMENTS).await;
+    assert_eq!(v["fonts"], json!([{"id": font, "name": "Hausschrift"}]));
+
+    let own = design(json!({"format": "a6", "font_id": font}));
+    let pdf = a.download(&format!("{DOCUMENTS}/ticket/pdf"), &own).await;
+    assert_eq!(pdf_facts(&pdf).1, ["LiberationSans-Bold"]);
+    let (code, v) = a
+        .call(Method::PUT, &format!("{DOCUMENTS}/ticket"), own)
+        .await;
+    assert_eq!(code, 200, "{v}");
+
+    // A font in use stays; the message says where.
+    let path = format!("/api/organizers/1/fonts/{font}");
+    let (code, v) = a.call(Method::DELETE, &path, json!({})).await;
+    assert_eq!(code, 400, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("Karte"), "{v}");
+    let (code, _) = a
+        .call(
+            Method::PUT,
+            &format!("{DOCUMENTS}/ticket"),
+            design(json!({"format": "a6"})),
+        )
+        .await;
+    assert_eq!(code, 200);
+    let (code, v) = a.call(Method::DELETE, &path, json!({})).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(a.get(DOCUMENTS).await.1["fonts"], json!([]));
+
+    // The assistant adds and removes fonts the same way.
+    let (_, t) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "laptop", "password": PASSWORD}),
+        )
+        .await;
+    let token = t["token"].as_str().unwrap().to_string();
+    let (ok, out) = s
+        .tool(
+            &token,
+            "font_add",
+            json!({"organizer_id": 1, "name": "Per Assistent", "data": base64(OWN_FONT)}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    let id = serde_json::from_str::<Value>(&out).unwrap()["id"].clone();
+    let (ok, out) = s
+        .tool(
+            &token,
+            "font_remove",
+            json!({"organizer_id": 1, "id": id, "confirm": false}),
+        )
+        .await;
+    assert!(!ok, "{out}");
+    let (ok, out) = s
+        .tool(
+            &token,
+            "font_remove",
+            json!({"organizer_id": 1, "id": id, "confirm": true}),
+        )
+        .await;
+    assert!(ok, "{out}");
+}
+
+#[tokio::test]
+async fn an_issued_invoice_keeps_the_design_it_was_written_with() {
+    let s = start().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let (event, ticket) = on_sale(&a, "Fachtag Herbst 2027", 12900, 5, 4).await;
+    let (_, v) = a.upload_font("Hausschrift", OWN_FONT).await;
+    let font = v["id"].as_u64().unwrap();
+    let path = format!("{DOCUMENTS}/invoice");
+    let (code, v) = a
+        .call(
+            Method::PUT,
+            &path,
+            design(json!({"font_id": font, "payment_code": true})),
+        )
+        .await;
+    assert_eq!(code, 200, "{v}");
+
+    let (code, v) = order(&s, buyer(event, ticket, 1)).await;
+    assert_eq!(code, 201, "{v}");
+    let url = format!(
+        "{}/api/shop/orders/{}/invoice",
+        s.base,
+        v["token"].as_str().unwrap()
+    );
+    let fetch = || async {
+        reqwest::get(&url)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .to_vec()
+    };
+    assert_eq!(pdf_facts(&fetch().await).1, ["LiberationSans-Bold"]);
+
+    // Later changes are for later invoices, also when the font is taken off the list.
+    let (code, _) = a.call(Method::PUT, &path, design(json!({}))).await;
+    assert_eq!(code, 200);
+    let (code, v) = a
+        .call(
+            Method::DELETE,
+            &format!("/api/organizers/1/fonts/{font}"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(pdf_facts(&fetch().await).1, ["LiberationSans-Bold"]);
+}
+
+#[tokio::test]
+async fn designing_documents_is_a_right_of_its_own_per_organizer() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    for organizer in [1, 2] {
+        group_id(&a, organizer, "Gestaltung").await;
+    }
+    let designer = invited(
+        &s,
+        &a,
+        "design@example.test",
+        &[group_id(&a, 1, "Gestaltung").await],
+    )
+    .await;
+    assert_eq!(designer.get(DOCUMENTS).await.0, 200);
+    let (code, v) = designer
+        .call(
+            Method::PUT,
+            &format!("{DOCUMENTS}/certificate"),
+            design(json!({})),
+        )
+        .await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(designer.get("/api/organizers/2/documents").await.0, 403);
+
+    let reader = invited(
+        &s,
+        &a,
+        "read@example.test",
+        &[group_id(&a, 1, "Nur Lesen").await],
+    )
+    .await;
+    assert_eq!(reader.get(DOCUMENTS).await.0, 403);
+    assert_eq!(
+        reader
+            .call(
+                Method::PUT,
+                &format!("{DOCUMENTS}/certificate"),
+                design(json!({}))
+            )
+            .await
+            .0,
+        403
+    );
+    assert_eq!(reader.upload_font("Nein", OWN_FONT).await.0, 403);
+    let (_, t) = reader
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "laptop", "password": PASSWORD}),
+        )
+        .await;
+    let (ok, out) = s
+        .tool(
+            t["token"].as_str().unwrap(),
+            "documents_read",
+            json!({"organizer_id": 1}),
+        )
+        .await;
+    assert!(!ok, "{out}");
+}
+
+/// A bank's CSV export: (amount, payer, purpose) per line.
+fn csv(lines: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut out = String::from(
+        "\"Buchungstag\";\"Name Zahlungsbeteiligter\";\"Verwendungszweck\";\"Betrag\";\"Waehrung\"\n",
+    );
+    for (amount, payer, purpose) in lines {
+        out.push_str(&format!(
+            "\"22.12.2026\";\"{payer}\";\"{purpose}\";\"{amount}\";\"EUR\"\n"
+        ));
+    }
+    out.into_bytes()
+}
+
+fn camt(amount: &str, payer: &str, purpose: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt>
+<Ntry><Amt Ccy="EUR">{amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+<BookgDt><Dt>2026-12-23</Dt></BookgDt><AcctSvcrRef>REF-1</AcctSvcrRef>
+<NtryDtls><TxDtls><RltdPties><Dbtr><Pty><Nm>{payer}</Nm></Pty></Dbtr></RltdPties>
+<RmtInf><Ustrd>{purpose}</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
+<Ntry><Amt Ccy="EUR">40.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+<BookgDt><Dt>2026-12-23</Dt></BookgDt></Ntry>
+</Stmt></BkToCstmrStmt></Document>"#
+    )
+}
+
+#[tokio::test]
+async fn a_payment_recorded_by_hand_can_be_taken_back() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, token, number) = &orders[0];
+    let v = overview(&a).await;
+    assert_eq!(v["open"][0]["name"], "Robin Beispiel");
+    assert_eq!(v["open"][0]["total_cents"], 25800);
+    assert_eq!(v["open"][0]["event"], "Fachtag Herbst 2027");
+    assert_eq!(v["can_manage"], true);
+
+    let (status, v) = act(&a, *id, "paid").await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert_eq!(v["open"], json!([]));
+    assert_eq!(numbers_of(&v["paid"]), [number.as_str()]);
+    let page = format!("/api/shop/orders/{token}");
+    assert_eq!(shop_get(&s, &page).await.1["status"], "paid");
+    assert_eq!(act(&a, *id, "paid").await.0, 400);
+
+    // A reservation that ran out while the order counted as paid gets a few days again.
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query("UPDATE orders SET reserved_until = UTC_TIMESTAMP() - INTERVAL 1 DAY")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let (status, v) = act(&a, *id, "unpaid").await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert_eq!(v["paid"], json!([]));
+    assert_eq!(numbers_of(&v["open"]), [number.as_str()]);
+    assert_eq!(shop_get(&s, &page).await.1["status"], "reserved");
+    let fresh: bool =
+        sqlx::query_scalar("SELECT reserved_until > UTC_TIMESTAMP() + INTERVAL 2 DAY FROM orders")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(fresh);
+    let net: i64 = sqlx::query_scalar("SELECT CAST(SUM(amount_cents) AS SIGNED) FROM payments")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(net, 0, "the history keeps both, the sum is nothing");
+    assert_eq!(act(&a, *id, "unpaid").await.0, 400);
+}
+
+#[tokio::test]
+async fn a_bank_statement_ticks_off_what_fits_and_lists_the_rest() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+            ("Sam Probe", "sam@example.test", 3),
+        ],
+    )
+    .await;
+    let [robin, kim, sam] = [&orders[0], &orders[1], &orders[2]];
+    let written = robin.2.replace('-', " ").to_lowercase();
+    let purpose = format!("Karten {written} danke");
+    let short = format!("Rechnung {}", sam.2);
+    let file = csv(&[
+        ("258,00", "Robin Beispiel", &purpose),
+        ("129,00", "Kim Muster", "Fachtag"),
+        ("200,00", "Praxis Beispiel", &short),
+        ("17,50", "Toni Anders", "Mitgliedsbeitrag"),
+        ("-40,00", "Stadtwerke", "Abschlag"),
+    ]);
+    let (status, v) = upload(&a, &file).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"matched": 1, "review": 2, "unmatched": 1, "duplicates": 0, "ignored": 1})
+    );
+    let v = overview(&a).await;
+    assert_eq!(numbers_of(&v["paid"]), [robin.2.as_str()]);
+    let review = v["review"].as_array().unwrap();
+    let of = |payer: &str| {
+        review
+            .iter()
+            .find(|t| t["payer"] == payer)
+            .unwrap_or_else(|| panic!("{payer}: {v}"))
+            .clone()
+    };
+    let t = of("Kim Muster");
+    assert_eq!(t["kind"], "check");
+    assert_eq!(t["suggestions"][0]["number"], kim.2.as_str());
+    assert!(
+        t["reason"]
+            .as_str()
+            .unwrap()
+            .contains("ohne Rechnungsnummer"),
+        "{t}"
+    );
+    let t = of("Praxis Beispiel");
+    assert_eq!(t["kind"], "check");
+    assert_eq!(t["suggestions"][0]["number"], sam.2.as_str());
+    assert!(
+        t["reason"].as_str().unwrap().contains("Es fehlen 187,00 €"),
+        "{t}"
+    );
+    let t = of("Toni Anders");
+    assert_eq!(t["kind"], "unmatched", "nothing fits");
+    assert_eq!(t["suggestions"], json!([]));
+
+    // The same statement again changes nothing.
+    let (status, v) = upload(&a, &file).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"matched": 0, "review": 0, "unmatched": 0, "duplicates": 4, "ignored": 1})
+    );
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 3);
+
+    // Assigning by suggestion ticks the order off; taking it back returns the money to the list.
+    let id = of("Kim Muster")["id"].as_u64().unwrap();
+    let assign = format!("/api/transactions/{id}/assign");
+    let (status, v) = a
+        .call(Method::POST, &assign, json!({"order_id": kim.0}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        a.call(Method::POST, &assign, json!({"order_id": kim.0}))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 2);
+    let (status, v) = act(&a, kim.0, "unpaid").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 3);
+    // Also by the invoice number typed in.
+    let (status, v) = a
+        .call(
+            Method::POST,
+            &assign,
+            json!({"number": kim.2.to_lowercase()}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, v) = a
+        .call(Method::POST, &assign, json!({"number": "RE-0"}))
+        .await;
+    assert_eq!(status, 400, "{v}");
+
+    // What does not belong here is put aside, and can be fetched back.
+    let id = of("Toni Anders")["id"].as_u64().unwrap();
+    let aside = format!("/api/transactions/{id}/dismiss");
+    assert_eq!(a.call(Method::POST, &aside, json!({})).await.0, 200);
+    let v = overview(&a).await;
+    assert_eq!(v["dismissed"][0]["payer"], "Toni Anders");
+    assert_eq!(v["review"].as_array().unwrap().len(), 1);
+    let back = format!("/api/transactions/{id}/restore");
+    assert_eq!(a.call(Method::POST, &back, json!({})).await.0, 200);
+    assert_eq!(overview(&a).await["review"].as_array().unwrap().len(), 2);
+
+    // A second payment for a paid order is noticed, and its money is to be paid back once assigned.
+    let again = camt("258.00", "Robin Beispiel", &robin.2);
+    let (status, v) = upload(&a, again.as_bytes()).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"matched": 0, "review": 1, "unmatched": 0, "duplicates": 0, "ignored": 1})
+    );
+    let v = overview(&a).await;
+    let t = v["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["booked_on"] == "2026-12-23")
+        .unwrap();
+    assert!(
+        t["reason"].as_str().unwrap().contains("schon bezahlt"),
+        "{t}"
+    );
+    let assign = format!("/api/transactions/{}/assign", t["id"]);
+    let (status, v) = a
+        .call(Method::POST, &assign, json!({"order_id": robin.0}))
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert_eq!(v["refunds"][0]["due_cents"], 25800);
+
+    // Payers and purposes are stored encrypted.
+    let mut c = MySqlConnection::connect(&s.db_url).await.unwrap();
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT details FROM bank_transactions LIMIT 1")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&stored).contains("Robin"));
+}
+
+#[tokio::test]
+async fn a_statement_that_cannot_be_read_says_so() {
+    let s = start().await;
+    let a = s.admin().await;
+    for file in [
+        &b"%PDF-1.7 not a statement"[..],
+        b"",
+        b"<Document><Other/></Document>",
+        b"Datum;Irgendwas\n1;2\n",
+        b"Buchungstag;Verwendungszweck;Betrag\n22.12.2026;x;zwoelf\n",
+    ] {
+        let (status, v) = upload(&a, file).await;
+        assert_eq!(status, 400, "{v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Der Kontoauszug ist nicht lesbar"),
+            "{v}"
+        );
+    }
+    assert_eq!(overview(&a).await["review"], json!([]));
+}
+
+#[tokio::test]
+async fn a_cancelled_paid_order_stays_listed_until_the_money_is_back() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, token, number) = &orders[0];
+    assert_eq!(act(&a, *id, "refunded").await.0, 400);
+    assert_eq!(act(&a, *id, "paid").await.0, 200);
+    assert_eq!(act(&a, *id, "cancel").await.0, 200);
+    let v = overview(&a).await;
+    assert_eq!(v["paid"], json!([]));
+    assert_eq!(numbers_of(&v["refunds"]), [number.as_str()]);
+    assert_eq!(v["refunds"][0]["due_cents"], 25800);
+    assert_eq!(v["refunds"][0]["status"], "cancelled");
+    assert_eq!(
+        shop_get(&s, &format!("/api/shop/orders/{token}")).await.1["status"],
+        "cancelled"
+    );
+    let (status, v) = act(&a, *id, "refunded").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(overview(&a).await["refunds"], json!([]));
+    assert_eq!(act(&a, *id, "refunded").await.0, 400);
+    assert_eq!(act(&a, *id, "unpaid").await.0, 400);
+    assert_eq!(act(&a, *id, "cancel").await.0, 400);
+}
+
+#[tokio::test]
+async fn a_reminder_is_written_for_the_person_to_send() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, _, number) = &orders[0];
+    let (status, v) = a.get(&format!("/api/orders/{id}/reminder")).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["to"], "robin@example.test");
+    assert!(
+        v["subject"].as_str().unwrap().contains(number.as_str()),
+        "{v}"
+    );
+    let body = v["body"].as_str().unwrap();
+    for part in [
+        "Robin Beispiel",
+        "258,00 €",
+        "DE02 1203 0000 0000 2020 51",
+        number,
+    ] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+    assert_eq!(overview(&a).await["open"][0]["reminded_at"], Value::Null);
+    assert_eq!(act(&a, *id, "reminded").await.0, 200);
+    assert!(overview(&a).await["open"][0]["reminded_at"].is_string());
+    assert_eq!(act(&a, *id, "paid").await.0, 200);
+    assert_eq!(a.get(&format!("/api/orders/{id}/reminder")).await.0, 400);
+}
+
+#[tokio::test]
+async fn invoices_are_listed_downloaded_and_exported() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("=Robin; \"B\"", "robin@example.test", 2)]).await;
+    let (id, _, number) = &orders[0];
+    assert_eq!(act(&a, *id, "cancel").await.0, 200);
+    let (status, v) = a.get("/api/invoices?organizer=1").await;
+    assert_eq!(status, 200, "{v}");
+    let list = v.as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["kind"], "cancellation");
+    assert_eq!(list[0]["cancels"], number.as_str());
+    assert_eq!(list[0]["total_cents"], -25800);
+    assert_eq!(list[1]["number"], number.as_str());
+    let download = async |path: String| {
+        let r = Client::new()
+            .get(format!("{}{path}", s.base))
+            .header("cookie", &a.cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{path}");
+        let kind = r.headers()["content-type"].to_str().unwrap().to_string();
+        (kind, r.bytes().await.unwrap().to_vec())
+    };
+    let (kind, pdf) = download(format!("/api/invoices/{}/pdf", list[1]["id"])).await;
+    assert_eq!(kind, "application/pdf");
+    assert!(pdf.starts_with(b"%PDF"));
+    let (kind, export) = download("/api/invoices/export.csv?organizer=1".into()).await;
+    assert!(kind.starts_with("text/csv"), "{kind}");
+    let export = String::from_utf8(export).unwrap();
+    assert!(export.starts_with('\u{feff}'), "Excel reads umlauts");
+    assert_eq!(export.trim_end().lines().count(), 3);
+    assert!(export.contains(&format!("\"{number}\"")), "{export}");
+    // A name must not run as a formula in a spreadsheet, and quotes stay inside their cell.
+    assert!(export.contains("\"'=Robin; \"\"B\"\"\""), "{export}");
+    assert!(export.contains(";-258,00;"), "{export}");
+    let (kind, pdf) = download("/api/invoices/export.pdf?organizer=1".into()).await;
+    assert_eq!(kind, "application/pdf");
+    assert!(pdf.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn payments_need_their_rights_and_stay_with_their_organizer() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 1)]).await;
+    let (id, _, _) = &orders[0];
+    let (ok, out) = s.cli(&["organizer", "create", "--name", "Zweiter Veranstalter"]);
+    assert!(ok, "{out}");
+    let other = invited(
+        &s,
+        &a,
+        "other@example.test",
+        &[group_id(&a, 2, "Inhaber").await],
+    )
+    .await;
+    let lead = invited(
+        &s,
+        &a,
+        "lead@example.test",
+        &[group_id(&a, 1, "Veranstaltungsleitung").await],
+    )
+    .await;
+    let books = invited(
+        &s,
+        &a,
+        "books@example.test",
+        &[group_id(&a, 1, "Buchhaltung").await],
+    )
+    .await;
+    assert_eq!(other.get("/api/payments?organizer=1").await.0, 403);
+    assert_eq!(other.get("/api/invoices?organizer=1").await.0, 403);
+    assert_eq!(act(&other, *id, "paid").await.0, 404);
+    assert_eq!(upload(&other, &csv(&[("1,00", "x", "y")])).await.0, 403);
+    // Seeing orders is not enough to change money or to take the data away.
+    let v = overview(&lead).await;
+    assert_eq!(v["can_manage"], false);
+    assert_eq!(v["review"], json!([]));
+    for action in ["paid", "unpaid", "cancel", "refunded", "reminded"] {
+        assert_eq!(act(&lead, *id, action).await.0, 403, "{action}");
+    }
+    assert_eq!(lead.get(&format!("/api/orders/{id}/reminder")).await.0, 403);
+    assert_eq!(upload(&lead, &csv(&[("1,00", "x", "y")])).await.0, 403);
+    assert_eq!(
+        lead.get("/api/invoices/export.csv?organizer=1").await.0,
+        403
+    );
+    assert_eq!(overview(&books).await["can_manage"], true);
+    assert_eq!(act(&books, *id, "paid").await.0, 200);
+}
+
+#[tokio::test]
+async fn an_assistant_handles_payments_like_the_interface() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(&s, &a, &[("Robin Beispiel", "robin@example.test", 2)]).await;
+    let (id, _, number) = &orders[0];
+    let (_, made) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "assistant", "password": PASSWORD}),
+        )
+        .await;
+    let token = made["token"].as_str().unwrap();
+    let parsed = async |name: &str, args: Value| {
+        let (ok, text) = s.tool(token, name, args).await;
+        assert!(ok, "{name}: {text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let v = parsed("payments_read", json!({"organizer_id": 1})).await;
+    assert_eq!(v["open"][0]["number"], number.as_str());
+    let v = parsed("order_reminder", json!({"id": id})).await;
+    assert_eq!(v["to"], "robin@example.test");
+    parsed("order_reminder_noted", json!({"id": id})).await;
+    // Money and places only move after the person agreed.
+    for name in [
+        "order_paid",
+        "order_payment_undo",
+        "order_cancel",
+        "order_refunded",
+    ] {
+        let (ok, text) = s.tool(token, name, json!({"id": id})).await;
+        assert!(!ok && text.contains("confirm"), "{name}: {text}");
+    }
+    let file = String::from_utf8(csv(&[("258,00", "Robin Beispiel", number)])).unwrap();
+    let v = parsed(
+        "statement_import",
+        json!({"organizer_id": 1, "content": file}),
+    )
+    .await;
+    assert_eq!(v["matched"], 1);
+    parsed("order_payment_undo", json!({"id": id, "confirm": true})).await;
+    let v = parsed("payments_read", json!({"organizer_id": 1})).await;
+    let transaction = v["review"][0]["id"].clone();
+    parsed("transaction_dismiss", json!({"id": transaction})).await;
+    parsed("transaction_restore", json!({"id": transaction})).await;
+    let (ok, text) = s
+        .tool(
+            token,
+            "transaction_assign",
+            json!({"id": transaction, "order_id": id}),
+        )
+        .await;
+    assert!(!ok && text.contains("confirm"), "{text}");
+    parsed(
+        "transaction_assign",
+        json!({"id": transaction, "order_id": id, "confirm": true}),
+    )
+    .await;
+    parsed("order_cancel", json!({"id": id, "confirm": true})).await;
+    parsed("order_refunded", json!({"id": id, "confirm": true})).await;
+    let v = parsed("invoices_list", json!({"organizer_id": 1})).await;
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    let v = parsed("invoices_export", json!({"organizer_id": 1})).await;
+    assert!(v["csv"].as_str().unwrap().contains(number.as_str()));
+}
+
+const CALLBACK: &str = "https://client.example.test/callback";
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+/// S256 of `VERIFIER` (the example of RFC 7636).
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+fn unfollowing() -> Client {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+/// One query or form parameter of a redirect target.
+fn param(url: &str, name: &str) -> Option<String> {
+    url::Url::parse(url)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+}
+
+impl Service {
+    async fn register_client(&self, redirect: &str) -> (StatusCode, Value) {
+        let r = Client::new()
+            .post(format!("{}/oauth/register", self.base))
+            .json(&json!({"client_name": "Example Assistant", "redirect_uris": [redirect]}))
+            .send()
+            .await
+            .unwrap();
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn token(&self, form: &[(&str, &str)]) -> (StatusCode, Value) {
+        let r = Client::new()
+            .post(format!("{}/oauth/token", self.base))
+            .form(form)
+            .send()
+            .await
+            .unwrap();
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn redeem(&self, client: &str, code: &str, verifier: &str) -> (StatusCode, Value) {
+        self.token(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("code", code),
+            ("redirect_uri", CALLBACK),
+            ("code_verifier", verifier),
+        ])
+        .await
+    }
+
+    async fn refresh(&self, client: &str, refresh: &str) -> (StatusCode, Value) {
+        self.token(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client),
+            ("refresh_token", refresh),
+        ])
+        .await
+    }
+
+    async fn status_with(&self, token: &str) -> StatusCode {
+        self.mcp(token, "ping", json!({})).await.0
+    }
+}
+
+fn request_of(client: &str, redirect: &str) -> Value {
+    json!({
+        "response_type": "code", "client_id": client, "redirect_uri": redirect,
+        "code_challenge": CHALLENGE, "code_challenge_method": "S256", "state": "xyz 1&2",
+    })
+}
+
+impl Session {
+    async fn consent(&self, request: Value, allow: bool) -> (StatusCode, Value) {
+        let body = json!({"request": request, "allow": allow});
+        self.call(Method::POST, "/api/oauth/consent", body).await
+    }
+
+    /// Consents and returns the code the client gets back.
+    async fn code_for(&self, client: &str) -> String {
+        let (status, v) = self.consent(request_of(client, CALLBACK), true).await;
+        assert_eq!(status, 200, "{v}");
+        param(v["redirect"].as_str().unwrap(), "code").expect("code")
+    }
+}
+
+#[tokio::test]
+async fn an_assistant_connects_with_oauth_after_the_person_agreed() {
+    let s = start().await;
+    let a = s.admin().await;
+
+    // Without a token the endpoint says where to learn how to get one.
+    let r = Client::new()
+        .post(format!("{}/mcp", s.base))
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let hint = r.headers()["www-authenticate"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let resource_metadata = format!("{}/.well-known/oauth-protected-resource/mcp", s.base);
+    assert!(hint.contains(&resource_metadata), "{hint}");
+    let resource: Value = reqwest::get(&resource_metadata)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resource["resource"], format!("{}/mcp", s.base));
+    assert_eq!(resource["authorization_servers"][0], s.base);
+    let server: Value = reqwest::get(format!("{}/.well-known/oauth-authorization-server", s.base))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(server["issuer"], s.base);
+    assert_eq!(
+        server["authorization_endpoint"],
+        format!("{}/oauth/authorize", s.base)
+    );
+    assert_eq!(server["token_endpoint"], format!("{}/oauth/token", s.base));
+    assert_eq!(
+        server["registration_endpoint"],
+        format!("{}/oauth/register", s.base)
+    );
+    assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
+
+    // Clients register themselves; a code never travels over a plain connection.
+    let (status, v) = s
+        .register_client("http://client.example.test/callback")
+        .await;
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"], "invalid_redirect_uri");
+    let (status, v) = s.register_client(CALLBACK).await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(v["token_endpoint_auth_method"], "none");
+    let client = v["client_id"].as_str().unwrap().to_string();
+
+    // The browser arrives: to the consent page, or back to the client with what is wrong.
+    let ask = |extra: &'static str| {
+        let url = format!(
+            "{}/oauth/authorize?response_type=code&client_id={client}&redirect_uri={CALLBACK}&state=s1{extra}",
+            s.base
+        );
+        async move {
+            let r = unfollowing().get(url).send().await.unwrap();
+            assert_eq!(r.status(), 303);
+            r.headers()["location"].to_str().unwrap().to_string()
+        }
+    };
+    let good = ask(
+        "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+    )
+    .await;
+    assert!(
+        good.starts_with(&format!("{}/#/authorize?", s.base)),
+        "{good}"
+    );
+    let bad = ask("").await;
+    assert!(bad.starts_with(CALLBACK), "{bad}");
+    assert_eq!(param(&bad, "error").unwrap(), "invalid_request");
+    assert_eq!(param(&bad, "state").unwrap(), "s1");
+
+    // What the consent page shows, only to a signed-in person.
+    let query = format!(
+        "/api/oauth/request?response_type=code&client_id={client}&redirect_uri={CALLBACK}&code_challenge={CHALLENGE}&code_challenge_method=S256"
+    );
+    let r = reqwest::get(format!("{}{query}", s.base)).await.unwrap();
+    assert_eq!(r.status(), 401);
+    let (status, v) = a.get(&query).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["client_name"], "Example Assistant");
+    assert_eq!(v["host"], "client.example.test");
+    // Nobody to ask about: "not there", so the page offers no second try.
+    let (status, v) = a.get(&query.replace(&client, "unknown")).await;
+    assert_eq!(status, 404, "{v}");
+    // An address the client did not register gets nothing, not even an error.
+    let elsewhere = request_of(&client, "https://other.example.test/callback");
+    let (status, v) = a.consent(elsewhere, true).await;
+    assert_eq!(status, 400, "{v}");
+    assert!(v["redirect"].is_null());
+    let r = Client::new()
+        .post(format!("{}/api/oauth/consent", s.base))
+        .header("cookie", &a.cookie)
+        .json(&json!({"request": request_of(&client, CALLBACK), "allow": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403, "consent needs the CSRF token");
+
+    let (_, v) = a.consent(request_of(&client, CALLBACK), false).await;
+    let denied = v["redirect"].as_str().unwrap();
+    assert_eq!(param(denied, "error").unwrap(), "access_denied");
+    assert!(param(denied, "code").is_none());
+    let (_, v) = a.consent(request_of(&client, CALLBACK), true).await;
+    let agreed = v["redirect"].as_str().unwrap();
+    assert_eq!(param(agreed, "state").unwrap(), "xyz 1&2");
+    assert_eq!(param(agreed, "iss").unwrap(), s.base);
+
+    // A code works once, and only with the verifier of whoever started.
+    let code = param(agreed, "code").unwrap();
+    let (status, v) = s.redeem(&client, &code, &"a".repeat(43)).await;
+    assert_eq!(
+        (status.as_u16(), &v["error"]),
+        (400, &json!("invalid_grant"))
+    );
+    let code = a.code_for(&client).await;
+    let (status, first) = s.redeem(&client, &code, VERIFIER).await;
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["token_type"], "Bearer");
+    assert_eq!(first["expires_in"], 3600);
+    let access = first["access_token"].as_str().unwrap();
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let (status, v) = s.redeem(&client, &code, VERIFIER).await;
+    assert_eq!(
+        (status.as_u16(), &v["error"]),
+        (400, &json!("invalid_grant"))
+    );
+
+    // It acts for the person, and the person sees the connection in both ways.
+    let (ok, who) = s.tool(access, "account_read", json!({})).await;
+    assert!(ok && who.contains("admin@example.test"), "{who}");
+    let (_, list) = a.get("/api/tokens").await;
+    assert_eq!(list[0]["name"], "Example Assistant", "{list}");
+    assert_eq!(list[0]["connection"], true);
+    let (ok, listed) = s.tool(access, "tokens_list", json!({})).await;
+    assert!(ok && listed.contains("Example Assistant"), "{listed}");
+
+    // Renewing replaces both; a second use of the old renewal token ends the connection.
+    let (status, second) = s.refresh(&client, refresh).await;
+    assert_eq!(status, 200, "{second}");
+    let access2 = second["access_token"].as_str().unwrap();
+    assert_eq!(s.status_with(access).await, 401);
+    assert_eq!(s.status_with(access2).await, 200);
+    let (status, v) = s.refresh(&client, refresh).await;
+    assert_eq!(
+        (status.as_u16(), &v["error"]),
+        (400, &json!("invalid_grant"))
+    );
+    assert_eq!(s.status_with(access2).await, 401);
+    assert_eq!(a.get("/api/tokens").await.1, json!([]));
+
+    // An access token runs out; renewing brings a new one.
+    let code = a.code_for(&client).await;
+    let (_, v) = s.redeem(&client, &code, VERIFIER).await;
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query("UPDATE oauth_grants SET access_expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.status_with(v["access_token"].as_str().unwrap()).await,
+        401
+    );
+    let (status, v) = s
+        .refresh(&client, v["refresh_token"].as_str().unwrap())
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let access = v["access_token"].as_str().unwrap().to_string();
+    assert_eq!(s.status_with(&access).await, 200);
+
+    // Withdrawn by the person: nothing works any more.
+    let (_, list) = a.get("/api/tokens").await;
+    let (ok, out) = s
+        .tool(
+            &access,
+            "token_revoke",
+            json!({"id": list[0]["id"], "confirm": true}),
+        )
+        .await;
+    assert!(ok, "{out}");
+    assert_eq!(s.status_with(&access).await, 401);
+    let (status, _) = s
+        .refresh(&client, v["refresh_token"].as_str().unwrap())
+        .await;
+    assert_eq!(status, 400);
+
+    // A program on the person's own computer may listen on any port.
+    let (_, v) = s.register_client("http://127.0.0.1/callback").await;
+    let local = v["client_id"].as_str().unwrap();
+    let (status, v) = a
+        .consent(request_of(local, "http://127.0.0.1:51234/callback"), true)
+        .await;
+    assert_eq!(status, 200, "{v}");
+}
+
+#[tokio::test]
+async fn a_new_password_link_ends_oauth_connections_and_pending_consents() {
+    let s = start().await;
+    let a = s.admin().await;
+    let (_, v) = s.register_client(CALLBACK).await;
+    let client = v["client_id"].as_str().unwrap().to_string();
+    let code = a.code_for(&client).await;
+    let (_, connected) = s.redeem(&client, &code, VERIFIER).await;
+    let access = connected["access_token"].as_str().unwrap();
+    assert_eq!(s.status_with(access).await, 200);
+    // Agreed, but the assistant has not fetched its tokens yet.
+    let pending = a.code_for(&client).await;
+
+    let id = a.me["id"].as_u64().unwrap();
+    let link = format!("/api/users/{id}/password-link");
+    let (_, link) = a.call(Method::POST, &link, json!({})).await;
+    s.set_password(&token_in(link["link"].as_str().unwrap()), PASSWORD)
+        .await;
+
+    assert_eq!(s.status_with(access).await, 401);
+    let refresh = connected["refresh_token"].as_str().unwrap();
+    assert_eq!(s.refresh(&client, refresh).await.0, 400);
+    let (status, v) = s.redeem(&client, &pending, VERIFIER).await;
+    assert_eq!(status, 400, "{v}");
+}
+
+/// Uploads one booking and returns it as it waits for the person.
+async fn waiting(a: &Session, amount: &str, payer: &str, purpose: &str) -> Value {
+    let (status, v) = upload(a, &csv(&[(amount, payer, purpose)])).await;
+    assert_eq!(status, 200, "{v}");
+    overview(a).await["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["payer"] == payer && t["purpose"] == purpose)
+        .unwrap_or_else(|| panic!("{payer} is not waiting"))
+        .clone()
+}
+
+#[tokio::test]
+async fn only_a_booking_that_fits_nothing_counts_as_without_an_order() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+        ],
+    )
+    .await;
+    let [robin, kim] = [&orders[0], &orders[1]];
+    assert_eq!(act(&a, robin.0, "paid").await.0, 200);
+    assert_eq!(act(&a, kim.0, "cancel").await.0, 200);
+
+    // The name or the amount of an order that is no longer open still points somewhere.
+    for (amount, payer, purpose, order, state) in [
+        ("20,00", "Robin Beispiel", "Nachzahlung", robin, "bezahlt"),
+        ("258,00", "Verein Anders", "Karten", robin, "bezahlt"),
+        ("129,00", "Praxis Anders", "Fachtag", kim, "storniert"),
+        ("5,00", "Kim Muster", "Rest", kim, "storniert"),
+    ] {
+        let t = waiting(&a, amount, payer, purpose).await;
+        assert_eq!(t["kind"], "check", "{t}");
+        assert_eq!(t["suggestions"][0]["number"], order.2.as_str(), "{t}");
+        let reason = t["reason"].as_str().unwrap();
+        assert!(reason.contains(state), "{t}");
+    }
+    let t = waiting(&a, "17,50", "Toni Anders", "Mitgliedsbeitrag").await;
+    assert_eq!(t["kind"], "unmatched", "{t}");
+    assert_eq!(t["suggestions"], json!([]));
+}
+
+#[tokio::test]
+async fn an_assignment_can_be_taken_back_without_touching_earlier_money() {
+    let s = start().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+        ],
+    )
+    .await;
+    let [robin, kim] = [&orders[0], &orders[1]];
+    assert_eq!(act(&a, robin.0, "paid").await.0, 200);
+
+    // A second payment for a paid order: taking the assignment back leaves the first one alone.
+    let second = waiting(&a, "258,00", "Robin Beispiel", "noch einmal").await;
+    let first = waiting(&a, "100,00", "Kim Muster", "Anzahlung").await;
+    for (booking, order) in [(&second, robin), (&first, kim)] {
+        let path = format!("/api/transactions/{}/assign", booking["id"]);
+        let (status, v) = a
+            .call(Method::POST, &path, json!({"order_id": order.0}))
+            .await;
+        assert_eq!(status, 200, "{v}");
+    }
+    let back = format!("/api/transactions/{}/unassign", second["id"]);
+    let (status, v) = a.call(Method::POST, &back, json!({})).await;
+    assert_eq!(status, 200, "{v}");
+    let v = overview(&a).await;
+    assert!(numbers_of(&v["paid"]).contains(&robin.2.as_str()), "{v}");
+    assert_eq!(v["refunds"], json!([]), "{v}");
+    assert_eq!(v["review"][0]["id"], second["id"], "{v}");
+    assert_eq!(a.call(Method::POST, &back, json!({})).await.0, 400);
+
+    // The assignment that paid an open order: the order is open again. The assistant does it the same way.
+    let (_, made) = a
+        .call(
+            Method::POST,
+            "/api/tokens",
+            json!({"name": "assistant", "password": PASSWORD}),
+        )
+        .await;
+    let token = made["token"].as_str().unwrap();
+    let id = &first["id"];
+    let (ok, text) = s
+        .tool(token, "transaction_unassign", json!({"id": id}))
+        .await;
+    assert!(!ok && text.contains("confirm"), "{text}");
+    let (ok, text) = s
+        .tool(
+            token,
+            "transaction_unassign",
+            json!({"id": id, "confirm": true}),
+        )
+        .await;
+    assert!(ok, "{text}");
+    let v = overview(&a).await;
+    assert_eq!(numbers_of(&v["open"]), [kim.2.as_str()], "{v}");
+    assert_eq!(numbers_of(&v["paid"]), [robin.2.as_str()], "{v}");
+    assert_eq!(v["review"].as_array().unwrap().len(), 2, "{v}");
+}
+
+#[tokio::test]
+async fn the_payment_mail_also_follows_a_bank_statement_and_an_assignment() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    let orders = open_orders(
+        &s,
+        &a,
+        &[
+            ("Robin Beispiel", "robin@example.test", 2),
+            ("Kim Muster", "kim@example.test", 1),
+        ],
+    )
+    .await;
+    let [robin, kim] = [&orders[0], &orders[1]];
+    let file = csv(&[
+        ("258,00", "Robin Beispiel", &robin.2),
+        ("129,00", "Kim Muster", "Fachtag"),
+    ]);
+    let (status, v) = upload(&a, &file).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["matched"], 1);
+    let booking = overview(&a).await["review"][0]["id"].as_u64().unwrap();
+    let (status, v) = a
+        .call(
+            Method::POST,
+            &format!("/api/transactions/{booking}/assign"),
+            json!({"order_id": kim.0}),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+
+    // Two confirmations of the orders, then one payment mail for each.
+    let mut paid = Vec::new();
+    for n in 1..=4 {
+        let mail = server.mail(n).await;
+        if mail.subject.starts_with("Zahlung") {
+            paid.push(mail.to.to_lowercase());
+        }
+    }
+    paid.sort();
+    assert_eq!(paid.len(), 2, "{paid:?}");
+    assert!(
+        paid[0].contains("kim@") && paid[1].contains("robin@"),
+        "{paid:?}"
+    );
+
+    let v = overview(&a).await;
+    assert_eq!(v["mails"], true, "the page says that the buyer is told");
 }

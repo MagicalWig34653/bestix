@@ -3,10 +3,14 @@
 use crate::accounts::{self, Actor, UserChange};
 use crate::auth::{self, brake};
 use crate::config::Config;
+use crate::documents::{self, Design};
 use crate::error::{Error, Result};
 use crate::events::{self, EventInput};
 use crate::passkeys::{self, Assertion, Registration, Site};
-use crate::{customer_groups, customers, mails, mcp, oauth, organizers, settings, shop};
+use crate::{
+    customer_groups, customers, invoices, layout, mails, mcp, oauth, orders, organizers, payments,
+    settings, shop,
+};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
@@ -52,6 +56,11 @@ type Shared = State<Arc<App>>;
 type Answer = Result<Json<Value>>;
 
 const COOKIE: &str = "bestix_session";
+/// A font file in base64 with room for the rest of the request.
+const FONT_BODY: usize = documents::MAX_FONT_BYTES * 4 / 3 + 64 * 1024;
+
+/// Room for a bank statement; everything else stays small.
+const LARGE: usize = 3 * 1024 * 1024;
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -206,17 +215,7 @@ async fn shop_confirmation(State(app): Shared, Path(token): Path<String>) -> Ans
 
 async fn shop_invoice(State(app): Shared, Path(token): Path<String>) -> Result<Response> {
     let (name, pdf) = shop::invoice_pdf(&app.db, &app.config.data_key, &token).await?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/pdf".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{name}\""),
-            ),
-        ],
-        pdf,
-    )
-        .into_response())
+    Ok(download(&name, pdf))
 }
 
 async fn shop_settings(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
@@ -229,6 +228,95 @@ async fn shop_check(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answe
     Ok(Json(
         shop::check_domain(&app.db, &s.actor, id, &app.config.public_url).await?,
     ))
+}
+
+async fn documents_read(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    Ok(Json(documents::read(&app.db, &s.actor, id).await?))
+}
+
+async fn document_save(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<Design>,
+) -> Answer {
+    documents::save(&app.db, &s.actor, id, &kind, &b).await?;
+    ok()
+}
+
+async fn document_preview(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<Design>,
+) -> Answer {
+    let pages = documents::preview(&app.db, &s.actor, id, &kind, &b).await?;
+    Ok(Json(json!({"pages": pages})))
+}
+
+async fn document_pdf(
+    State(app): Shared,
+    s: Signed,
+    Path((id, kind)): Path<(u64, String)>,
+    Json(b): Json<Design>,
+) -> Result<Response> {
+    let (name, pdf) = documents::preview_pdf(&app.db, &s.actor, id, &kind, &b).await?;
+    Ok(download(&name, pdf))
+}
+
+#[derive(Deserialize)]
+struct NewFont {
+    name: String,
+    /// The file in base64.
+    data: String,
+}
+
+async fn font_add(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<NewFont>,
+) -> Result<Response> {
+    let font = documents::add_font(&app.db, &s.actor, id, &b.name, &b.data).await?;
+    Ok((StatusCode::CREATED, Json(json!({"id": font}))).into_response())
+}
+
+async fn font_file(
+    State(app): Shared,
+    s: Signed,
+    Path((id, font)): Path<(u64, u64)>,
+) -> Result<Response> {
+    let data = documents::font_file(&app.db, &s.actor, id, font).await?;
+    Ok(([(header::CONTENT_TYPE, "font/ttf")], data).into_response())
+}
+
+async fn font_remove(State(app): Shared, s: Signed, Path((id, font)): Path<(u64, u64)>) -> Answer {
+    documents::remove_font(&app.db, &s.actor, id, font).await?;
+    ok()
+}
+
+/// The built-in fonts, so the preview in the browser is set like the PDF.
+async fn builtin_font(Path(style): Path<String>) -> Result<Response> {
+    let data = match style.as_str() {
+        "regular" => layout::REGULAR,
+        "bold" => layout::BOLD,
+        _ => return Err(Error::NotFound),
+    };
+    Ok(([(header::CONTENT_TYPE, "font/ttf")], data).into_response())
+}
+
+fn download(name: &str, pdf: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        pdf,
+    )
+        .into_response()
 }
 
 fn session_cookie(app: &App, value: &str, max_age: u32) -> (header::HeaderName, String) {
@@ -717,6 +805,146 @@ async fn message_send(
     )
     .await?;
     Ok(Json(json!({ "recipients": recipients })))
+}
+
+// ---- Payments and invoices ---------------------------------------------------------------------------------
+
+async fn payment_overview(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::overview(
+            &app.db,
+            key,
+            &s.actor,
+            q.organizer,
+            app.config.mail.is_some()
+        )
+        .await?
+    )))
+}
+
+async fn order_paid(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    orders::mark_paid(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_unpaid(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::take_back(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_cancel(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    orders::cancel(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_refunded(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::refunded(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn order_reminder(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::reminder(&app.db, key, &s.actor, id).await?
+    )))
+}
+
+async fn order_reminded(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::reminded(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+#[derive(Deserialize)]
+struct StatementBody {
+    organizer_id: u64,
+    content_base64: String,
+}
+
+async fn statement_import(State(app): Shared, s: Signed, Json(b): Json<StatementBody>) -> Answer {
+    use base64::Engine;
+    let file = base64::engine::general_purpose::STANDARD
+        .decode(&b.content_base64)
+        .map_err(|_| {
+            Error::Invalid("Die Datei ist nicht angekommen. Bitte wählen Sie sie noch einmal.")
+        })?;
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        payments::import(&app.db, key, &s.actor, b.organizer_id, &file).await?
+    )))
+}
+
+async fn transaction_assign(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<payments::Target>,
+) -> Answer {
+    payments::assign(&app.db, &app.config.data_key, &s.actor, id, &b).await?;
+    ok()
+}
+
+async fn transaction_unassign(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::unassign(&app.db, &s.actor, id).await?;
+    ok()
+}
+
+async fn transaction_dismiss(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::set_aside(&app.db, &s.actor, id, true).await?;
+    ok()
+}
+
+async fn transaction_restore(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
+    payments::set_aside(&app.db, &s.actor, id, false).await?;
+    ok()
+}
+
+fn file(kind: &'static str, name: &str, content: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        content,
+    )
+        .into_response()
+}
+
+async fn invoice_list(State(app): Shared, s: Signed, Query(q): Query<OfOrganizer>) -> Answer {
+    let key = &app.config.data_key;
+    Ok(Json(json!(
+        invoices::list(&app.db, key, &s.actor, q.organizer).await?
+    )))
+}
+
+async fn invoice_download(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Result<Response> {
+    let (name, pdf) = invoices::download(&app.db, &app.config.data_key, &s.actor, id).await?;
+    Ok(file("application/pdf", &name, pdf))
+}
+
+async fn invoice_csv(
+    State(app): Shared,
+    s: Signed,
+    Query(q): Query<OfOrganizer>,
+) -> Result<Response> {
+    let csv = invoices::export_csv(&app.db, &app.config.data_key, &s.actor, q.organizer).await?;
+    Ok(file(
+        "text/csv; charset=utf-8",
+        "Rechnungen.csv",
+        csv.into_bytes(),
+    ))
+}
+
+async fn invoice_list_pdf(
+    State(app): Shared,
+    s: Signed,
+    Query(q): Query<OfOrganizer>,
+) -> Result<Response> {
+    let pdf = invoices::export_pdf(&app.db, &app.config.data_key, &s.actor, q.organizer).await?;
+    Ok(file("application/pdf", "Rechnungen.pdf", pdf))
 }
 
 async fn tokens(State(app): Shared, s: Signed) -> Answer {
@@ -1352,7 +1580,10 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ready", get(ready))
-        .route("/mcp", post(assistant))
+        .route(
+            "/mcp",
+            post(assistant).layer(DefaultBodyLimit::max(FONT_BODY.max(LARGE))),
+        )
         .route(
             "/.well-known/oauth-protected-resource",
             get(resource_metadata),
@@ -1491,9 +1722,50 @@ pub fn router(app: Arc<App>) -> Router {
             "/api/customer-groups/{id}/prices/{ticket}",
             put(customer_group_price),
         )
+        .route("/api/organizers/{id}/documents", get(documents_read))
+        .route("/api/organizers/{id}/documents/{kind}", put(document_save))
+        .route(
+            "/api/organizers/{id}/documents/{kind}/preview",
+            post(document_preview),
+        )
+        .route(
+            "/api/organizers/{id}/documents/{kind}/pdf",
+            post(document_pdf),
+        )
+        .route(
+            "/api/organizers/{id}/fonts",
+            post(font_add).layer(DefaultBodyLimit::max(FONT_BODY)),
+        )
+        .route(
+            "/api/organizers/{id}/fonts/{font}",
+            get(font_file).delete(font_remove),
+        )
+        .route("/api/fonts/{style}", get(builtin_font))
         .route("/api/events", get(event_list).post(event_create))
         .route("/api/events/{id}", get(event_read).put(event_update))
         .route("/api/events/{id}/publish", post(event_publish))
+        .route("/api/payments", get(payment_overview))
+        .route("/api/orders/{id}/paid", post(order_paid))
+        .route("/api/orders/{id}/unpaid", post(order_unpaid))
+        .route("/api/orders/{id}/cancel", post(order_cancel))
+        .route("/api/orders/{id}/refunded", post(order_refunded))
+        .route("/api/orders/{id}/reminder", get(order_reminder))
+        .route("/api/orders/{id}/reminded", post(order_reminded))
+        .route(
+            "/api/statements",
+            post(statement_import).layer(DefaultBodyLimit::max(LARGE)),
+        )
+        .route("/api/transactions/{id}/assign", post(transaction_assign))
+        .route(
+            "/api/transactions/{id}/unassign",
+            post(transaction_unassign),
+        )
+        .route("/api/transactions/{id}/dismiss", post(transaction_dismiss))
+        .route("/api/transactions/{id}/restore", post(transaction_restore))
+        .route("/api/invoices", get(invoice_list))
+        .route("/api/invoices/{id}/pdf", get(invoice_download))
+        .route("/api/invoices/export.csv", get(invoice_csv))
+        .route("/api/invoices/export.pdf", get(invoice_list_pdf))
         .route("/api/users", get(users).post(user_create))
         .route("/api/users/{id}", put(user_update).delete(user_delete))
         .route("/api/users/{id}/password-link", post(user_link))

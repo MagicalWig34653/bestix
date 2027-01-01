@@ -2,8 +2,8 @@
 //! roles, which are ordinary groups scoped to that organizer.
 
 use crate::accounts::{
-    self, Actor, EVENTS_MANAGE, EVENTS_VIEW, ORDERS_VIEW, ORGANIZER_RIGHTS, PAYMENTS_MANAGE,
-    SETTINGS_MANAGE, clean_name,
+    self, Actor, DESIGN_MANAGE, EVENTS_MANAGE, EVENTS_VIEW, ORDERS_VIEW, ORGANIZER_RIGHTS,
+    PAYMENTS_MANAGE, SETTINGS_MANAGE, clean_name,
 };
 use crate::error::{Error, Result};
 use serde::Serialize;
@@ -17,6 +17,7 @@ const ROLES: &[(&str, &[&str])] = &[
         &[EVENTS_VIEW, EVENTS_MANAGE, ORDERS_VIEW],
     ),
     ("Buchhaltung", &[EVENTS_VIEW, ORDERS_VIEW, PAYMENTS_MANAGE]),
+    ("Gestaltung", &[EVENTS_VIEW, DESIGN_MANAGE]),
     ("Nur Lesen", &[EVENTS_VIEW]),
 ];
 
