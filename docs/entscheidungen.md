@@ -480,3 +480,7 @@ Bestellungen, nicht Geld.
 Damit beim Laden nichts springt, merkt sich der Browser je Veranstalter Anordnung der Kacheln, Name der nächsten
 Veranstaltung und die gewählten Einträge der beiden Auswahllisten (`localStorage`, keine Zahlen, keine Angaben zu
 Käufern). Beim allerersten Besuch gilt die übliche Form.
+
+## 2027-01-01 · Kampagnen-Links lassen sich umbenennen
+Neuer Name, gleiche Adresse, gleiche Zählung; in der Oberfläche und per MCP (`campaign_link_rename`). Grund: Bei einem
+Tippfehler blieb sonst nur Löschen, und damit ging die Zählung verloren (Befund der Abnahme).

@@ -824,6 +824,16 @@ async fn link_create(
     Ok((StatusCode::CREATED, Json(link)).into_response())
 }
 
+async fn link_rename(
+    State(app): Shared,
+    s: Signed,
+    Path(id): Path<u64>,
+    Json(b): Json<Name>,
+) -> Answer {
+    reports::rename_link(&app.db, &s.actor, id, &b.name).await?;
+    ok()
+}
+
 async fn link_delete(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
     reports::delete_link(&app.db, &s.actor, id).await?;
     ok()
@@ -1274,7 +1284,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/reports/tiles", put(tiles_save))
         .route("/api/reports/weekly", put(weekly_save))
         .route("/api/events/{id}/links", post(link_create))
-        .route("/api/links/{id}", delete(link_delete))
+        .route("/api/links/{id}", put(link_rename).delete(link_delete))
         .route("/api/payments", get(payment_overview))
         .route("/api/orders/{id}/paid", post(order_paid))
         .route("/api/orders/{id}/unpaid", post(order_unpaid))

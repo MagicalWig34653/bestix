@@ -192,6 +192,13 @@ const TOOLS: &[Tool] = &[
         required: &["event_id", "name"],
     },
     Tool {
+        name: "campaign_link_rename",
+        right: Some(EVENTS_MANAGE),
+        description: "Give a campaign link another name; address and count stay.",
+        params: r#"{"id":{"type":"integer"},"name":{"type":"string"}}"#,
+        required: &["id", "name"],
+    },
+    Tool {
         name: "campaign_link_delete",
         right: Some(EVENTS_MANAGE),
         description: "Remove a campaign link and its count; the orders stay. Ask the person first.",
@@ -605,6 +612,10 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         "campaign_link_create" => {
             let event = number(a, "event_id")?;
             reports::create_link(db, url, actor, event, text(a, "name")?).await?
+        }
+        "campaign_link_rename" => {
+            reports::rename_link(db, actor, number(a, "id")?, text(a, "name")?).await?;
+            json!({"ok": true})
         }
         "campaign_link_delete" => {
             confirmed(a)?;

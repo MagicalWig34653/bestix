@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CalendarDays, Check, Copy, Eye, Plus, SlidersHorizontal, Trash2 } from '@lucide/svelte';
+  import { CalendarDays, Check, Copy, Eye, Pencil, Plus, SlidersHorizontal, Trash2 } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { Skeleton } from '$lib/components/ui/skeleton';
@@ -67,6 +67,12 @@
   let linkName = $state('');
   async function createLink(event: number) {
     await api(`/events/${event}/links`, 'POST', { name: linkName });
+    await loader?.reload();
+  }
+  let renameOpen = $state(false);
+  let renaming = $state(0);
+  async function renameLink() {
+    await api(`/links/${renaming}`, 'PUT', { name: linkName });
     await loader?.reload();
   }
   let removeOpen = $state(false);
@@ -243,6 +249,9 @@
                           {#if copied === link.id}<Check size={18} aria-hidden="true" />Kopiert{:else}<Copy size={18} aria-hidden="true" />Link kopieren{/if}<span class="sr-only">: {link.name}</span>
                         </Button>
                         {#if report.manage}
+                          <Button variant="ghost" class="min-h-11" aria-label="Link „{link.name}“ umbenennen" onclick={() => ((renaming = link.id), (linkName = link.name), (renameOpen = true))}>
+                            <Pencil size={18} aria-hidden="true" />Umbenennen
+                          </Button>
                           <Button variant="ghost" class="min-h-11 text-destructive" aria-label="Link „{link.name}“ löschen" onclick={() => ((removing = link), (removeOpen = true))}>
                             <Trash2 size={18} aria-hidden="true" />Löschen
                           </Button>
@@ -281,6 +290,9 @@
 
         <FormDialog bind:open={linkOpen} title="Neuer Link" description="Für {event.name}." action="Link erstellen" onsubmit={() => createLink(event.id)}>
           <Field id="link-name" label="Wofür?" help="Zum Beispiel Newsletter März. Käufer sehen den Namen nicht." autocomplete="off" bind:value={linkName} />
+        </FormDialog>
+        <FormDialog bind:open={renameOpen} title="Link umbenennen" description="Adresse und Zählung bleiben." action="Speichern" onsubmit={renameLink}>
+          <Field id="link-rename" label="Wofür?" help="Käufer sehen den Namen nicht." autocomplete="off" bind:value={linkName} />
         </FormDialog>
         <FormDialog
           bind:open={removeOpen}

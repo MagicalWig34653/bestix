@@ -494,7 +494,7 @@ pub async fn create_link(
     .await;
     let id = match done {
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(Error::Invalid("Einen Link mit diesem Namen gibt es schon.").at("name"));
+            return Err(name_taken());
         }
         done => done?.last_insert_id(),
     };
@@ -502,14 +502,38 @@ pub async fn create_link(
     Ok(json!({"id": id, "name": name, "code": code, "url": format!("{base}{code}")}))
 }
 
-/// Removes a link and its count; the orders themselves stay.
-pub async fn delete_link(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
+/// Gives a link another name; address and count stay.
+pub async fn rename_link(db: &MySqlPool, actor: &Actor, id: u64, name: &str) -> Result<()> {
+    manage_link(db, actor, id).await?;
+    let name = clean_name(name, 60).map_err(|e| e.at("name"))?;
+    let done = sqlx::query("UPDATE campaign_links SET name = ? WHERE id = ?")
+        .bind(name)
+        .bind(id)
+        .execute(db)
+        .await;
+    match done {
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(name_taken()),
+        done => Ok(done.map(|_| ())?),
+    }
+}
+
+fn name_taken() -> Error {
+    Error::Invalid("Einen Link mit diesem Namen gibt es schon.").at("name")
+}
+
+async fn manage_link(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
     let event: u64 = sqlx::query_scalar("SELECT event_id FROM campaign_links WHERE id = ?")
         .bind(id)
         .fetch_optional(db)
         .await?
         .ok_or(Error::NotFound)?;
     managed(db, actor, event).await?;
+    Ok(())
+}
+
+/// Removes a link and its count; the orders themselves stay.
+pub async fn delete_link(db: &MySqlPool, actor: &Actor, id: u64) -> Result<()> {
+    manage_link(db, actor, id).await?;
     sqlx::query("DELETE FROM campaign_links WHERE id = ?")
         .bind(id)
         .execute(db)
