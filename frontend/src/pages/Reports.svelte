@@ -2,6 +2,7 @@
   import { CalendarDays, Check, Copy, Eye, Plus, SlidersHorizontal, Trash2 } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
+  import { Skeleton } from '$lib/components/ui/skeleton';
   import * as Card from '$lib/components/ui/card';
   import { Label } from '$lib/components/ui/label';
   import Switch from '$lib/components/ui/switch/switch.svelte';
@@ -14,20 +15,22 @@
   import { app } from '$lib/app/state.svelte';
   import Unsaved from '$lib/app/Unsaved.svelte';
   import { count } from '$lib/report/days';
-  import { LABELS, type Arrangement } from '$lib/report/layout';
+  import { eventLabel, LABELS, recall, remember, type Arrangement } from '$lib/report/layout';
   import SalesChart from '$lib/report/SalesChart.svelte';
   import Tiles from '$lib/report/Tiles.svelte';
+  import TilesPlaceholder from '$lib/report/TilesPlaceholder.svelte';
 
   // Nothing chosen: the service picks the next event and the latest one before it.
   let eventId = $state<number | null>(null);
   let compare = $state<number | null>(null);
   let loader = $state<{ reload: () => Promise<void> }>();
 
-  const load = () => {
-    const query = new URLSearchParams({ organizer: String(app.organizer!.id) });
+  const load = async () => {
+    const organizer = app.organizer!.id;
+    const query = new URLSearchParams({ organizer: String(organizer) });
     if (eventId !== null) query.set('event', String(eventId));
     if (compare !== null) query.set('compare', String(compare));
-    return api<Report>(`/reports?${query}`);
+    return remember(organizer, await api<Report>(`/reports?${query}`));
   };
   async function choose(event: number | null, other: number | null) {
     eventId = event;
@@ -97,7 +100,27 @@
 </script>
 
 <Page title="Auswertungen" intro="Verkaufsstand und Vergleich mit früheren Veranstaltungen.">
-  <Load {load} rows={4} bind:this={loader}>
+  <Load {load} bind:this={loader}>
+    {#snippet shape()}
+      {@const last = recall(app.organizer!.id, app.may('orders.view'))}
+      {#if last.name !== null}
+        <div class="mb-4 grid gap-3 sm:grid-cols-2" aria-hidden="true">
+          {#each last.picks as shown, i (i)}
+            <div class="flex min-w-0 flex-col gap-1.5">
+              <Label>{i === 0 ? 'Veranstaltung' : 'Vergleichen mit'}</Label>
+              <!-- The list as last time, unseen, so that it is as high as it will be. -->
+              <div class="relative flex" data-skeleton="pick">
+                <select class="{select} invisible" tabindex={-1}><option>{shown}</option></select>
+                <Skeleton class="absolute inset-0" />
+              </div>
+            </div>
+          {/each}
+        </div>
+        <TilesPlaceholder tiles={last.tiles} wide={last.wide} />
+        <div class="mt-1 mb-3 min-h-11"></div>
+        <div data-skeleton="chart"><Skeleton class="h-96 w-full rounded-xl" /></div>
+      {/if}
+    {/snippet}
     {#snippet children(report: Report)}
       {#if !report.event}
         <Card.Root>
@@ -114,15 +137,15 @@
         <div class="mb-4 grid gap-3 sm:grid-cols-2">
           <div class="flex min-w-0 flex-col gap-1.5">
             <Label for="report-event">Veranstaltung</Label>
-            <select id="report-event" class={select} value={event.id} onchange={(e) => choose(Number(e.currentTarget.value), null)}>
-              {#each report.events as e (e.id)}<option value={e.id}>{e.name} · {formatDay(e.starts_at)}{e.past ? ' (vorbei)' : ''}</option>{/each}
+            <select data-pick id="report-event" class={select} value={event.id} onchange={(e) => choose(Number(e.currentTarget.value), null)}>
+              {#each report.events as e (e.id)}<option value={e.id}>{eventLabel(e)}</option>{/each}
             </select>
           </div>
           {#if report.earlier.length}
             <div class="flex min-w-0 flex-col gap-1.5">
               <Label for="report-compare">Vergleichen mit</Label>
-              <select id="report-compare" class={select} value={report.comparison?.id ?? 0} onchange={(e) => choose(event.id, Number(e.currentTarget.value))}>
-                {#each report.earlier as e (e.id)}<option value={e.id}>{e.name} · {formatDay(e.starts_at)}</option>{/each}
+              <select data-pick id="report-compare" class={select} value={report.comparison?.id ?? 0} onchange={(e) => choose(event.id, Number(e.currentTarget.value))}>
+                {#each report.earlier as e (e.id)}<option value={e.id}>{eventLabel(e)}</option>{/each}
                 <option value={0}>ohne Vergleich</option>
               </select>
             </div>
@@ -160,7 +183,7 @@
         {/if}
 
         <div class="flex flex-col gap-4">
-          <Card.Root>
+          <Card.Root data-chart>
             <Card.Content>
               <h2 class="m-0 text-lg font-semibold">Verkauf im Vergleich</h2>
               <p class="m-0 mb-3 text-sm text-muted-foreground">Reservierte und bezahlte Karten, gezählt in Tagen vor der Veranstaltung.</p>

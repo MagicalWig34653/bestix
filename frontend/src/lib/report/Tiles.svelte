@@ -100,7 +100,7 @@
         <dd class="m-0 text-[1.35rem] leading-tight font-bold break-words [font-variant-numeric:proportional-nums] @[32rem]:text-[1.6rem]">
           {t.value}{#if t.unit}<span class="ml-1.5 text-sm font-medium text-muted-foreground">{t.unit}</span>{/if}
         </dd>
-        <dd class="m-0 mt-1 min-h-[2lh] text-sm break-words text-muted-foreground hyphens-auto">{t.hint}</dd>
+        <dd class="m-0 mt-1 min-h-[3lh] text-sm @[44rem]:min-h-[2lh] break-words text-muted-foreground hyphens-auto">{t.hint}</dd>
         {#if draft}
           <dd class="m-0 mt-auto flex flex-wrap gap-1 pt-2">
             <Button variant="secondary" size="icon" class="size-11 cursor-grab touch-none" data-drag aria-label="{LABELS[id]} ziehen" title="Ziehen" tabindex={-1} onpointerdown={(e: PointerEvent) => (e.preventDefault(), (dragging = id), (passed = id))}>

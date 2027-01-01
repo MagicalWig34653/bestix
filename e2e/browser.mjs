@@ -2010,16 +2010,17 @@ async function loadsWithoutJumping(q, name, path, parts) {
   await q.waitForTimeout(400);
   const after = await places(q, parts.map((part) => part[1]));
   await q.unroute(path);
+  const moved = [];
   after.forEach((boxes, i) => {
-    assert.equal(before[i].length, boxes.length, `${name}: ${parts[i][1]} count`);
-    boxes.forEach((box, n) =>
-      box.forEach((value, k) => {
-        // The height of the last part may grow; nothing lies below it on the screen.
-        if (k === 3 && parts[i][2] === 'top') return;
-        assert.ok(Math.abs(value - before[i][n][k]) <= 2, `${name}: ${parts[i][1]} #${n} moved: ${before[i][n]} -> ${box}`);
-      }),
-    );
+    const [, part, only] = parts[i];
+    assert.equal(before[i].length, boxes.length, `${name}: ${part} count`);
+    boxes.forEach((box, n) => {
+      // The height of the last part may differ; nothing lies below it on the screen.
+      const compared = only === 'top' ? 3 : 4;
+      if (box.slice(0, compared).some((value, k) => Math.abs(value - before[i][n][k]) > 2)) moved.push(`${part} #${n}: ${before[i][n]} -> ${box}`);
+    });
   });
+  assert.deepEqual(moved, [], `${name}: moved when the figures arrived`);
 }
 
 // Sales figures: tiles, curve and comparison, the person's own tiles, a campaign link and the weekly report.
@@ -2133,7 +2134,7 @@ async function checkReports() {
       await shot(q, `reports-${suffix}`);
       await loadsWithoutJumping(q, `reports-${suffix}`, '**/api/reports?*', [
         ['[data-skeleton="tile"]', '[data-tile]'],
-        ['[data-skeleton="pick"]', 'main select'],
+        ['[data-skeleton="pick"]', '[data-pick]'],
         ['[data-skeleton="chart"]', '[data-chart]', 'top'],
       ]);
       await q.getByRole('button', { name: 'Kacheln anpassen' }).click();
