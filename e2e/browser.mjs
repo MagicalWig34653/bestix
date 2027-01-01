@@ -2180,7 +2180,7 @@ async function checkReports() {
       if (view.name === 'mobile') await readableLarge(q, `reports-arrange-large-text-${suffix}`);
       await q.getByRole('button', { name: 'Abbrechen', exact: true }).click();
       await q.screenshot({ path: `${SHOTS}/reports-full-${suffix}.png`, fullPage: true, animations: 'disabled' });
-      await q.getByRole('button', { name: 'Link „Newsletter Januar“ löschen' }).click();
+      await q.getByRole('button', { name: 'Link „Newsletter Februar“ löschen' }).click();
       await q.getByRole('dialog').waitFor();
       await q.waitForFunction(() => !document.getAnimations().some((a) => a.effect.target.closest('[data-slot="dialog-content"]')));
       await shot(q, `reports-delete-link-${suffix}`);
