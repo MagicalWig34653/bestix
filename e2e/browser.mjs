@@ -18,6 +18,8 @@ const VIEWS = [
   { name: 'mobile', viewport: { width: 390, height: 844 } },
 ];
 const PHONE = VIEWS[2];
+// The way back to the list of events; the shop uses the short word on a phone.
+const WAY_BACK = /^(Alle Veranstaltungen|Übersicht)$/;
 mkdirSync(SHOTS, { recursive: true });
 
 // German date fields, as people see them.
@@ -670,7 +672,7 @@ for (const view of VIEWS) {
     assert.ok(clear, `${view.name}: publish button hidden behind a floating bar`);
     await shot(p, `event-form-end-${view.name}-${scheme}`);
     // Leaving the filled form asks first.
-    await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+    await p.getByRole('link', { name: WAY_BACK }).click();
     await p.getByRole('button', { name: 'Verwerfen' }).click();
     await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
     for (const [title, file, ready] of [
@@ -844,6 +846,32 @@ async function shopShot(p, name) {
   await shot(p, name);
 }
 
+/** The header is one line and the organizer's name keeps its words whole in it, on the narrowest common phone too. */
+async function headerWhole(page, name) {
+  await page.evaluate(() => document.fonts.ready);
+  const usual = page.viewportSize();
+  const widths = usual.width === PHONE.viewport.width ? [360, usual.width] : [usual.width];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: usual.height });
+    const broken = await page
+      .locator('header')
+      .getByText('Akademie Beispielstadt')
+      .evaluate((element) => {
+        const node = element.firstChild;
+        return [...node.textContent.matchAll(/\S+/g)]
+          .filter((word) => {
+            const range = document.createRange();
+            range.setStart(node, word.index);
+            range.setEnd(node, word.index + word[0].length);
+            return range.getClientRects().length > 1;
+          })
+          .map((word) => word[0]);
+      });
+    assert.deepEqual(broken, [], `${name} at ${width} px: the organizer's name breaks inside a word`);
+    assert.ok((await page.locator('header').boundingBox()).height <= 72, `${name} at ${width} px: the header takes two lines`);
+  }
+}
+
 /** The whole purchase as a buyer does it. `quantity` cheap tickets stay sold out for later runs. */
 async function buy(view, scheme) {
   const p = await open(view, scheme);
@@ -886,7 +914,7 @@ async function buy(view, scheme) {
   assert.equal(await p.locator('[aria-current="step"]').innerText(), 'Karten');
   await shopShot(p, `shop-event-${suffix}`);
   // At the usual text size the header is one line: name and way back side by side.
-  assert.ok((await p.locator('header').boundingBox()).height <= 72, 'shop header takes two lines');
+  await headerWhole(p, `shop-event-${suffix}`);
   if (view.name === 'mobile' && scheme === 'light') {
     // Text twice as large: the organizer keeps its name and the order bar leaves the page readable.
     await largeText(p);
@@ -896,7 +924,7 @@ async function buy(view, scheme) {
     // Header and order bar grow with the text, and what stays on the screen leaves most of it to the page.
     const bar = p.getByRole('button', { name: 'Weiter' }).locator('..');
     for (const [label, text] of [
-      ['header link', p.locator('header').getByRole('link', { name: 'Alle Veranstaltungen' })],
+      ['header link', p.locator('header').getByRole('link', { name: WAY_BACK })],
       ['order bar', bar.getByText('2 × Teilnahmekarte')],
       ['order bar button', p.getByRole('button', { name: 'Weiter' })],
     ])
@@ -1741,20 +1769,20 @@ for (const view of VIEWS) {
   await go(p, PHONE, 'Veranstaltungen');
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByLabel('Name', { exact: true }).fill('Nicht gespeichert');
-  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+  await p.getByRole('link', { name: WAY_BACK }).click();
   const ask = p.getByRole('dialog', { name: 'Eingaben verwerfen?' });
   await ask.waitFor();
   await shot(p, 'event-leave-mobile-light');
   await ask.getByRole('button', { name: 'Abbrechen' }).click();
   await ask.waitFor({ state: 'detached' });
   assert.equal(await p.getByLabel('Name', { exact: true }).inputValue(), 'Nicht gespeichert');
-  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+  await p.getByRole('link', { name: WAY_BACK }).click();
   await ask.getByRole('button', { name: 'Verwerfen' }).click();
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
   // Nothing typed, nothing to ask.
   await p.getByRole('link', { name: 'Neue Veranstaltung' }).click();
   await p.getByRole('heading', { level: 1, name: 'Neue Veranstaltung' }).waitFor();
-  await p.getByRole('link', { name: 'Alle Veranstaltungen' }).click();
+  await p.getByRole('link', { name: WAY_BACK }).click();
   await p.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
   await readableLarge(p, 'events-large-text-mobile-light');
   // The settings ask as well, for the general fields and for those of a shop, and not once they are saved.
@@ -2174,6 +2202,10 @@ for (const view of VIEWS) {
     await lee.goto(`${shop}/`);
     await lee.getByRole('heading', { level: 1, name: 'Veranstaltungen' }).waitFor();
     await visibleWord();
+    // A page below the front also carries the way back, next to the name and the word.
+    await lee.goto(`${shop}/account`);
+    await lee.getByRole('heading', { level: 1, name: 'Anmelden' }).waitFor();
+    await headerWhole(lee, 'account sign in');
   });
   await check('3 account not loading', async () => {
     const whoAmI = (url) => url.pathname === '/api/shop/1/account';
