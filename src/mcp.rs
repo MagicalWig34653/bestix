@@ -173,8 +173,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "report_tiles_save",
         right: Some(EVENTS_VIEW),
-        description: "Choose the own tiles of the overview and the reports.",
-        params: r#"{"tiles":{"type":"array","items":{"type":"string","enum":["sold","remaining","comparison","free","open","paid"]}}}"#,
+        description: "Choose the own tiles of the overview and the reports: tiles in the order shown, wide those that take two places.",
+        params: r#"{"tiles":{"type":"array","items":{"type":"string","enum":["sold","remaining","comparison","free","open","paid"]}},"wide":{"type":"array","items":{"type":"string","enum":["sold","remaining","comparison","free","open","paid"]}}}"#,
         required: &["tiles"],
     },
     Tool {
@@ -592,7 +592,8 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
         }
         "report_tiles_save" => {
             let tiles: Vec<String> = optional(a, "tiles")?.unwrap_or_default();
-            reports::save_tiles(db, actor, &tiles).await?;
+            let wide: Vec<String> = optional(a, "wide")?.unwrap_or_default();
+            reports::save_tiles(db, actor, &tiles, &wide).await?;
             json!({"ok": true})
         }
         "report_weekly_set" => {

@@ -1,19 +1,20 @@
 <script lang="ts">
-  import { CalendarDays, Check, Copy, Plus, SlidersHorizontal, Trash2 } from '@lucide/svelte';
+  import { CalendarDays, Check, Copy, Eye, Plus, SlidersHorizontal, Trash2 } from '@lucide/svelte';
   import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
-  import { Checkbox } from '$lib/components/ui/checkbox';
   import { Label } from '$lib/components/ui/label';
   import Switch from '$lib/components/ui/switch/switch.svelte';
-  import { api, formatDay, formatMoney, type CampaignLink, type Report, type Tile } from '$lib/api';
+  import { api, formatDay, formatMoney, type CampaignLink, type Report } from '$lib/api';
   import Field from '$lib/app/Field.svelte';
   import FormDialog from '$lib/app/FormDialog.svelte';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import Page from '$lib/app/Page.svelte';
   import { app } from '$lib/app/state.svelte';
+  import Unsaved from '$lib/app/Unsaved.svelte';
   import { count } from '$lib/report/days';
+  import { LABELS, type Arrangement } from '$lib/report/layout';
   import SalesChart from '$lib/report/SalesChart.svelte';
   import Tiles from '$lib/report/Tiles.svelte';
 
@@ -35,19 +36,28 @@
     await loader?.reload();
   }
 
-  const LABELS: Record<Tile, string> = {
-    sold: 'Verkaufte Karten',
-    remaining: 'Restzeit',
-    comparison: 'Gegenüber früher',
-    free: 'Freie Plätze',
-    open: 'Noch nicht bezahlt',
-    paid: 'Bezahlte Bestellungen',
-  };
-  let tilesOpen = $state(false);
-  let tiles = $state<Tile[]>([]);
+  // The tiles while they are being arranged; nothing is kept before "Speichern".
+  let draft = $state<Arrangement | null>(null);
+  let kept = '';
+  let tilesError = $state('');
+  let saving = $state(false);
+  function arrange(report: Report) {
+    draft = { tiles: [...report.tiles], wide: [...report.wide] };
+    kept = JSON.stringify(draft);
+    tilesError = '';
+  }
+  const dirty = () => draft !== null && JSON.stringify(draft) !== kept;
   async function saveTiles() {
-    await api('/reports/tiles', 'PUT', { tiles });
-    await loader?.reload();
+    saving = true;
+    tilesError = '';
+    try {
+      await api('/reports/tiles', 'PUT', draft);
+      await loader?.reload();
+      draft = null;
+    } catch (e) {
+      tilesError = (e as Error).message;
+    }
+    saving = false;
   }
 
   let linkOpen = $state(false);
@@ -119,12 +129,35 @@
           {/if}
         </div>
 
-        <Tiles {report} />
-        <div class="mt-1 mb-3 flex justify-end">
-          <Button variant="ghost" class="min-h-11" onclick={() => ((tiles = [...report.tiles]), (tilesOpen = true))}>
-            <SlidersHorizontal size={18} aria-hidden="true" />Kacheln anpassen
-          </Button>
-        </div>
+        {#if draft}
+          {@const hidden = report.available.filter((t) => !draft!.tiles.includes(t))}
+          <div class="mb-3 flex flex-col gap-2">
+            <p class="m-0 text-sm text-muted-foreground">Am Griff ziehen oder mit den Pfeilen verschieben. Gilt nur für Sie, auch in der Übersicht.</p>
+            <div class="flex flex-wrap gap-2">
+              <Button class="min-h-11" disabled={saving} onclick={saveTiles}>Speichern</Button>
+              <Button variant="outline" class="min-h-11" disabled={saving} onclick={() => (draft = null)}>Abbrechen</Button>
+            </div>
+            {#if tilesError}<Notice kind="error"><p class="m-0 text-sm">{tilesError}</p></Notice>{/if}
+          </div>
+          <Tiles {report} {draft} onchange={(next) => (draft = next)} />
+          {#if hidden.length}
+            <div class="mt-3 flex flex-wrap gap-2">
+              {#each hidden as tile (tile)}
+                <Button variant="outline" class="min-h-11" onclick={() => (draft = { tiles: [...draft!.tiles, tile], wide: draft!.wide })}>
+                  <Eye size={18} aria-hidden="true" />{LABELS[tile]} einblenden
+                </Button>
+              {/each}
+            </div>
+          {/if}
+          <div class="mb-4"></div>
+        {:else}
+          <Tiles {report} />
+          <div class="mt-1 mb-3 flex justify-end">
+            <Button variant="ghost" class="min-h-11" onclick={() => arrange(report)}>
+              <SlidersHorizontal size={18} aria-hidden="true" />Kacheln anpassen
+            </Button>
+          </div>
+        {/if}
 
         <div class="flex flex-col gap-4">
           <Card.Root>
@@ -183,8 +216,8 @@
                       </div>
                       <p id="link-{link.id}" class="m-0 text-sm break-all text-muted-foreground">{link.url}</p>
                       <div class="mt-2 flex flex-wrap gap-2">
-                        <Button variant="outline" class="min-h-11" aria-label="Link „{link.name}“ kopieren" onclick={(e: MouseEvent) => copy(link, (e.currentTarget as HTMLElement).closest('li')!.querySelector(`#link-${link.id}`)!)}>
-                          {#if copied === link.id}<Check size={18} aria-hidden="true" />Kopiert{:else}<Copy size={18} aria-hidden="true" />Link kopieren{/if}
+                        <Button variant="outline" class="min-h-11" onclick={(e: MouseEvent) => copy(link, (e.currentTarget as HTMLElement).closest('li')!.querySelector(`#link-${link.id}`)!)}>
+                          {#if copied === link.id}<Check size={18} aria-hidden="true" />Kopiert{:else}<Copy size={18} aria-hidden="true" />Link kopieren{/if}<span class="sr-only">: {link.name}</span>
                         </Button>
                         {#if report.manage}
                           <Button variant="ghost" class="min-h-11 text-destructive" aria-label="Link „{link.name}“ löschen" onclick={() => ((removing = link), (removeOpen = true))}>
@@ -223,17 +256,6 @@
           </Card.Root>
         </div>
 
-        <FormDialog bind:open={tilesOpen} title="Kacheln anpassen" description="Gilt nur für Sie, in der Übersicht und in den Auswertungen." action="Speichern" onsubmit={saveTiles}>
-          <fieldset class="m-0 border-0 p-0">
-            <legend class="sr-only">Kacheln</legend>
-            {#each report.available as tile (tile)}
-              <div class="flex min-h-11 items-center gap-3">
-                <Checkbox id="tile-{tile}" checked={tiles.includes(tile)} onCheckedChange={(on) => (tiles = on ? [...tiles, tile] : tiles.filter((t) => t !== tile))} />
-                <Label for="tile-{tile}">{LABELS[tile]}</Label>
-              </div>
-            {/each}
-          </fieldset>
-        </FormDialog>
         <FormDialog bind:open={linkOpen} title="Neuer Link" description="Für {event.name}." action="Link erstellen" onsubmit={() => createLink(event.id)}>
           <Field id="link-name" label="Wofür?" help="Zum Beispiel Newsletter März. Käufer sehen den Namen nicht." autocomplete="off" bind:value={linkName} />
         </FormDialog>
@@ -249,3 +271,4 @@
     {/snippet}
   </Load>
 </Page>
+<Unsaved {dirty} />

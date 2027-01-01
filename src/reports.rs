@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{MySqlPool, Row};
 
-/// The tiles in their order; the last two show money and need the right to see orders.
+/// The tiles in their usual order; the last two show money and need the right to see orders.
 pub const TILES: [&str; 6] = ["sold", "remaining", "comparison", "free", "open", "paid"];
 const MONEY_TILES: [&str; 2] = ["open", "paid"];
 /// The sales curve starts at most this many days before the event; earlier orders count at its start.
@@ -234,30 +234,32 @@ async fn published(db: &MySqlPool, actor: &Actor, organizer: u64) -> Result<Vec<
     Ok(events)
 }
 
+/// The person's tiles in their own order, and those of them that take two places.
 async fn chosen_tiles(
     db: &MySqlPool,
     user: u64,
     available: &[&'static str],
-) -> Result<Vec<&'static str>> {
-    let stored: Option<String> =
-        sqlx::query_scalar("SELECT tiles FROM user_tiles WHERE user_id = ?")
+) -> Result<(Vec<&'static str>, Vec<&'static str>)> {
+    let stored: Option<(String, String)> =
+        sqlx::query_as("SELECT tiles, wide FROM user_tiles WHERE user_id = ?")
             .bind(user)
             .fetch_optional(db)
             .await?;
-    let chosen: Vec<&'static str> = match &stored {
-        Some(stored) => available
-            .iter()
-            .copied()
-            .filter(|t| stored.split(',').any(|s| s == *t))
-            .collect(),
-        None => Vec::new(),
-    };
+    let (tiles, wide) = stored.unwrap_or_default();
+    let mut chosen: Vec<&'static str> = tiles
+        .split(',')
+        .filter_map(|s| available.iter().copied().find(|t| *t == s))
+        .collect();
     // Nothing of the choice is left, for example after a right was taken away: show everything.
-    Ok(if chosen.is_empty() {
-        available.to_vec()
-    } else {
-        chosen
-    })
+    if chosen.is_empty() {
+        chosen = available.to_vec();
+    }
+    let wide = chosen
+        .iter()
+        .copied()
+        .filter(|t| wide.split(',').any(|s| s == *t))
+        .collect();
+    Ok((chosen, wide))
 }
 
 async fn links(
@@ -342,6 +344,7 @@ pub async fn read(
     .bind(organizer)
     .fetch_optional(db)
     .await?;
+    let (tiles, wide) = chosen_tiles(db, actor.user_id, &available).await?;
     let mut report = json!({
         "events": published
             .iter()
@@ -350,7 +353,8 @@ pub async fn read(
         "event": null,
         "comparison": null,
         "earlier": [],
-        "tiles": chosen_tiles(db, actor.user_id, &available).await?,
+        "tiles": tiles,
+        "wide": wide,
         "available": available,
         "links": [],
         "manage": false,
@@ -396,25 +400,37 @@ pub async fn read(
     Ok(report)
 }
 
-/// Keeps which tiles this person sees; the order is always the same.
-pub async fn save_tiles(db: &MySqlPool, actor: &Actor, tiles: &[String]) -> Result<()> {
+/// Keeps which tiles this person sees, in which order, and which of them take two places.
+pub async fn save_tiles(
+    db: &MySqlPool,
+    actor: &Actor,
+    tiles: &[String],
+    wide: &[String],
+) -> Result<()> {
     if !actor.has_anywhere(EVENTS_VIEW) {
         return Err(Error::Forbidden("Dafür fehlt Ihnen das Recht."));
     }
     if tiles.is_empty() {
         return Err(Error::Invalid("Bitte wählen Sie mindestens eine Kachel."));
     }
-    if tiles.iter().any(|t| !TILES.contains(&t.as_str())) {
+    if tiles
+        .iter()
+        .chain(wide)
+        .any(|t| !TILES.contains(&t.as_str()))
+    {
         return Err(Error::Invalid("Diese Kachel gibt es nicht."));
     }
-    let kept: Vec<&str> = TILES
-        .iter()
-        .copied()
-        .filter(|t| tiles.iter().any(|s| s == t))
-        .collect();
-    sqlx::query("REPLACE INTO user_tiles (user_id, tiles) VALUES (?, ?)")
+    let mut kept: Vec<&str> = Vec::new();
+    for tile in tiles {
+        if !kept.contains(&tile.as_str()) {
+            kept.push(tile);
+        }
+    }
+    let wide: Vec<&str> = kept.iter().copied().filter(|t| wide.iter().any(|w| w == t)).collect();
+    sqlx::query("REPLACE INTO user_tiles (user_id, tiles, wide) VALUES (?, ?, ?)")
         .bind(actor.user_id)
         .bind(kept.join(","))
+        .bind(wide.join(","))
         .execute(db)
         .await?;
     Ok(())

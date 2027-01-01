@@ -304,6 +304,8 @@ export interface Report {
   comparison: (Earlier & { series: Point[] }) | null;
   earlier: Earlier[];
   tiles: Tile[];
+  /** The shown tiles that take two places. */
+  wide: Tile[];
   available: Tile[];
   links: CampaignLink[];
   manage: boolean;

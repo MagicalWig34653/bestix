@@ -793,10 +793,12 @@ async fn report(State(app): Shared, s: Signed, Query(q): Query<ReportQuery>) -> 
 #[derive(Deserialize)]
 struct TilesBody {
     tiles: Vec<String>,
+    #[serde(default)]
+    wide: Vec<String>,
 }
 
 async fn tiles_save(State(app): Shared, s: Signed, Json(b): Json<TilesBody>) -> Answer {
-    reports::save_tiles(&app.db, &s.actor, &b.tiles).await?;
+    reports::save_tiles(&app.db, &s.actor, &b.tiles, &b.wide).await?;
     ok()
 }
 
