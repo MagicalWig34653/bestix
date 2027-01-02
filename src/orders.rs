@@ -7,9 +7,9 @@ use crate::auth;
 use crate::crypto::DataKey;
 use crate::error::{Error, Result};
 use crate::events::{early_open, venue_now};
-use crate::shop::price_due;
 use crate::invoices::{self, Details, Line, Seller};
 use crate::mails;
+use crate::shop::price_due;
 use serde::Serialize;
 use sqlx::pool::PoolConnection;
 use sqlx::{Connection, MySql, MySqlConnection, MySqlPool, Row};
@@ -181,7 +181,9 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     let mut places: BTreeMap<u64, u64> = BTreeMap::new();
     for (&ticket, &quantity) in &wanted {
         let row = sqlx::query(concat!(
-            "SELECT t.quota_id, t.name, ", price_due!(), ", t.tax_rate_bp FROM ticket_types t \
+            "SELECT t.quota_id, t.name, ",
+            price_due!(),
+            ", t.tax_rate_bp FROM ticket_types t \
              LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
              AND p.group_id = (SELECT group_id FROM customers WHERE id = ? AND organizer_id = ?) \
              WHERE t.id = ? AND t.event_id = ?",

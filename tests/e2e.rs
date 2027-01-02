@@ -5631,10 +5631,20 @@ async fn a_secret_event_is_only_reached_through_its_link() {
 
     // A campaign link of a secret event leads in as well.
     let made = a
-        .call(Method::POST, &format!("{path}/links"), json!({"name": "Brief"}))
+        .call(
+            Method::POST,
+            &format!("{path}/links"),
+            json!({"name": "Brief"}),
+        )
         .await
         .1;
-    assert!(made["url"].as_str().unwrap().contains(&format!("?code={code}&k=")), "{made}");
+    assert!(
+        made["url"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("?code={code}&k=")),
+        "{made}"
+    );
 
     // The assistant creates one too and reads the link.
     let token = assistant_token(&a).await;
@@ -5642,7 +5652,10 @@ async fn a_secret_event_is_only_reached_through_its_link() {
     assert!(ok, "{out}");
     let other = serde_json::from_str::<Value>(&out).unwrap()["id"].clone();
     let (ok, out) = s.tool(&token, "event_read", json!({"id": other})).await;
-    assert!(ok && out.contains("?code=") && !out.contains(&code), "{out}");
+    assert!(
+        ok && out.contains("?code=") && !out.contains(&code),
+        "{out}"
+    );
 }
 
 #[tokio::test]
@@ -5673,7 +5686,10 @@ async fn an_early_price_applies_until_its_last_day() {
     let path = format!("/api/events/{id}");
     let read = a.get(&path).await.1;
     assert_eq!(read["ticket_types"][0]["early_price_cents"], 9900, "{read}");
-    assert_eq!(read["ticket_types"][0]["early_until"], "2099-06-30", "{read}");
+    assert_eq!(
+        read["ticket_types"][0]["early_until"], "2099-06-30",
+        "{read}"
+    );
     let publish = format!("{path}/publish");
     assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 200);
 
@@ -5699,7 +5715,11 @@ async fn an_early_price_applies_until_its_last_day() {
         .unwrap();
     let shown = shop_get(&s, &format!("/api/shop/events/{id}")).await.1;
     assert_eq!(shown["ticket_types"][0]["price_cents"], 12900, "{shown}");
-    assert_eq!(shown["ticket_types"][0]["early_until"], Value::Null, "{shown}");
+    assert_eq!(
+        shown["ticket_types"][0]["early_until"],
+        Value::Null,
+        "{shown}"
+    );
     let (_, v) = order(&s, buyer(id, ticket, 1)).await;
     let token = v["token"].as_str().unwrap();
     let paid = shop_get(&s, &format!("/api/shop/orders/{token}")).await.1;

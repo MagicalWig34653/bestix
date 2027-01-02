@@ -2,11 +2,11 @@
 //! page, and the organizer's shop settings (own domain, legal links, what an invoice has to state).
 
 use crate::accounts::{Actor, SETTINGS_MANAGE};
-use crate::events::early_open;
 use crate::auth::{self, brake};
 use crate::crypto::DataKey;
 use crate::customers;
 use crate::error::{Error, Result};
+use crate::events::early_open;
 use crate::events::venue_now;
 use crate::invoices::{self, Invoice};
 use crate::orders::{self, NewOrder};
@@ -603,7 +603,12 @@ pub async fn front(db: &MySqlPool, id: u64, customer: Option<u64>) -> Result<Val
 }
 
 /// The organizer of an event on sale, to know whose account applies.
-pub async fn organizer_of(db: &MySqlPool, event: u64, only: Option<u64>, code: &str) -> Result<u64> {
+pub async fn organizer_of(
+    db: &MySqlPool,
+    event: u64,
+    only: Option<u64>,
+    code: &str,
+) -> Result<u64> {
     Ok(on_sale(db, event, only, code).await?.organizer)
 }
 
@@ -769,10 +774,14 @@ pub async fn order(
     account: Option<&customers::Session>,
     mut p: Purchase,
 ) -> Result<String> {
-    on_sale(db, p.event_id, only, &p.code).await.map_err(|e| match e {
-        Error::NotFound => Error::Invalid("Für diese Veranstaltung gibt es gerade keine Karten."),
-        e => e,
-    })?;
+    on_sale(db, p.event_id, only, &p.code)
+        .await
+        .map_err(|e| match e {
+            Error::NotFound => {
+                Error::Invalid("Für diese Veranstaltung gibt es gerade keine Karten.")
+            }
+            e => e,
+        })?;
     // The account decides the address the order goes to, and a company its billing address.
     let company_id = match account {
         Some(account) => {

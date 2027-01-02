@@ -262,12 +262,7 @@ async fn chosen_tiles(
     Ok((chosen, wide))
 }
 
-async fn links(
-    db: &MySqlPool,
-    public_url: &str,
-    event: u64,
-    money: bool,
-) -> Result<Vec<Value>> {
+async fn links(db: &MySqlPool, public_url: &str, event: u64, money: bool) -> Result<Vec<Value>> {
     let rows = sqlx::query(
         "SELECT l.id, l.name, l.code, \
          (SELECT COUNT(*) FROM orders o WHERE o.campaign_id = l.id AND o.status IN ('reserved', 'paid')), \
@@ -388,8 +383,7 @@ pub async fn read(
         report["comparison"] = comparison;
     }
     report["earlier"] = json!(f.earlier);
-    report["links"] =
-        json!(links(db, &config.public_url, selected.id, sees_money).await?);
+    report["links"] = json!(links(db, &config.public_url, selected.id, sees_money).await?);
     report["manage"] = json!(actor.may(organizer, Some(selected.id), EVENTS_MANAGE));
     Ok(report)
 }
