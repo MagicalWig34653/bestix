@@ -877,15 +877,6 @@ pub(crate) fn payment(invoice: &Invoice, total: u64) -> Value {
     })
 }
 
-fn invoice_file_name(invoice: &Invoice) -> String {
-    let number: String = invoice
-        .number
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    format!("Rechnung-{number}.pdf")
-}
-
 /// The buyer's order page: what was ordered and how to pay.
 pub async fn confirmation(db: &MySqlPool, key: &DataKey, token: &str) -> Result<Value> {
     let found = by_token(db, token).await?;
@@ -960,7 +951,7 @@ pub(crate) async fn invoice_file(
 ) -> Result<(String, Vec<u8>)> {
     let (design, font) = crate::documents::of_invoice(db, organizer, invoice).await?;
     let pdf = crate::einvoice::pdf_in(invoice, &design, font.as_deref())?;
-    Ok((invoice_file_name(invoice), pdf))
+    Ok((invoices::file_name(&invoice.number), pdf))
 }
 
 #[cfg(test)]

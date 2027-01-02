@@ -540,3 +540,10 @@ ausgestellt wurde (`shop::invoice_file` für beide Wege). Die Karten als PDF im 
 ## 2027-01-01 · Shop-Kopf am Handy: „Übersicht“
 Auf schmalen Bildschirmen heißt der Rückweg im Shop-Kopf „Übersicht“ statt „Alle Veranstaltungen“. Grund: Neben dem
 langen Wortlaut und „Anmelden“ brach der Name des Veranstalters mitten im Wort um.
+
+## 2027-01-02 · Unterbau Bestellung und Rechnung: Rechnungsdatum in Ortszeit, eine Rechnungs-PDF
+Rechnungsjahr (Nummernkreis) und Rechnungsdatum gelten nach deutscher Zeit; gespeichert bleibt UTC. Grund: Zwischen
+0 und 1 Uhr (im Sommer 2 Uhr) trug die Rechnung das Datum des Vortags, an Neujahr auch die Nummer des alten Jahres.
+Mail-Anhang, Bestell-Link, Konto und Verwaltung geben dieselbe PDF aus (`shop::invoice_file`), in der Gestaltung vom
+Ausstellen. Grund: Mail und Verwaltung lieferten eine schlichte Fassung ohne GiroCode. Der Unterbau selbst
+(Kontingent, Reservierung, Nummern, Storno, E-Rechnung) war schon vorhanden und wurde nicht neu gebaut.

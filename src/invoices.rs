@@ -347,8 +347,8 @@ pub async fn download(
     actor: &Actor,
     id: u64,
 ) -> Result<(String, Vec<u8>)> {
-    let (order, number): (u64, String) =
-        sqlx::query_as("SELECT order_id, number FROM invoices WHERE id = ?")
+    let (organizer, order, number): (u64, u64, String) =
+        sqlx::query_as("SELECT organizer_id, order_id, number FROM invoices WHERE id = ?")
             .bind(id)
             .fetch_optional(db)
             .await?
@@ -358,7 +358,7 @@ pub async fn download(
         .into_iter()
         .find(|i| i.number == number)
         .ok_or(Error::NotFound)?;
-    Ok((file_name(&number), crate::einvoice::pdf(&invoice)?))
+    crate::shop::invoice_file(db, organizer, &invoice).await
 }
 
 pub fn file_name(number: &str) -> String {
