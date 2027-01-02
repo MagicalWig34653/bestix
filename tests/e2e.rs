@@ -2584,6 +2584,27 @@ async fn mail_link_and_administration_hand_out_the_same_invoice() {
 }
 
 #[tokio::test]
+async fn the_mail_names_the_payment_deadline_as_a_day_in_germany() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let (event, ticket) = on_sale(&a, "Fachtag", 12900, 10, 5).await;
+    // A reservation that ends at 00:30 German time; the service must be done with the date before it mails.
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TRIGGER late_deadline BEFORE INSERT ON orders FOR EACH ROW \
+         SET NEW.reserved_until = '2099-01-16 23:30:00'",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let (status, placed) = order(&s, buyer(event, ticket, 1)).await;
+    assert_eq!(status, 201, "{placed}");
+    let mail = server.mail(1).await;
+    assert!(mail.text.contains("17.01.2099"), "{}", mail.text);
+}
+
+#[tokio::test]
 async fn wording_is_checked_and_previewed_in_web_and_assistant() {
     let s = start().await;
     let a = s.admin().await;
