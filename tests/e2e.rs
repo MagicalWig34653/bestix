@@ -5795,3 +5795,127 @@ async fn an_early_price_applies_until_its_last_day() {
     let paid = shop_get(&s, &format!("/api/shop/orders/{token}")).await.1;
     assert_eq!(paid["total_cents"], 12900, "{paid}");
 }
+
+#[tokio::test]
+async fn an_add_on_comes_only_with_a_normal_ticket() {
+    let s = start().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let mut event = fachtag(1);
+    event["ticket_types"] = json!([
+        {"name": "Vortrag Prophylaxe", "price_cents": 2000, "capacity": 50, "add_on": true},
+    ]);
+    // Nothing to add to.
+    let (status, v) = a.call(Method::POST, "/api/events", event.clone()).await;
+    assert_eq!(status, 400, "{v}");
+    event["ticket_types"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!({"name": "Teilnahmekarte", "price_cents": 10000, "capacity": 100}));
+    let id = a.call(Method::POST, "/api/events", event.clone()).await.1["id"]
+        .as_u64()
+        .unwrap();
+    let path = format!("/api/events/{id}");
+    let read = a.get(&path).await.1;
+    assert_eq!(read["ticket_types"][1]["add_on"], true, "{read}");
+    assert_eq!(read["ticket_types"][0]["add_on"], false, "{read}");
+    let publish = format!("{path}/publish");
+    assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 200);
+    // Places for the add-on are no places of the event.
+    let list = a.get("/api/events?organizer=1").await.1;
+    assert_eq!(list[0]["capacity"], 100, "{list}");
+
+    let shown = shop_get(&s, &format!("/api/shop/events/{id}")).await.1;
+    assert_eq!(shown["ticket_types"][1]["add_on"], true, "{shown}");
+    let normal = shown["ticket_types"][0]["id"].as_u64().unwrap();
+    let extra = shown["ticket_types"][1]["id"].as_u64().unwrap();
+    let front = shop_get(&s, "/api/shop?organizer=1").await.1;
+    assert_eq!(front["events"][0]["from_cents"], 10000, "{front}");
+
+    let items = |normals: u32, extras: u32| {
+        let mut body = buyer(id, normal, normals);
+        body["items"] = json!([]);
+        for (ticket, quantity) in [(normal, normals), (extra, extras)] {
+            if quantity > 0 {
+                body["items"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"ticket_type_id": ticket, "quantity": quantity}));
+            }
+        }
+        body
+    };
+    // Alone, or more often than there are normal tickets: refused.
+    for body in [items(0, 1), items(1, 2)] {
+        let (status, v) = order(&s, body).await;
+        assert_eq!(status, 400, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("Vortrag Prophylaxe"), "{v}");
+    }
+    let (status, v) = order(&s, items(2, 1)).await;
+    assert_eq!(status, 201, "{v}");
+    let first = v["token"].as_str().unwrap().to_string();
+    // The list counts the event's tickets, not the add-ons.
+    let list = a.get("/api/events?organizer=1").await.1;
+    assert_eq!(list[0]["sold"], 2, "{list}");
+
+    // Bought earlier: the link of that order counts, but only once per ticket.
+    let later = |link: &str| {
+        let mut body = items(0, 1);
+        body["earlier_order"] = json!(link);
+        body
+    };
+    assert_eq!(order(&s, later("nonsense")).await.0, 400);
+    let (status, v) = order(&s, later(&format!("{}/#/shop/1/order/{first}", s.base))).await;
+    assert_eq!(status, 201, "{v}");
+    let (status, v) = order(&s, later(&first)).await;
+    assert_eq!(status, 400, "{v}");
+
+    // An order that has expired proves nothing.
+    let (_, v) = order(&s, items(1, 0)).await;
+    let second = v["token"].as_str().unwrap().to_string();
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query("UPDATE orders SET status = 'expired' ORDER BY id DESC LIMIT 1")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(order(&s, later(&second)).await.0, 400);
+
+    // The assistant sets the same.
+    let token = assistant_token(&a).await;
+    let (ok, out) = s.tool(&token, "event_save", event).await;
+    assert!(ok, "{out}");
+    let other = serde_json::from_str::<Value>(&out).unwrap()["id"].clone();
+    let (ok, out) = s.tool(&token, "event_read", json!({"id": other})).await;
+    assert!(ok && out.contains("\"add_on\":true"), "{out}");
+}
+
+#[tokio::test]
+async fn a_signed_in_buyer_buys_an_add_on_for_an_earlier_ticket() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let mut event = fachtag(1);
+    event["ticket_types"] = json!([
+        {"name": "Teilnahmekarte", "price_cents": 10000},
+        {"name": "Vortrag Prophylaxe", "price_cents": 2000, "add_on": true},
+    ]);
+    let id = a.call(Method::POST, "/api/events", event).await.1["id"]
+        .as_u64()
+        .unwrap();
+    let publish = format!("/api/events/{id}/publish");
+    assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 200);
+    let shown = shop_get(&s, &format!("/api/shop/events/{id}")).await.1;
+    let normal = shown["ticket_types"][0]["id"].as_u64().unwrap();
+    let extra = shown["ticket_types"][1]["id"].as_u64().unwrap();
+    // The normal ticket was bought as a guest with this address.
+    let (status, v) = order(&s, buyer(id, normal, 1)).await;
+    assert_eq!(status, 201, "{v}");
+
+    let robin = signed_in_buyer(&s, &server, 1, "robin@example.test").await;
+    let mut body = buyer(id, extra, 1);
+    body["signed_in"] = json!(true);
+    let (status, v) = robin.order(body.clone()).await;
+    assert_eq!(status, 201, "{v}");
+    let (status, v) = robin.order(body).await;
+    assert_eq!(status, 400, "{v}");
+}
