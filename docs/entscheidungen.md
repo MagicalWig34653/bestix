@@ -555,3 +555,10 @@ wiederholen oder neu bei 1 beginnen. Ausnahme von „Oberfläche und MCP“ wie 
 (2026-12-22), weil der Auftrag ohne Oberfläche ist; ein Feld in den Einstellungen und das MCP-Werkzeug gehören
 zusammen in eine Folgekarte. Das Zahlungsziel auf Rechnung und Mail ist der Tag nach deutscher Zeit wie auf der
 Bestellseite.
+
+## 2027-01-02 · CI prüft denselben Stand nur einmal
+Ein Push auf `main` sucht zuerst den grünen PR-Lauf mit genau denselben Dateien (`scripts/green_tree.py`). Gibt es ihn,
+starten `test`, `e2e`, `operator` und `swarm` nicht; `gitleaks` läuft immer. Ist etwas unklar (Branch enthielt `main`
+nicht, ein Job fehlte oder war rot, Lauf älter als 24 Stunden, neue Paketversionen, GitHub antwortet nicht), läuft alles.
+Ein begonnener Lauf auf `main` wird nicht mehr abgebrochen, nur der neueste Stand wartet. Grund: Runner sind knapp, alle
+neun Läufe auf `main` seit dem 28.12. wiederholten nur den PR-Lauf. Kein Test entfällt.

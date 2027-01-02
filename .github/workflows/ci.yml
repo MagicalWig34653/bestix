@@ -11,11 +11,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # On main one run at a time and only the newest commit waits; a run that started finishes, or a busy day has no result.
+  group: ci-${{ github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Looks for the green pull request run of exactly these files; then main does not repeat it.
+  # needs/if of the test jobs: !cancelled(), because a skipped (pull request) or failed search must not skip the tests with it.
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: find
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/green_tree.py --unless-changed Cargo.lock frontend/package-lock.json
+
   test:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -29,12 +47,15 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-audit
+      - run: python3 -B scripts/test_green_tree.py
       - run: make test
       # RUSTSEC-2026-0459 (libsqlite3-sys) is only listed in the lock file; the SQLite driver is not compiled.
       - run: cargo audit --ignore RUSTSEC-2026-0459
       - run: shellcheck -x -P SCRIPTDIR deploy/compose/*.sh deploy/swarm/*.sh deploy/branch/export.sh scripts/*.sh
 
   e2e:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -63,6 +84,8 @@ jobs:
 
   # setup.sh, update.sh, rollback, settings.sh and the proxy example against the published images.
   operator:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -70,6 +93,8 @@ jobs:
 
   # setup.sh, update.sh, password rotation and backup of the Swarm deployment with an external MariaDB.
   swarm:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
