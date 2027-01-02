@@ -168,7 +168,7 @@ async fn three_replicas_never_sell_more_than_the_quota_and_numbers_stay_gapless(
     }
     assert_eq!(used(&s.db).await, 10);
     // Refused orders left neither an order nor a hole in the invoice numbers.
-    let year: i32 = sqlx::query_scalar("SELECT YEAR(UTC_TIMESTAMP())")
+    let year: i32 = sqlx::query_scalar("SELECT YEAR(UTC_TIMESTAMP() + INTERVAL 1 HOUR)")
         .fetch_one(&s.db)
         .await
         .unwrap();
@@ -616,5 +616,39 @@ async fn reminder_and_day_before_are_queued_once_and_only_when_due() {
         let got = queued(&s.db).await;
         let got: Vec<(&str, u64)> = got.iter().map(|(k, o)| (k.as_str(), *o)).collect();
         assert_eq!(got, want, "{now}");
+    }
+}
+
+#[tokio::test]
+async fn invoice_year_and_date_follow_the_clocks_in_germany_not_utc() {
+    let s = shop(None).await;
+    let k = key();
+    // (UTC, date in Germany, number): New Year in winter time, a midnight in summer time.
+    for (utc, date, number) in [
+        ("2027-12-31 22:30:00", "20271231", "RE-2027-0001"),
+        ("2027-12-31 23:30:00", "20280101", "RE-2028-0001"),
+        ("2028-06-30 22:30:00", "20280701", "RE-2028-0002"),
+    ] {
+        let db = pool_at(&s.url, utc).await;
+        let placed = orders::place(&db, &k, order(&s, 1, "a@example.test"))
+            .await
+            .unwrap();
+        let invoice = invoices::of_order(&db, &k, &s.owner, placed.id)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(invoice.number, number, "{utc}");
+        let xml = einvoice::xml(&invoice, Profile::Zugferd).unwrap();
+        let issued = format!(
+            "<ram:IssueDateTime><udt:DateTimeString format=\"102\">{date}</udt:DateTimeString>"
+        );
+        assert!(xml.contains(&issued), "{utc}: {xml}");
+        let csv = invoices::export_csv(&db, &k, &s.owner, 1).await.unwrap();
+        let german = format!("{}.{}.{}", &date[6..], &date[4..6], &date[..4]);
+        assert!(
+            csv.lines()
+                .any(|l| l.contains(number) && l.contains(&german)),
+            "{utc}: {csv}"
+        );
     }
 }

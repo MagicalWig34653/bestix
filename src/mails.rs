@@ -5,7 +5,6 @@
 use crate::accounts::{Actor, EVENTS_MANAGE, EVENTS_VIEW};
 use crate::config::Config;
 use crate::crypto::DataKey;
-use crate::einvoice;
 use crate::error::{Error, Result};
 use crate::events::venue_now;
 use crate::invoices::{self, Invoice};
@@ -643,14 +642,9 @@ async fn compose(
     let content = MultiPart::alternative_plain_html(text, html);
     let content = match attached {
         Some(invoice) => {
-            let number: String = invoice
-                .number
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                .collect();
+            let (name, file) = shop::invoice_file(db, organizer, invoice).await?;
             let pdf = ContentType::parse("application/pdf").map_err(|_| unusable())?;
-            let file: SinglePart = Attachment::new(format!("Rechnung-{number}.pdf"))
-                .body(einvoice::pdf(invoice)?, pdf);
+            let file: SinglePart = Attachment::new(name).body(file, pdf);
             MultiPart::mixed().multipart(content).singlepart(file)
         }
         None => content,

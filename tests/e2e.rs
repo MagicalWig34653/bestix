@@ -2368,6 +2368,8 @@ struct Mail {
     text: String,
     html: String,
     attachments: Vec<String>,
+    /// Content of the attachments, in the same order.
+    files: Vec<Vec<u8>>,
 }
 
 async fn mail_server() -> MailServer {
@@ -2429,6 +2431,7 @@ fn read_mail(raw: &[u8]) -> Mail {
         text: String::new(),
         html: String::new(),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     fn walk(part: &ParsedMail, mail: &mut Mail) {
         let file = part
@@ -2437,7 +2440,10 @@ fn read_mail(raw: &[u8]) -> Mail {
             .get("filename")
             .cloned();
         match (file, part.ctype.mimetype.as_str()) {
-            (Some(file), _) => mail.attachments.push(file),
+            (Some(file), _) => {
+                mail.attachments.push(file);
+                mail.files.push(part.get_body_raw().unwrap());
+            }
             (None, "text/plain") => mail.text = part.get_body().unwrap().replace("\r\n", "\n"),
             (None, "text/html") => mail.html = part.get_body().unwrap(),
             _ => part.subparts.iter().for_each(|p| walk(p, mail)),
@@ -2544,6 +2550,37 @@ async fn a_buyer_gets_the_order_with_invoice_and_link_in_the_organizers_wording(
     assert_eq!(status, 200);
     let (_, mails) = a.get("/api/organizers/1/mails").await;
     assert_eq!(mails["templates"][0]["changed"], false);
+}
+
+#[tokio::test]
+async fn mail_link_and_administration_hand_out_the_same_invoice() {
+    let (s, server) = start_with_mail().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let (event, ticket) = on_sale(&a, "Fachtag", 12900, 10, 5).await;
+    let (status, placed) = order(&s, buyer(event, ticket, 1)).await;
+    assert_eq!(status, 201, "{placed}");
+    let mail = server.mail(1).await;
+    let pdf = async |url: String| {
+        let r = Client::new()
+            .get(url)
+            .header("cookie", &a.cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        r.bytes().await.unwrap().to_vec()
+    };
+    let token = placed["token"].as_str().unwrap();
+    let link = pdf(format!("{}/api/shop/orders/{token}/invoice", s.base)).await;
+    let (_, list) = a.get("/api/invoices?organizer=1").await;
+    let administration = pdf(format!("{}/api/invoices/{}/pdf", s.base, list[0]["id"])).await;
+    // The standard design of a new invoice carries the payment code, so a difference would lose it.
+    assert!(mail.files[0] == link, "the mail attaches another invoice");
+    assert!(
+        administration == link,
+        "the administration downloads another invoice"
+    );
 }
 
 #[tokio::test]

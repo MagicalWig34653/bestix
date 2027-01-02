@@ -5,6 +5,7 @@ use crate::accounts::{Actor, ORDERS_VIEW, PAYMENTS_MANAGE};
 use crate::crypto::DataKey;
 use crate::documents;
 use crate::error::{Error, Result};
+use crate::events::{venue_now, venue_time};
 use crate::orders;
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, MySqlPool, Row};
@@ -70,6 +71,8 @@ pub struct Invoice {
     /// Number of the invoice a cancellation takes back.
     pub cancels: Option<String>,
     pub issued_at: String,
+    /// The invoice date: the day of issue in Germany (YYYY-MM-DD).
+    pub issued_on: String,
     /// The design it was issued with, as JSON.
     #[serde(skip)]
     pub design: Option<String>,
@@ -135,11 +138,15 @@ fn format_number(format: &str, year: u32, number: u64) -> String {
 /// The next number. The counter row stays locked until the transaction ends, so a number is only used up
 /// together with its invoice.
 async fn next_number(c: &mut MySqlConnection, organizer: u64) -> Result<String> {
-    let (format, year): (String, i32) =
-        sqlx::query_as("SELECT invoice_format, YEAR(UTC_TIMESTAMP()) FROM organizers WHERE id = ?")
-            .bind(organizer)
-            .fetch_one(&mut *c)
-            .await?;
+    // The year on the organizer's calendar; timestamps are stored in UTC.
+    let (format, year): (String, i32) = sqlx::query_as(concat!(
+        "SELECT invoice_format, YEAR(",
+        venue_now!(),
+        ") FROM organizers WHERE id = ?"
+    ))
+    .bind(organizer)
+    .fetch_one(&mut *c)
+    .await?;
     let year = year as u32;
     let counted = if format.contains("{year}") { year } else { 0 };
     sqlx::query(
@@ -231,8 +238,12 @@ pub(crate) async fn read(
     order: u64,
 ) -> Result<Vec<Invoice>> {
     let rows = sqlx::query(
-        "SELECT i.number, i.kind, i.total_cents, o.number, DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), i.data, i.design \
-         FROM invoices i LEFT JOIN invoices o ON o.id = i.cancels_id WHERE i.order_id = ? ORDER BY i.id",
+        concat!(
+            "SELECT i.number, i.kind, i.total_cents, o.number, DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), i.data, i.design, \
+             DATE_FORMAT(",
+            venue_time!("i.issued_at"),
+            ", '%Y-%m-%d') FROM invoices i LEFT JOIN invoices o ON o.id = i.cancels_id WHERE i.order_id = ? ORDER BY i.id"
+        ),
     )
     .bind(order)
     .fetch_all(c)
@@ -247,6 +258,7 @@ pub(crate) async fn read(
                 cancels: r.try_get(3)?,
                 issued_at: r.try_get(4)?,
                 design: r.try_get(6)?,
+                issued_on: r.try_get(7)?,
                 details: serde_json::from_str(&data)
                     .map_err(|_| Error::Invalid("Die Rechnung ließ sich nicht lesen."))?,
             })
@@ -266,6 +278,7 @@ pub struct Entry {
     /// Number of the invoice a cancellation takes back.
     pub cancels: Option<String>,
     pub issued_at: String,
+    pub issued_on: String,
     pub buyer_name: String,
     pub event: String,
     pub order_status: String,
@@ -284,12 +297,14 @@ async fn entries(
     if !actor.rights_within(organizer).contains(&right) {
         actor.require_in(organizer, None, right)?;
     }
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT i.id, i.order_id, i.number, i.kind, i.total_cents, c.number, \
-         DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), o.buyer_name, e.name, o.status, o.event_id, i.data \
-         FROM invoices i JOIN orders o ON o.id = i.order_id JOIN events e ON e.id = o.event_id \
-         LEFT JOIN invoices c ON c.id = i.cancels_id WHERE i.organizer_id = ? ORDER BY i.id DESC",
-    )
+         DATE_FORMAT(i.issued_at, '%Y-%m-%dT%TZ'), o.buyer_name, e.name, o.status, o.event_id, i.data, \
+         DATE_FORMAT(",
+        venue_time!("i.issued_at"),
+        ", '%Y-%m-%d') FROM invoices i JOIN orders o ON o.id = i.order_id JOIN events e ON e.id = o.event_id \
+         LEFT JOIN invoices c ON c.id = i.cancels_id WHERE i.organizer_id = ? ORDER BY i.id DESC"
+    ))
     .bind(organizer)
     .fetch_all(db)
     .await?;
@@ -310,6 +325,7 @@ async fn entries(
             event: r.try_get(8)?,
             order_status: r.try_get(9)?,
             data: r.try_get(11)?,
+            issued_on: r.try_get(12)?,
         });
     }
     Ok(out)
@@ -331,8 +347,8 @@ pub async fn download(
     actor: &Actor,
     id: u64,
 ) -> Result<(String, Vec<u8>)> {
-    let (order, number): (u64, String) =
-        sqlx::query_as("SELECT order_id, number FROM invoices WHERE id = ?")
+    let (organizer, order, number): (u64, u64, String) =
+        sqlx::query_as("SELECT organizer_id, order_id, number FROM invoices WHERE id = ?")
             .bind(id)
             .fetch_optional(db)
             .await?
@@ -342,7 +358,7 @@ pub async fn download(
         .into_iter()
         .find(|i| i.number == number)
         .ok_or(Error::NotFound)?;
-    Ok((file_name(&number), crate::einvoice::pdf(&invoice)?))
+    crate::shop::invoice_file(db, organizer, &invoice).await
 }
 
 pub fn file_name(number: &str) -> String {
@@ -370,9 +386,9 @@ fn amount(cents: i64) -> String {
     format!("{sign}{},{:02}", cents / 100, cents % 100)
 }
 
-/// "22.12.2026" of a stored timestamp.
-fn day(issued_at: &str) -> String {
-    let part = |from, to| issued_at.get(from..to).unwrap_or_default();
+/// "22.12.2026" of a date or timestamp.
+fn day(date: &str) -> String {
+    let part = |from, to| date.get(from..to).unwrap_or_default();
     format!("{}.{}.{}", part(8, 10), part(5, 7), part(0, 4))
 }
 
@@ -407,6 +423,7 @@ pub async fn export_csv(
             total_cents: e.total_cents,
             cancels: e.cancels,
             issued_at: e.issued_at,
+            issued_on: e.issued_on,
             // The list only needs the sums.
             design: None,
             details: serde_json::from_str(&data)
@@ -422,7 +439,7 @@ pub async fn export_csv(
         let row = [
             cell(&invoice.number),
             cell(kind_name(&invoice.kind)),
-            day(&invoice.issued_at),
+            day(&invoice.issued_on),
             cell(&e.buyer_name),
             cell(&e.event),
             amount(net),
@@ -457,7 +474,7 @@ pub async fn export_pdf(
         .map(|e| {
             [
                 e.number.clone(),
-                day(&e.issued_at),
+                day(&e.issued_on),
                 e.buyer_name.clone(),
                 crate::payments::euro(e.total_cents),
             ]
