@@ -5808,10 +5808,10 @@ async fn an_add_on_comes_only_with_a_normal_ticket() {
     // Nothing to add to.
     let (status, v) = a.call(Method::POST, "/api/events", event.clone()).await;
     assert_eq!(status, 400, "{v}");
-    event["ticket_types"]
-        .as_array_mut()
-        .unwrap()
-        .insert(0, json!({"name": "Teilnahmekarte", "price_cents": 10000, "capacity": 100}));
+    event["ticket_types"].as_array_mut().unwrap().insert(
+        0,
+        json!({"name": "Teilnahmekarte", "price_cents": 10000, "capacity": 100}),
+    );
     let id = a.call(Method::POST, "/api/events", event.clone()).await.1["id"]
         .as_u64()
         .unwrap();
@@ -5849,7 +5849,10 @@ async fn an_add_on_comes_only_with_a_normal_ticket() {
     for body in [items(0, 1), items(1, 2)] {
         let (status, v) = order(&s, body).await;
         assert_eq!(status, 400, "{v}");
-        assert!(v["error"].as_str().unwrap().contains("Vortrag Prophylaxe"), "{v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("Vortrag Prophylaxe"),
+            "{v}"
+        );
     }
     let (status, v) = order(&s, items(2, 1)).await;
     assert_eq!(status, 201, "{v}");

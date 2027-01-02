@@ -111,6 +111,7 @@ async fn published_event(
             description: String::new(),
             early_price_cents: None,
             early_until: String::new(),
+            add_on: false,
         }],
     };
     let id = events::save(db, actor, organizer, None, &input)
@@ -134,6 +135,7 @@ fn order(shop: &Shop, quantity: u32, email: &str) -> NewOrder {
         newsletter: false,
         account: None,
         campaign: String::new(),
+        earlier_order: String::new(),
         items: vec![(shop.ticket, quantity)],
     }
 }

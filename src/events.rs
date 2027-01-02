@@ -131,6 +131,9 @@ pub struct TicketTypeInput {
     pub early_price_cents: Option<u64>,
     #[serde(default)]
     pub early_until: String,
+    /// Only sold together with, or after, a normal ticket of the event; once per normal ticket.
+    #[serde(default)]
+    pub add_on: bool,
 }
 
 #[derive(Serialize)]
@@ -183,6 +186,7 @@ pub struct TicketType {
     pub early_price_cents: Option<u64>,
     /// Empty without an early price.
     pub early_until: String,
+    pub add_on: bool,
 }
 
 /// A date and time that exists, as the database takes it.
@@ -254,6 +258,7 @@ struct CleanType<'a> {
     capacity: Option<u32>,
     description: String,
     early: Option<(u64, String)>,
+    add_on: bool,
 }
 
 fn clean(input: &EventInput) -> Result<Clean<'_>> {
@@ -341,9 +346,15 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
                 capacity: t.capacity,
                 description,
                 early,
+                add_on: t.add_on,
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    if ticket_types.iter().all(|t| t.add_on) {
+        return Err(Error::Invalid(
+            "Eine Veranstaltung braucht mindestens eine normale Karte, zu der es Zusätze geben kann.",
+        ));
+    }
     // Buyers tell ticket types apart by their name, so case alone is no difference.
     let mut names = std::collections::HashMap::new();
     for (i, CleanType { name, .. }) in ticket_types.iter().enumerate() {
@@ -519,7 +530,7 @@ async fn write_ticket_types(c: &mut MySqlConnection, event: u64, input: &Clean<'
             .last_insert_id();
         sqlx::query(
             "INSERT INTO ticket_types (event_id, quota_id, name, price_cents, position, description, \
-             early_price_cents, early_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             early_price_cents, early_until, add_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(event)
         .bind(quota)
@@ -529,6 +540,7 @@ async fn write_ticket_types(c: &mut MySqlConnection, event: u64, input: &Clean<'
         .bind(&t.description)
         .bind(t.early.as_ref().map(|(price, _)| price))
         .bind(t.early.as_ref().map(|(_, until)| until))
+        .bind(t.add_on)
         .execute(&mut *c)
         .await?;
     }
@@ -574,7 +586,8 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
          IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch, ",
         is_past!(),
         " AS past, e.access_code IS NOT NULL \
-         FROM events e LEFT JOIN quotas q ON q.event_id = e.id WHERE e.organizer_id = ? \
+         FROM events e LEFT JOIN quotas q ON q.event_id = e.id \
+         AND q.id NOT IN (SELECT quota_id FROM ticket_types WHERE add_on) WHERE e.organizer_id = ? \
          GROUP BY e.id ORDER BY past, IF(past, NULL, e.starts_at), e.starts_at DESC, e.id",
     ))
     .bind(organizer_id)
@@ -617,7 +630,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
     .await?;
     let types = sqlx::query(
         "SELECT t.id, t.name, t.price_cents, q.capacity, q.used, t.description, t.early_price_cents, \
-         COALESCE(DATE_FORMAT(t.early_until, '%Y-%m-%d'), '') FROM ticket_types t \
+         COALESCE(DATE_FORMAT(t.early_until, '%Y-%m-%d'), ''), t.add_on FROM ticket_types t \
          JOIN quotas q ON q.id = t.quota_id WHERE t.event_id = ? ORDER BY t.position, t.id",
     )
     .bind(id)
@@ -651,6 +664,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
                     description: r.try_get(5)?,
                     early_price_cents: r.try_get(6)?,
                     early_until: r.try_get(7)?,
+                    add_on: r.try_get(8)?,
                 })
             })
             .collect::<std::result::Result<_, sqlx::Error>>()?,

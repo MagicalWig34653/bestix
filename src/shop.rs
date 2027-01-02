@@ -482,6 +482,7 @@ struct Ticket {
     description: String,
     /// Set while the price is the early one: its last day.
     early_until: Option<String>,
+    add_on: bool,
 }
 
 /// `customer`: the signed-in buyer, whose group's prices apply.
@@ -489,7 +490,7 @@ async fn tickets(db: &MySqlPool, event: u64, customer: Option<u64>) -> Result<Ve
     sqlx::query(concat!(
         "SELECT t.id, t.name, ", price_due!(), ", q.capacity, q.used, t.description, \
          t.price_cents, IF(", early_open!("t"), " AND t.early_price_cents = ", price_due!(),
-         ", DATE_FORMAT(t.early_until, '%Y-%m-%d'), NULL) FROM ticket_types t JOIN quotas q ON q.id = t.quota_id \
+         ", DATE_FORMAT(t.early_until, '%Y-%m-%d'), NULL), t.add_on FROM ticket_types t JOIN quotas q ON q.id = t.quota_id \
          LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
          AND p.group_id = (SELECT group_id FROM customers WHERE id = ?) \
          WHERE t.event_id = ? ORDER BY t.position, t.id",
@@ -510,6 +511,7 @@ async fn tickets(db: &MySqlPool, event: u64, customer: Option<u64>) -> Result<Ve
             description: r.try_get(5)?,
             regular_cents: r.try_get(6)?,
             early_until: r.try_get(7)?,
+            add_on: r.try_get(8)?,
         })
     })
     .collect()
@@ -595,8 +597,8 @@ pub async fn front(db: &MySqlPool, id: u64, customer: Option<u64>) -> Result<Val
             "location": r.try_get::<String, _>(3)?,
             "paper": r.try_get::<String, _>(4)?,
             "punch": r.try_get::<String, _>(5)?,
-            "from_cents": tickets.iter().map(|t| t.price_cents).min(),
-            "sold_out": tickets.iter().all(|t| t.remaining == Some(0)),
+            "from_cents": tickets.iter().filter(|t| !t.add_on).map(|t| t.price_cents).min(),
+            "sold_out": tickets.iter().filter(|t| !t.add_on).all(|t| t.remaining == Some(0)),
         }));
     }
     Ok(json!({"organizer": organizer, "events": events}))
@@ -642,6 +644,7 @@ pub async fn event(
             "remaining": t.remaining,
             "description": t.description,
             "early_until": t.early_until,
+            "add_on": t.add_on,
         })).collect::<Vec<_>>(),
     }))
 }
@@ -759,6 +762,9 @@ pub struct Purchase {
     /// Of the link to a secret event.
     #[serde(default)]
     pub code: String,
+    /// The link of an earlier order with a normal ticket, to buy an add-on afterwards.
+    #[serde(default)]
+    pub earlier_order: String,
     #[serde(default)]
     pub challenge: String,
     #[serde(default)]
@@ -860,6 +866,7 @@ pub async fn order(
                     company_id,
                 }),
                 campaign: p.campaign,
+                earlier_order: p.earlier_order,
                 items: p
                     .items
                     .iter()
