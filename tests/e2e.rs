@@ -5579,3 +5579,129 @@ async fn an_assistant_reads_the_reports_like_the_interface() {
     assert_eq!(v["weekly"], json!({"enabled": true, "configured": false}));
     assert_eq!(v["links"], json!([]));
 }
+
+async fn assistant_token(a: &Session) -> String {
+    let body = json!({"name": "a", "password": PASSWORD});
+    a.call(Method::POST, "/api/tokens", body).await.1["token"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_secret_event_is_only_reached_through_its_link() {
+    let s = start().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let mut event = fachtag(1);
+    event["secret"] = json!(true);
+    let id = a.call(Method::POST, "/api/events", event.clone()).await.1["id"]
+        .as_u64()
+        .unwrap();
+    let path = format!("/api/events/{id}");
+    let draft = a.get(&path).await.1;
+    assert_eq!(draft["secret"], true, "{draft}");
+    let link = draft["shop_link"].as_str().unwrap().to_string();
+    let code = link.split_once("?code=").unwrap().1.to_string();
+    assert!(code.len() >= 16, "{link}");
+    assert!(link.contains(&format!("event/{id}?code=")), "{link}");
+    // Saving again keeps the link that may have been handed out.
+    assert_eq!(a.call(Method::PUT, &path, event.clone()).await.0, 200);
+    assert_eq!(a.get(&path).await.1["shop_link"], link.as_str());
+    let publish = format!("{path}/publish");
+    assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 200);
+
+    // Not on the shop's start page, and without the code it does not exist.
+    let front = shop_get(&s, "/api/shop?organizer=1").await.1;
+    assert_eq!(front["events"], json!([]), "{front}");
+    let page = format!("/api/shop/events/{id}");
+    assert_eq!(shop_get(&s, &page).await.0, 404);
+    assert_eq!(shop_get(&s, &format!("{page}?code=wrong")).await.0, 404);
+    let (status, shown) = shop_get(&s, &format!("{page}?code={code}")).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["name"], "Fachtag Herbst");
+
+    // The same holds for an order.
+    let ticket = shown["ticket_types"][0]["id"].as_u64().unwrap();
+    assert_eq!(order(&s, buyer(id, ticket, 1)).await.0, 400);
+    let mut with_code = buyer(id, ticket, 1);
+    with_code["code"] = json!(code);
+    let (status, v) = order(&s, with_code).await;
+    assert_eq!(status, 201, "{v}");
+
+    // A campaign link of a secret event leads in as well.
+    let made = a
+        .call(Method::POST, &format!("{path}/links"), json!({"name": "Brief"}))
+        .await
+        .1;
+    assert!(made["url"].as_str().unwrap().contains(&format!("?code={code}&k=")), "{made}");
+
+    // The assistant creates one too and reads the link.
+    let token = assistant_token(&a).await;
+    let (ok, out) = s.tool(&token, "event_save", event).await;
+    assert!(ok, "{out}");
+    let other = serde_json::from_str::<Value>(&out).unwrap()["id"].clone();
+    let (ok, out) = s.tool(&token, "event_read", json!({"id": other})).await;
+    assert!(ok && out.contains("?code=") && !out.contains(&code), "{out}");
+}
+
+#[tokio::test]
+async fn an_early_price_applies_until_its_last_day() {
+    let s = start().await;
+    let a = s.admin().await;
+    assert_eq!(a.save_shop(organizer_data()).await.0, 200);
+    let mut event = fachtag(1);
+    event["ticket_types"][0]["early_price_cents"] = json!(9900);
+    // Both halves belong together, the early price is lower, and the day exists before the event.
+    for (price, until) in [
+        (json!(9900), json!("")),
+        (Value::Null, json!("2099-06-30")),
+        (json!(12900), json!("2099-06-30")),
+        (json!(9900), json!("2099-02-30")),
+        (json!(9900), json!("2099-09-19")),
+    ] {
+        let mut bad = event.clone();
+        bad["ticket_types"][0]["early_price_cents"] = price.clone();
+        bad["ticket_types"][0]["early_until"] = until.clone();
+        let (status, v) = a.call(Method::POST, "/api/events", bad).await;
+        assert_eq!(status, 400, "{price} {until}: {v}");
+    }
+    event["ticket_types"][0]["early_until"] = json!("2099-06-30");
+    let id = a.call(Method::POST, "/api/events", event.clone()).await.1["id"]
+        .as_u64()
+        .unwrap();
+    let path = format!("/api/events/{id}");
+    let read = a.get(&path).await.1;
+    assert_eq!(read["ticket_types"][0]["early_price_cents"], 9900, "{read}");
+    assert_eq!(read["ticket_types"][0]["early_until"], "2099-06-30", "{read}");
+    let publish = format!("{path}/publish");
+    assert_eq!(a.call(Method::POST, &publish, json!({})).await.0, 200);
+
+    let shown = shop_get(&s, &format!("/api/shop/events/{id}")).await.1;
+    let ticket = &shown["ticket_types"][0];
+    assert_eq!(ticket["price_cents"], 9900, "{shown}");
+    assert_eq!(ticket["regular_cents"], 12900, "{shown}");
+    assert_eq!(ticket["early_until"], "2099-06-30", "{shown}");
+    let front = shop_get(&s, "/api/shop?organizer=1").await.1;
+    assert_eq!(front["events"][0]["from_cents"], 9900, "{front}");
+    let ticket = ticket["id"].as_u64().unwrap();
+    let (status, v) = order(&s, buyer(id, ticket, 2)).await;
+    assert_eq!(status, 201, "{v}");
+    let token = v["token"].as_str().unwrap();
+    let paid = shop_get(&s, &format!("/api/shop/orders/{token}")).await.1;
+    assert_eq!(paid["total_cents"], 19800, "{paid}");
+
+    // After the last day the regular price counts. The day is moved back in the database.
+    let mut db = MySqlConnection::connect(&s.db_url).await.unwrap();
+    sqlx::query("UPDATE ticket_types SET early_until = '2000-01-01'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let shown = shop_get(&s, &format!("/api/shop/events/{id}")).await.1;
+    assert_eq!(shown["ticket_types"][0]["price_cents"], 12900, "{shown}");
+    assert_eq!(shown["ticket_types"][0]["early_until"], Value::Null, "{shown}");
+    let (_, v) = order(&s, buyer(id, ticket, 1)).await;
+    let token = v["token"].as_str().unwrap();
+    let paid = shop_get(&s, &format!("/api/shop/orders/{token}")).await.1;
+    assert_eq!(paid["total_cents"], 12900, "{paid}");
+}
