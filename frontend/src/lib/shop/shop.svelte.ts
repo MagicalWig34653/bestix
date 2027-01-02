@@ -22,6 +22,8 @@ export interface ShopTicket {
   description: string;
   /** Set while the price is the early one: its last day. */
   early_until: string | null;
+  /** Sold only once per normal ticket. */
+  add_on: boolean;
 }
 export interface ShopEvent {
   paper: Paper;
@@ -68,6 +70,8 @@ const blank = () => ({
   companyId: 0,
   /** Codes of the links to secret events, so a reload on a later step still finds them. */
   codes: {} as Record<number, string>,
+  /** Link of an earlier order, to buy an add-on afterwards. */
+  earlierOrder: '',
 });
 
 const STORE = 'bestix-cart';

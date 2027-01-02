@@ -107,6 +107,7 @@
                 <div class="min-w-0 flex-1 basis-40">
                   <p class="m-0 font-semibold break-words">{t.name}</p>
                   {#if t.description}<p class="m-0 text-sm text-muted-foreground break-words">{t.description}</p>{/if}
+                  {#if t.add_on}<p class="m-0 text-sm text-muted-foreground">Zusatz: nur mit einer normalen Karte, je Karte einmal.</p>{/if}
                   <p class="m-0 text-sm">
                     <b>{formatPrice(t.price_cents)}</b>
                     {#if t.price_cents !== t.regular_cents}

@@ -47,6 +47,13 @@
   const needsAddress = (event: ShopEvent) =>
     !forCompany && total(event) > 0 && (cart.company || total(event) > event.address_from_cents);
 
+  // More of an add-on than normal tickets in this order: the tickets were bought earlier.
+  const boughtEarlier = (event: ShopEvent) => {
+    const chosen = selected(event);
+    const normals = chosen.filter((t) => !t.add_on).reduce((sum, t) => sum + t.quantity, 0);
+    return chosen.some((t) => t.add_on && t.quantity > normals);
+  };
+
   function check(event: ShopEvent) {
     const found: Record<string, string> = {};
     if (!cart.name.trim()) found.name = 'Bitte geben Sie Ihren Namen an.';
@@ -88,6 +95,7 @@
         newsletter: cart.newsletter,
         campaign: campaignFor(id),
         code: cart.codes[id] ?? '',
+        earlier_order: boughtEarlier(event) ? cart.earlierOrder : '',
         challenge,
         nonce,
       }, buyer.account?.csrf);
@@ -147,6 +155,16 @@
           <Input id="buyer-name" label="Name" autocomplete="name" error={errors.name} bind:value={cart.name} />
           {#if !buyer.account}
             <Input id="buyer-email" label="E-Mail" type="email" autocomplete="email" error={errors.email} bind:value={cart.email} />
+          {/if}
+          {#if boughtEarlier(event)}
+            <p class="m-0 text-sm text-muted-foreground">
+              Zusätze gibt es zu einer Karte. Haben Sie die Karte schon früher gekauft, {buyer.account
+                ? 'erkennen wir sie an Ihrem Konto.'
+                : 'fügen Sie den Link jener Bestellung ein und nehmen Sie dieselbe E-Mail-Adresse.'}
+            </p>
+            {#if !buyer.account}
+              <Input id="buyer-earlier" label="Link Ihrer früheren Bestellung" autocomplete="off" bind:value={cart.earlierOrder} />
+            {/if}
           {/if}
           {#if !forCompany}
             <label class="flex min-h-11 items-center gap-3">
