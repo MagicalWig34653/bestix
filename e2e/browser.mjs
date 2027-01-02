@@ -2725,9 +2725,11 @@ for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [PHONE, '
   await guest.goto(link);
   await guest.getByText('Frühbucher bis 01.10.2027').waitFor();
   await shot(guest, `shop-early-price-${suffix}`);
-  await guest.goto(link.split('?')[0]);
-  await guest.reload();
-  await guest.getByText('Diese Veranstaltung gibt es hier nicht').waitFor();
+  // Without the code there is no way in. A fresh visitor: this tab remembers the link it came by.
+  const stranger = await open(view, scheme);
+  await stranger.goto(link.split('?')[0]);
+  await stranger.getByText('Diese Veranstaltung gibt es hier nicht').waitFor();
+  await stranger.context().close();
   await staff.context().close();
   await guest.context().close();
 }
