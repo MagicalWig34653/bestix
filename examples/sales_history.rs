@@ -43,6 +43,7 @@ async fn main() {
                 buyer_reference: String::new(),
                 newsletter: false,
                 campaign: String::new(),
+                earlier_order: String::new(),
                 account: None,
                 items: vec![(ticket, tickets.parse().expect("tickets"))],
             },

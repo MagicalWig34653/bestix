@@ -565,3 +565,10 @@ Ohne Code fehlt die Veranstaltung in der Shop-Übersicht, die Seite gibt es nich
 Grund: „je Kartenart ein Zeitraum mit eigenem Preis“ reicht für den Bedarf; eine Stufentabelle käme erst mit einer
 zweiten Stufe. Er gilt bis einschließlich zum genannten Tag am Veranstaltungsort. Hat eine Kundengruppe einen
 Preis, gilt der niedrigere der beiden.
+
+## 2027-01-02 · Zusatzartikel und Pflichtprodukt als eine Einstellung: „Zusatz zur Karte“
+Grund: Beides ist eine Kartenart, die es nur zu einer normalen Karte gibt (Beispiel: Zusatzvortrag). Je normaler
+Karte gibt es jeden Zusatz einmal, gezählt über alle gültigen Bestellungen derselben E-Mail-Adresse für diese
+Veranstaltung. „Früher gekauft“ weist der Link einer dieser Bestellungen oder das angemeldete Konto nach.
+Zusätze zählen nicht in die Plätze und Verkaufszahlen der Veranstaltung. Verfällt oder storniert die normale Karte
+später, bleibt die Bestellung des Zusatzes bestehen und wird von Hand behandelt.

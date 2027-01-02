@@ -82,7 +82,8 @@ async fn history(db: &MySqlPool, event: u64) -> Result<History> {
         venue_time!("o.closed_at"),
         ")), 0), NULL) AS SIGNED) AS ended, CAST(SUM(i.quantity) AS SIGNED) \
          FROM orders o JOIN events e ON e.id = o.event_id JOIN order_items i ON i.order_id = o.id \
-         WHERE o.event_id = ? GROUP BY ordered, ended",
+         WHERE o.event_id = ? AND i.ticket_type_id NOT IN (SELECT id FROM ticket_types WHERE add_on) \
+         GROUP BY ordered, ended",
     ))
     .bind(event)
     .fetch_all(db)
@@ -267,7 +268,8 @@ async fn links(db: &MySqlPool, public_url: &str, event: u64, money: bool) -> Res
         "SELECT l.id, l.name, l.code, \
          (SELECT COUNT(*) FROM orders o WHERE o.campaign_id = l.id AND o.status IN ('reserved', 'paid')), \
          (SELECT CAST(COALESCE(SUM(i.quantity), 0) AS SIGNED) FROM orders o JOIN order_items i ON i.order_id = o.id \
-          WHERE o.campaign_id = l.id AND o.status IN ('reserved', 'paid')), \
+          WHERE o.campaign_id = l.id AND o.status IN ('reserved', 'paid') \
+          AND i.ticket_type_id NOT IN (SELECT id FROM ticket_types WHERE add_on)), \
          (SELECT CAST(COALESCE(SUM(o.total_cents), 0) AS SIGNED) FROM orders o \
           WHERE o.campaign_id = l.id AND o.status IN ('reserved', 'paid')) \
          FROM campaign_links l WHERE l.event_id = ? ORDER BY l.id",

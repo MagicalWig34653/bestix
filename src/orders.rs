@@ -35,6 +35,8 @@ pub struct NewOrder {
     pub account: Option<Account>,
     /// Code of the campaign link the buyer came through; empty or unknown ones are not counted.
     pub campaign: String,
+    /// Link or secret of an earlier order, to buy an add-on afterwards; empty without.
+    pub earlier_order: String,
     /// (ticket type, quantity)
     pub items: Vec<(u64, u32)>,
 }
@@ -110,6 +112,62 @@ fn deadlock(e: &Error) -> bool {
     matches!(e, Error::Database(sqlx::Error::Database(d)) if d.code().as_deref() == Some("40001"))
 }
 
+/// An add-on comes once per normal ticket: one of this order, or one of an earlier order of the same address. That
+/// the address is the buyer's own shows their account or the link of one of those orders.
+async fn allow_add_ons(
+    c: &mut MySqlConnection,
+    new: &NewOrder,
+    organizer: u64,
+    lookup: &[u8; 32],
+    normals: u64,
+    add_ons: &[(u64, String, u64)],
+) -> Result<()> {
+    let link = new.earlier_order.trim();
+    let token = link.rsplit('/').next().unwrap_or_default();
+    // Locked, so two purchases for the same tickets wait for each other.
+    let proven: Option<u64> = sqlx::query_scalar(
+        "SELECT id FROM orders WHERE event_id = ? AND email_lookup = ? AND status IN ('reserved', 'paid') \
+         AND (token_hash = ? OR email_lookup = (SELECT email_lookup FROM customers WHERE id = ? AND organizer_id = ?)) \
+         ORDER BY id LIMIT 1 FOR UPDATE",
+    )
+    .bind(new.event_id)
+    .bind(lookup.as_slice())
+    .bind(auth::digest(token))
+    .bind(new.account.map_or(0, |a| a.customer_id))
+    .bind(organizer)
+    .fetch_optional(&mut *c)
+    .await?;
+    if proven.is_none() && !link.is_empty() {
+        return Err(Error::Invalid(
+            "Zu diesem Link gibt es keine gültige Bestellung mit Ihrer E-Mail-Adresse für diese Veranstaltung.",
+        ));
+    }
+    for (ticket, name, quantity) in add_ons {
+        let (mut tickets, mut taken) = (normals, *quantity);
+        if proven.is_some() {
+            let (earlier, before): (i64, i64) = sqlx::query_as(
+                "SELECT CAST(COALESCE(SUM(IF(t.add_on, 0, i.quantity)), 0) AS SIGNED), \
+                 CAST(COALESCE(SUM(IF(t.id = ?, i.quantity, 0)), 0) AS SIGNED) FROM orders o \
+                 JOIN order_items i ON i.order_id = o.id JOIN ticket_types t ON t.id = i.ticket_type_id \
+                 WHERE o.event_id = ? AND o.email_lookup = ? AND o.status IN ('reserved', 'paid')",
+            )
+            .bind(ticket)
+            .bind(new.event_id)
+            .bind(lookup.as_slice())
+            .fetch_one(&mut *c)
+            .await?;
+            tickets += earlier.unsigned_abs();
+            taken += before.unsigned_abs();
+        }
+        if taken > tickets {
+            return Err(Error::InvalidText(format!(
+                "„{name}“ gibt es nur zusammen mit einer normalen Karte, je Karte einmal. Haben Sie die Karte schon früher gekauft, geben Sie den Link jener Bestellung an und dieselbe E-Mail-Adresse."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Places an order: takes the places, stores the encrypted buyer and issues the invoice, all or nothing.
 pub async fn place(db: &MySqlPool, key: &DataKey, new: NewOrder) -> Result<Placed> {
     for _ in 0..4 {
@@ -178,12 +236,15 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
 
     let mut lines = Vec::new();
     let mut ids = Vec::new();
+    // Normal tickets in this order, and the add-ons wanted: (ticket type, name, quantity).
+    let mut normals = 0;
+    let mut add_ons = Vec::new();
     let mut places: BTreeMap<u64, u64> = BTreeMap::new();
     for (&ticket, &quantity) in &wanted {
         let row = sqlx::query(concat!(
             "SELECT t.quota_id, t.name, ",
             price_due!(),
-            ", t.tax_rate_bp FROM ticket_types t \
+            ", t.tax_rate_bp, t.add_on FROM ticket_types t \
              LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
              AND p.group_id = (SELECT group_id FROM customers WHERE id = ? AND organizer_id = ?) \
              WHERE t.id = ? AND t.event_id = ?",
@@ -198,12 +259,21 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
         let quota: u64 = row.try_get(0)?;
         *places.entry(quota).or_default() += quantity;
         ids.push((ticket, quota));
+        if row.try_get(4)? {
+            add_ons.push((ticket, row.try_get::<String, _>(1)?, quantity));
+        } else {
+            normals += quantity;
+        }
         lines.push(Line {
             name: row.try_get(1)?,
             quantity: quantity as u32,
             unit_price_cents: row.try_get(2)?,
             tax_rate_bp: row.try_get(3)?,
         });
+    }
+    if !add_ons.is_empty() {
+        let lookup = key.lookup(organizer, email);
+        allow_add_ons(&mut tx, new, organizer, &lookup, normals, &add_ons).await?;
     }
     // Ascending quota ids, so two orders never wait for each other.
     for (quota, quantity) in &places {

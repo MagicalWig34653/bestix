@@ -30,10 +30,11 @@
     note: string;
     early: string;
     until: string;
+    addOn: boolean;
   }
   let next = 0;
-  const row = (name = '', price = '', places = '', note = '', early = '', until = ''): Row => ({
-    key: next++, name, price, places, note, early, until,
+  const row = (name = '', price = '', places = '', note = '', early = '', until = '', addOn = false): Row => ({
+    key: next++, name, price, places, note, early, until, addOn,
   });
   const amount = (cents: number) => (cents / 100).toFixed(2).replace('.', ',').replace(',00', '');
 
@@ -101,7 +102,7 @@
   let kept = '';
   const inputs = () =>
     JSON.stringify([name, startsAt, location_, paper, punch, most, endsAt, address, summary, description,
-      rows.map((r) => [r.name, r.price, r.places, r.note, r.early, r.until]), secret]);
+      rows.map((r) => [r.name, r.price, r.places, r.note, r.early, r.until, r.addOn]), secret]);
   const title = $derived(id === null ? 'Neue Veranstaltung' : name || 'Veranstaltung');
 
   async function load() {
@@ -127,7 +128,7 @@
     shopLink = event.shop_link;
     rows = event.ticket_types.map((t) =>
       row(t.name, amount(t.price_cents), t.capacity?.toString() ?? '', t.description,
-        t.early_price_cents === null ? '' : amount(t.early_price_cents), t.early_until),
+        t.early_price_cents === null ? '' : amount(t.early_price_cents), t.early_until, t.add_on),
     );
     kept = inputs();
     // An event that is over sells nothing, so nothing is missing for its shop.
@@ -164,7 +165,7 @@
       if (r.early.trim() && early_price_cents === null) throw missing(`ticket-${r.key}-early`, 'Bitte geben Sie den Frühbucherpreis als Betrag an, z. B. 99.');
       return {
         name: r.name, price_cents, capacity: places ? Number(places) : null, description: r.note,
-        early_price_cents, early_until: r.until,
+        early_price_cents, early_until: r.until, add_on: r.addOn,
       };
     });
     if (!/^\d{1,3}$/.test(most.trim())) throw missing('event-most', 'Bitte geben Sie die Höchstmenge als ganze Zahl an.');
@@ -411,9 +412,16 @@
               </label>
               {#each rows as ticket (ticket.key)}
                 <fieldset class="m-0 grid min-w-0 grid-cols-1 gap-4 border-0 border-t p-0 pt-3 sm:grid-cols-2">
-                  <legend class="float-left w-full p-0 font-medium break-words sm:col-span-2">Frühbucher: {ticket.name.trim() || 'Kartenart'}</legend>
+                  <legend class="float-left w-full p-0 font-medium break-words sm:col-span-2">{ticket.name.trim() || 'Kartenart'}</legend>
                   <Field id="ticket-{ticket.key}-early" label="Für Frühbucher (Euro)" error={problem(`ticket-${ticket.key}-early`)} inputmode="decimal" autocomplete="off" placeholder="keiner" disabled={!editable} bind:value={ticket.early} />
                   <Field id="ticket-{ticket.key}-until" label="Gilt bis einschließlich" type="date" disabled={!editable} bind:value={ticket.until} />
+                  <label class="flex min-h-11 items-start gap-3 py-1 sm:col-span-2">
+                    <Checkbox class="mt-0.5" disabled={!editable} bind:checked={ticket.addOn} />
+                    <span>
+                      <b class="font-medium">Zusatz zur Karte</b>
+                      <span class="block text-sm text-muted-foreground">Zum Beispiel ein Zusatzvortrag oder Essen: nur zusammen mit einer normalen Karte, je Karte einmal, auch nachträglich.</span>
+                    </span>
+                  </label>
                 </fieldset>
               {/each}
             </div>

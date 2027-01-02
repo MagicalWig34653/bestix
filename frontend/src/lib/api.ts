@@ -125,6 +125,7 @@ export interface TicketType {
   early_price_cents: number | null;
   /** Empty without an early price. */
   early_until: string;
+  add_on: boolean;
 }
 export interface EventSummary {
   paper: Paper;
