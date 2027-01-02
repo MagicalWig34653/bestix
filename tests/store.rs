@@ -168,7 +168,7 @@ async fn three_replicas_never_sell_more_than_the_quota_and_numbers_stay_gapless(
     }
     assert_eq!(used(&s.db).await, 10);
     // Refused orders left neither an order nor a hole in the invoice numbers.
-    let year: i32 = sqlx::query_scalar("SELECT YEAR(UTC_TIMESTAMP())")
+    let year: i32 = sqlx::query_scalar("SELECT YEAR(UTC_TIMESTAMP() + INTERVAL 1 HOUR)")
         .fetch_one(&s.db)
         .await
         .unwrap();

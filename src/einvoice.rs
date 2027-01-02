@@ -291,7 +291,7 @@ xmlns:udt=\"urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100\">\
 </rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>",
         number = escape(&invoice.number),
         kind = if cancellation { 384 } else { 380 },
-        issued = date_time("ram:IssueDateTime", &invoice.issued_at),
+        issued = date_time("ram:IssueDateTime", &invoice.issued_on),
         reference = tag("ram:BuyerReference", &d.buyer_reference),
         seller = escape(&s.name),
         contact = tag("ram:PersonName", &s.contact_name),
@@ -387,7 +387,7 @@ fn rows(invoice: &Invoice, design: &Design) -> Vec<Row> {
     let heading = format!("{title} {}", invoice.number);
     add(heading.clone(), String::new(), true);
     add(
-        format!("Rechnungsdatum: {}", german_date(&invoice.issued_at)),
+        format!("Rechnungsdatum: {}", german_date(&invoice.issued_on)),
         String::new(),
         false,
     );
@@ -751,6 +751,7 @@ mod tests {
             total_cents: 12900,
             cancels: None,
             issued_at: "2027-03-05T09:00:00Z".into(),
+            issued_on: "2027-03-05".into(),
             design: None,
             details: Details {
                 // Printed bold; the other names are regular.

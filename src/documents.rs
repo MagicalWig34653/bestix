@@ -629,6 +629,7 @@ fn sample_invoice(sample: &Sample) -> Invoice {
         total_cents: 12900,
         cancels: None,
         issued_at: "2027-01-05T09:00:00Z".into(),
+        issued_on: "2027-01-05".into(),
         design: None,
         details: Details {
             seller: Seller {
