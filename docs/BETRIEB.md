@@ -59,6 +59,11 @@ Einen weiteren Veranstalter legt an, wer den Server betreibt:
 `deploy/compose/admin.sh` gilt nur für Personen, daher
 `docker compose --env-file .env -f deploy/compose/compose.yaml exec app /usr/local/bin/bestix organizer create --name "Name"`.
 
+Den Aufbau der Rechnungsnummer legt ebenfalls der Betrieb fest, **vor der ersten Rechnung** (danach bleibt er):
+`docker compose --env-file .env -f deploy/compose/compose.yaml exec app /usr/local/bin/bestix organizer invoice-format --name "Name" --format "RE-{year}-{number:4}"`.
+`{number}` ist die laufende Nummer (`{number:4}` mit mindestens vier Stellen), `{year}` das Jahr; mit `{year}` beginnt
+die Zählung jedes Jahr neu, ohne läuft sie durch. Der Standard ist `RE-{year}-{number:4}`.
+
 ## Einstellungen
 Öffentliche Adresse, Port und zusätzliche Proxy-Adressen stehen in `.env`:
 ```bash

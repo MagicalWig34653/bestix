@@ -2649,7 +2649,7 @@ async fn the_operator_chooses_how_an_organizers_invoice_numbers_look() {
 
     // Numbers are already out: another layout could repeat one or start again at 1.
     let (ok, text) = choose("Mein Veranstalter", "RE-{number}");
-    assert!(!ok && text.contains("erste Rechnung"), "{text}");
+    assert!(!ok && text.contains("ersten Rechnung"), "{text}");
     assert_eq!(numbers().await, first.replace("001", "003"));
 }
 
