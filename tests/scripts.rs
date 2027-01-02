@@ -269,3 +269,26 @@ fn swarm_rollback_goes_to_the_recorded_previous_state() {
         "{out}"
     );
 }
+
+/// Linux hands out the ports from 32768 on to outgoing connections; a service that picks one of them to listen on
+/// can find it taken, and the browser run fails with „Address already in use“.
+#[test]
+fn the_browser_run_listens_below_the_ports_of_outgoing_connections() {
+    let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/e2e.sh"));
+    let script = script.unwrap();
+    let choice = script.lines().find(|l| l.starts_with("port=")).unwrap();
+    // The mail server of the run listens one port higher.
+    let check = format!(
+        "for i in {{1..2000}}; do {choice}\n[ $((port + 1)) -lt 32768 ] || {{ echo $port; exit 1; }}; done"
+    );
+    let out = Command::new("bash")
+        .args(["-c", &check])
+        .env_remove("E2E_PORT")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "port {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

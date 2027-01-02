@@ -36,7 +36,8 @@ cargo build
 # A fresh database for the browser run.
 name="browser_$$"
 cargo run --quiet --example create_database -- "$name"
-port="${E2E_PORT:-$((20000 + RANDOM % 20000))}"
+# Below 32768: from there on Linux takes ports for outgoing connections, and one of them may be in use.
+port="${E2E_PORT:-$((20000 + RANDOM % 12000))}"
 BESTIX_DATA_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export BESTIX_DATA_KEY
 # The mail server of the browser run is played by the test itself.
