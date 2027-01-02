@@ -66,6 +66,79 @@ pub async fn create(db: &MySqlPool, name: &str) -> Result<u64> {
     Ok(id)
 }
 
+/// A layout of invoice numbers: `{number}` or `{number:4}` once, `{year}` at most once, and plain text. The
+/// running number never touches a digit, so it can be read back from the invoice number.
+fn check_invoice_format(format: &str) -> Result<()> {
+    let refused = Error::Invalid(
+        "So geht der Aufbau nicht: höchstens 40 Zeichen, genau einmal {number} oder {number:4}, höchstens \
+         einmal {year}, sonst nur Buchstaben, Ziffern, Leerzeichen und - _ / . – direkt neben der laufenden \
+         Nummer weder eine Ziffer noch {year}.",
+    );
+    let plain = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_/. ".contains(c))
+    };
+    let Some((before, rest)) = format.split_once("{number") else {
+        return Err(refused);
+    };
+    let Some((width, after)) = rest.split_once('}') else {
+        return Err(refused);
+    };
+    let width_ok = width.is_empty()
+        || width
+            .strip_prefix(':')
+            .and_then(|w| w.parse::<u8>().ok())
+            .is_some_and(|w| (1..=12).contains(&w));
+    // The year stands for the digits it will become.
+    let (before, after) = (
+        before.replacen("{year}", "0", 1),
+        after.replacen("{year}", "0", 1),
+    );
+    let years = format.matches("{year}").count();
+    if format.len() > 40
+        || !width_ok
+        || years > 1
+        || !plain(&before)
+        || !plain(&after)
+        || before.ends_with(|c: char| c.is_ascii_digit())
+        || after.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return Err(refused);
+    }
+    Ok(())
+}
+
+/// How the invoice numbers of an organizer look. Fixed with the first invoice: a later change could repeat a
+/// number or start counting again.
+pub async fn set_invoice_format(db: &MySqlPool, name: &str, format: &str) -> Result<()> {
+    check_invoice_format(format)?;
+    let mut tx = db.begin().await?;
+    let id: u64 = sqlx::query_scalar("SELECT id FROM organizers WHERE name = ? FOR UPDATE")
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::Invalid(
+            "Einen Veranstalter mit diesem Namen gibt es nicht.",
+        ))?;
+    let issued: Option<u64> =
+        sqlx::query_scalar("SELECT id FROM invoices WHERE organizer_id = ? LIMIT 1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if issued.is_some() {
+        return Err(Error::Invalid(
+            "Der Aufbau lässt sich nur vor der ersten Rechnung ändern.",
+        ));
+    }
+    sqlx::query("UPDATE organizers SET invoice_format = ? WHERE id = ?")
+        .bind(format)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The organizers in which the person may do something, also if only for single events.
 pub async fn visible(db: &MySqlPool, actor: &Actor) -> Result<Vec<Organizer>> {
     let rows = sqlx::query("SELECT id, name FROM organizers ORDER BY name")
