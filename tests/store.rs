@@ -652,3 +652,22 @@ async fn invoice_year_and_date_follow_the_clocks_in_germany_not_utc() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_place_is_held_for_14_days_and_never_past_the_day_before_the_event() {
+    let s = shop(None).await;
+    // The event starts 2099-03-13 09:00 in Germany (winter time): the day before is 08:00 UTC.
+    for (utc, until) in [
+        ("2027-03-01 10:00:00", "2027-03-15 10:00:00"),
+        ("2099-03-05 10:00:00", "2099-03-12 08:00:00"),
+    ] {
+        // The shop only takes orders for events that have not started on this clock.
+        let db = pool_at(&s.url, utc).await;
+        let placed = orders::place(&db, &key(), order(&s, 1, "a@example.test"))
+            .await
+            .unwrap();
+        let got = orders::get(&db, &key(), &s.owner, placed.id).await.unwrap();
+        let want = format!("{}Z", until.replace(' ', "T"));
+        assert_eq!(got.reserved_until, want, "{utc}");
+    }
+}
