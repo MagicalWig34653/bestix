@@ -6,7 +6,7 @@ use crate::accounts::{Actor, ORDERS_VIEW, PAYMENTS_MANAGE};
 use crate::auth;
 use crate::crypto::DataKey;
 use crate::error::{Error, Result};
-use crate::events::venue_now;
+use crate::events::{venue_now, venue_time};
 use crate::invoices::{self, Details, Line, Seller};
 use crate::mails;
 use serde::Serialize;
@@ -291,9 +291,12 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     }
     if total > 0 {
         let seller: Seller = invoices::seller(&mut tx, organizer).await?;
-        let due_date: String = sqlx::query_scalar(
-            "SELECT DATE_FORMAT(reserved_until, '%Y-%m-%d') FROM orders WHERE id = ?",
-        )
+        // The day on the organizer's calendar, as the order page shows it.
+        let due_date: String = sqlx::query_scalar(concat!(
+            "SELECT DATE_FORMAT(",
+            venue_time!("reserved_until"),
+            ", '%Y-%m-%d') FROM orders WHERE id = ?"
+        ))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
