@@ -265,7 +265,6 @@ async fn chosen_tiles(
 async fn links(
     db: &MySqlPool,
     public_url: &str,
-    organizer: u64,
     event: u64,
     money: bool,
 ) -> Result<Vec<Value>> {
@@ -281,7 +280,7 @@ async fn links(
     .bind(event)
     .fetch_all(db)
     .await?;
-    let base = link_base(db, public_url, organizer, event).await?;
+    let base = link_base(db, public_url, event).await?;
     rows.into_iter()
         .map(|r| {
             let code: String = r.try_get(2)?;
@@ -300,15 +299,10 @@ async fn links(
 }
 
 /// The address of the event in the shop, up to where the code of a link goes.
-async fn link_base(db: &MySqlPool, public_url: &str, organizer: u64, event: u64) -> Result<String> {
-    let domain: String =
-        sqlx::query_scalar("SELECT COALESCE(shop_domain, '') FROM organizers WHERE id = ?")
-            .bind(organizer)
-            .fetch_one(db)
-            .await?;
-    let shop = shop::shop_url(public_url, organizer, &domain);
-    let hash = if shop.contains("#/") { "/" } else { "#/" };
-    Ok(format!("{shop}{hash}event/{event}?k="))
+async fn link_base(db: &MySqlPool, public_url: &str, event: u64) -> Result<String> {
+    let link = shop::event_link(db, public_url, event).await?;
+    let mark = if link.contains('?') { '&' } else { '?' };
+    Ok(format!("{link}{mark}k="))
 }
 
 /// Everything the page "Auswertungen" shows. `event`: none picks the next one.
@@ -395,7 +389,7 @@ pub async fn read(
     }
     report["earlier"] = json!(f.earlier);
     report["links"] =
-        json!(links(db, &config.public_url, organizer, selected.id, sees_money).await?);
+        json!(links(db, &config.public_url, selected.id, sees_money).await?);
     report["manage"] = json!(actor.may(organizer, Some(selected.id), EVENTS_MANAGE));
     Ok(report)
 }
@@ -462,7 +456,7 @@ pub async fn create_link(
     event: u64,
     name: &str,
 ) -> Result<Value> {
-    let (organizer, status) = managed(db, actor, event).await?;
+    let (_, status) = managed(db, actor, event).await?;
     if status != "published" {
         return Err(Error::Invalid(
             "Links gibt es, sobald die Veranstaltung veröffentlicht ist.",
@@ -498,7 +492,7 @@ pub async fn create_link(
         }
         done => done?.last_insert_id(),
     };
-    let base = link_base(db, public_url, organizer, event).await?;
+    let base = link_base(db, public_url, event).await?;
     Ok(json!({"id": id, "name": name, "code": code, "url": format!("{base}{code}")}))
 }
 

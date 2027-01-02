@@ -2696,6 +2696,42 @@ await checkTouchDrag();
   await staff.context().close();
 }
 
+// A secret event with an early price: set up under "Weitere Einstellungen", reached only through its link.
+for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [PHONE, 'light'], [PHONE, 'dark']]) {
+  const suffix = `${view.name}-${scheme}`;
+  const staff = await open(view, scheme);
+  await signIn(staff);
+  await go(staff, view, 'Veranstaltungen');
+  await staff.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+  await staff.getByLabel('Name', { exact: true }).fill(`Vorstandsrunde ${suffix}`);
+  await staff.getByLabel('Datum und Uhrzeit').fill('2027-11-05T18:00');
+  await staff.getByLabel('Ort', { exact: true }).fill('Forum am Park');
+  await staff.getByLabel('Preis in Euro').fill('89');
+  await staff.getByText('Weitere Einstellungen').click();
+  await staff.getByRole('checkbox', { name: /Geheime Veranstaltung/ }).click();
+  await staff.getByLabel('Für Frühbucher (Euro)').fill('69');
+  await staff.getByLabel('Gilt bis einschließlich').fill('2027-10-01');
+  await staff.getByLabel('Gilt bis einschließlich').scrollIntoViewIfNeeded();
+  await shot(staff, `event-more-${suffix}`);
+  await staff.getByRole('button', { name: 'Veröffentlichen' }).click();
+  await staff.getByRole('button', { name: 'Jetzt veröffentlichen' }).click();
+  await staff.getByText('ist veröffentlicht.').waitFor();
+  await staff.getByRole('link', { name: new RegExp(`Vorstandsrunde ${suffix}`) }).click();
+  await staff.getByText('Sie ist geheim').waitFor();
+  const link = await staff.getByRole('link', { name: 'Im Shop ansehen' }).getAttribute('href');
+  assert.match(link, /\?code=[\w-]{20}$/);
+  await shot(staff, `event-secret-published-${suffix}`);
+  const guest = await open(view, scheme);
+  await guest.goto(link);
+  await guest.getByText('Frühbucher bis 01.10.2027').waitFor();
+  await shot(guest, `shop-early-price-${suffix}`);
+  await guest.goto(link.split('?')[0]);
+  await guest.reload();
+  await guest.getByText('Diese Veranstaltung gibt es hier nicht').waitFor();
+  await staff.context().close();
+  await guest.context().close();
+}
+
 await browser.close();
 assert.deepEqual(problems, []);
 console.log('browser e2e: ok');

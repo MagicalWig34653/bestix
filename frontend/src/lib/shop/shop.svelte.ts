@@ -16,10 +16,12 @@ export interface ShopTicket {
   id: number;
   name: string;
   price_cents: number;
-  /** What a guest pays; differs for members of a customer group. */
+  /** What a guest pays; differs for early buyers and members of a customer group. */
   regular_cents: number;
   remaining: number | null;
   description: string;
+  /** Set while the price is the early one: its last day. */
+  early_until: string | null;
 }
 export interface ShopEvent {
   paper: Paper;
@@ -64,6 +66,8 @@ const blank = () => ({
   newsletter: false,
   /** 0: ordered privately. */
   companyId: 0,
+  /** Codes of the links to secret events, so a reload on a later step still finds them. */
+  codes: {} as Record<number, string>,
 });
 
 const STORE = 'bestix-cart';
@@ -91,7 +95,7 @@ $effect.root(() => {
 
 /** Forgets choice and inputs after an order. */
 export function emptyCart() {
-  Object.assign(cart, blank());
+  Object.assign(cart, { ...blank(), codes: cart.codes });
 }
 
 let firstHeading = true;

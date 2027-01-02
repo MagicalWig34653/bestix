@@ -547,3 +547,13 @@ Rechnungsjahr (Nummernkreis) und Rechnungsdatum gelten nach deutscher Zeit; gesp
 Mail-Anhang, Bestell-Link, Konto und Verwaltung geben dieselbe PDF aus (`shop::invoice_file`), in der Gestaltung vom
 Ausstellen. Grund: Mail und Verwaltung lieferten eine schlichte Fassung ohne GiroCode. Der Unterbau selbst
 (Kontingent, Reservierung, Nummern, Storno, E-Rechnung) war schon vorhanden und wurde nicht neu gebaut.
+
+## 2027-01-02 · Geheime Veranstaltungen über einen Link mit Code
+Grund: Die Vorgabe lässt Link oder Code zu; ein Link braucht keine zweite Eingabe. Der Code (20 Zeichen) steht in
+`events.access_code`, liegt offen (die Verwaltung muss den Link zeigen) und bleibt beim erneuten Speichern gleich.
+Ohne Code fehlt die Veranstaltung in der Shop-Übersicht, die Seite gibt es nicht und es gibt keine Bestellung.
+
+## 2027-01-02 · Preisstufen als ein Frühbucherpreis je Kartenart
+Grund: „je Kartenart ein Zeitraum mit eigenem Preis“ reicht für den Bedarf; eine Stufentabelle käme erst mit einer
+zweiten Stufe. Er gilt bis einschließlich zum genannten Tag am Veranstaltungsort. Hat eine Kundengruppe einen
+Preis, gilt der niedrigere der beiden.

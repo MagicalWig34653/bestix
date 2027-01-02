@@ -147,15 +147,15 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "event_read",
         right: Some(EVENTS_VIEW),
-        description: "One event with its ticket types. Prices are in cents.",
+        description: "One event with its ticket types and shop_link. Prices are in cents.",
         params: ID,
         required: &["id"],
     },
     Tool {
         name: "event_save",
         right: Some(EVENTS_MANAGE),
-        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited, max_per_order is the most tickets in one order (default 10). Optional texts for the event page: summary (one sentence, 200), description (2000, line breaks allowed), ends_at (like starts_at), address (street of the venue) and per ticket type a description (200). Leaving an optional text out on a change clears it. paper (mint, yellow, rose, blue) and punch (star, moon, leaf, heart, drop, bolt) are the look of the event's tickets; left out, a new event takes the next ones and a change keeps them.",
-        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"max_per_order":{"type":"integer"},"summary":{"type":"string"},"description":{"type":"string"},"ends_at":{"type":"string"},"address":{"type":"string"},"paper":{"type":"string","enum":["mint","yellow","rose","blue"]},"punch":{"type":"string","enum":["star","moon","leaf","heart","drop","bolt"]},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"},"description":{"type":"string"}},"required":["name","price_cents"]}}}"#,
+        description: "Create a draft event (organizer_id) or change a draft (id). starts_at is local time YYYY-MM-DDTHH:MM, price_cents includes tax, capacity may be left out for unlimited, max_per_order is the most tickets in one order (default 10). Optional texts for the event page: summary (one sentence, 200), description (2000, line breaks allowed), ends_at (like starts_at), address (street of the venue) and per ticket type a description (200). Leaving an optional text out on a change clears it. secret: true keeps the event off the shop's start page; only its shop_link (see event_read) leads there; left out on a change it stays as it is. Per ticket type early_price_cents and early_until (YYYY-MM-DD) give a lower price up to and including that day. paper (mint, yellow, rose, blue) and punch (star, moon, leaf, heart, drop, bolt) are the look of the event's tickets; left out, a new event takes the next ones and a change keeps them.",
+        params: r#"{"id":{"type":"integer"},"organizer_id":{"type":"integer"},"name":{"type":"string"},"starts_at":{"type":"string"},"location":{"type":"string"},"max_per_order":{"type":"integer"},"summary":{"type":"string"},"description":{"type":"string"},"ends_at":{"type":"string"},"address":{"type":"string"},"secret":{"type":"boolean"},"paper":{"type":"string","enum":["mint","yellow","rose","blue"]},"punch":{"type":"string","enum":["star","moon","leaf","heart","drop","bolt"]},"ticket_types":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"price_cents":{"type":"integer"},"capacity":{"type":"integer"},"description":{"type":"string"},"early_price_cents":{"type":"integer"},"early_until":{"type":"string"}},"required":["name","price_cents"]}}}"#,
         required: &["name", "starts_at", "location", "ticket_types"],
     },
     Tool {
@@ -613,7 +613,9 @@ async fn call(app: &App, actor: &Actor, name: &str, a: &Value) -> Result<Value> 
             json!({"ok": true})
         }
         "events_list" => json!(events::list(db, actor, number(a, "organizer_id")?).await?),
-        "event_read" => json!(events::get(db, actor, number(a, "id")?).await?),
+        "event_read" => {
+            shop::event_view(db, &app.config.public_url, actor, number(a, "id")?).await?
+        }
         "event_save" => {
             let input = EventInput::deserialize(a)
                 .map_err(|_| Error::Invalid("Eine Angabe fehlt oder hat die falsche Art."))?;

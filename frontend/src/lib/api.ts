@@ -122,6 +122,9 @@ export interface TicketType {
   capacity: number | null;
   sold: number;
   description: string;
+  early_price_cents: number | null;
+  /** Empty without an early price. */
+  early_until: string;
 }
 export interface EventSummary {
   paper: Paper;
@@ -132,6 +135,7 @@ export interface EventSummary {
   location: string;
   status: 'draft' | 'published';
   past: boolean;
+  secret: boolean;
   sold: number;
   capacity: number | null;
 }
@@ -150,6 +154,9 @@ export interface EventDetail {
   description: string;
   ends_at: string;
   address: string;
+  secret: boolean;
+  /** Where the shop shows it; for a secret event the only way in. */
+  shop_link: string;
   ticket_types: TicketType[];
 }
 
