@@ -1,4 +1,5 @@
-//! Command line: serve (default), `migrate`, `healthcheck`, `user create`, `user link`, `--version`.
+//! Command line: serve (default), `migrate`, `healthcheck`, `user create`, `user link`, `organizer create`,
+//! `organizer invoice-format`, `--version`.
 
 use bestix::config::{self, Config};
 use bestix::{accounts, healthcheck, mails, orders, organizers, reports, web};
@@ -9,7 +10,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: bestix [serve | migrate | healthcheck | --version | \
 user create --email ADDRESS --name NAME [--admin] | user link --email ADDRESS | \
-organizer create --name NAME]";
+organizer create --name NAME | organizer invoice-format --name NAME --format FORMAT]";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -25,6 +26,7 @@ async fn main() -> ExitCode {
         ["migrate"] => migrate().await,
         ["user", action @ ("create" | "link"), rest @ ..] => user(action, rest).await,
         ["organizer", "create", rest @ ..] => organizer(rest).await,
+        ["organizer", "invoice-format", rest @ ..] => invoice_format(rest).await,
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -171,6 +173,18 @@ async fn organizer(args: &[&str]) -> Result<(), String> {
         .await
         .map_err(|e| e.message().to_string())?;
     println!("Veranstalter angelegt: {name}");
+    Ok(())
+}
+
+async fn invoice_format(args: &[&str]) -> Result<(), String> {
+    let config = Config::from_env()?;
+    let name = option(args, "--name")?;
+    let format = option(args, "--format")?;
+    let db = database(&config).await?;
+    organizers::set_invoice_format(&db, name, format)
+        .await
+        .map_err(|e| e.message().to_string())?;
+    println!("Aufbau der Rechnungsnummern für {name}: {format}");
     Ok(())
 }
 

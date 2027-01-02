@@ -6,7 +6,7 @@ use crate::accounts::{Actor, EVENTS_MANAGE, EVENTS_VIEW};
 use crate::config::Config;
 use crate::crypto::DataKey;
 use crate::error::{Error, Result};
-use crate::events::venue_now;
+use crate::events::{venue_now, venue_time};
 use crate::invoices::{self, Invoice};
 use crate::mail_text::{self, Frame, KINDS, Kind};
 use crate::shop;
@@ -524,7 +524,9 @@ async fn compose(
 ) -> Result<Option<Message>> {
     let order = sqlx::query(concat!(
         "SELECT o.status, o.total_cents, o.buyer_name, o.buyer_email, \
-         DATE_FORMAT(o.reserved_until, '%d.%m.%Y'), e.name, DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i'), \
+         DATE_FORMAT(",
+        venue_time!("o.reserved_until"),
+        ", '%d.%m.%Y'), e.name, DATE_FORMAT(e.starts_at, '%Y-%m-%dT%H:%i'), \
          e.location, e.paper, CAST(e.starts_at > ",
         venue_now!(),
         " AS SIGNED), o.buyer_person FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?"

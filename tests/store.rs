@@ -674,3 +674,19 @@ async fn a_place_is_held_for_14_days_and_never_past_the_day_before_the_event() {
         assert_eq!(got.reserved_until, want, "{utc}");
     }
 }
+
+#[tokio::test]
+async fn the_payment_deadline_on_the_invoice_is_a_day_in_germany() {
+    let s = shop(None).await;
+    let k = key();
+    // 00:30 on 3 January in Germany: the place is held until 00:30 on 17 January.
+    let db = pool_at(&s.url, "2027-01-02 23:30:00").await;
+    let placed = orders::place(&db, &k, order(&s, 1, "a@example.test"))
+        .await
+        .unwrap();
+    let invoice = invoices::of_order(&db, &k, &s.owner, placed.id)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(invoice.details.due_date, "2027-01-17");
+}

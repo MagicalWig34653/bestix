@@ -548,6 +548,14 @@ Mail-Anhang, Bestell-Link, Konto und Verwaltung geben dieselbe PDF aus (`shop::i
 Ausstellen. Grund: Mail und Verwaltung lieferten eine schlichte Fassung ohne GiroCode. Der Unterbau selbst
 (Kontingent, Reservierung, Nummern, Storno, E-Rechnung) war schon vorhanden und wurde nicht neu gebaut.
 
+## 2027-01-02 · Aufbau der Rechnungsnummer: Befehl für den Betrieb, fest ab der ersten Rechnung
+SPEC verlangt einen einstellbaren Aufbau; er ließ sich nur in der Datenbank ändern. `bestix organizer invoice-format`
+setzt ihn (Regeln in `src/organizers.rs`). Nach der ersten Rechnung bleibt er: Ein Wechsel könnte eine Nummer
+wiederholen oder neu bei 1 beginnen. Ausnahme von „Oberfläche und MCP“ wie beim Anlegen eines Veranstalters
+(2026-12-22), weil der Auftrag ohne Oberfläche ist; ein Feld in den Einstellungen und das MCP-Werkzeug gehören
+zusammen in eine Folgekarte. Das Zahlungsziel auf Rechnung und Mail ist der Tag nach deutscher Zeit wie auf der
+Bestellseite.
+
 ## 2027-01-02 · Geheime Veranstaltungen über einen Link mit Code
 Grund: Die Vorgabe lässt Link oder Code zu; ein Link braucht keine zweite Eingabe. Der Code (20 Zeichen) steht in
 `events.access_code`, liegt offen (die Verwaltung muss den Link zeigen) und bleibt beim erneuten Speichern gleich.
