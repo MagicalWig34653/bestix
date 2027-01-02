@@ -2734,6 +2734,40 @@ for (const [view, scheme] of [[VIEWS[0], 'light'], [VIEWS[0], 'dark'], [PHONE, '
   await guest.context().close();
 }
 
+// An add-on is set under "Weitere Einstellungen" and bought only with a normal ticket.
+{
+  const staff = await open(VIEWS[0], 'light');
+  await signIn(staff);
+  await go(staff, VIEWS[0], 'Veranstaltungen');
+  await staff.getByRole('link', { name: 'Neue Veranstaltung' }).click();
+  await staff.getByLabel('Name', { exact: true }).fill('Zahnerhaltung kompakt');
+  await staff.getByLabel('Datum und Uhrzeit').fill('2027-11-12T09:00');
+  await staff.getByLabel('Ort', { exact: true }).fill('Forum am Park');
+  await staff.getByLabel('Preis in Euro').fill('120');
+  await staff.getByRole('button', { name: 'Weitere Kartenart' }).click();
+  await staff.getByLabel('Bezeichnung').nth(1).fill('Vortrag Prophylaxe');
+  await staff.getByLabel('Preis in Euro').nth(1).fill('30');
+  await staff.getByText('Weitere Einstellungen').click();
+  await staff.getByRole('checkbox', { name: /Zusatz zur Karte/ }).nth(1).click();
+  await staff.getByRole('button', { name: 'Veröffentlichen' }).click();
+  await staff.getByRole('button', { name: 'Jetzt veröffentlichen' }).click();
+  await staff.getByText('ist veröffentlicht.').waitFor();
+  await staff.getByRole('link', { name: /Zahnerhaltung kompakt/ }).click();
+  const link = await staff.getByRole('link', { name: 'Im Shop ansehen' }).getAttribute('href');
+  for (const [view, scheme] of [[VIEWS[0], 'light'], [PHONE, 'dark']]) {
+    const guest = await open(view, scheme);
+    await guest.goto(link);
+    await guest.getByText('Zusatz: nur mit einer normalen Karte').waitFor();
+    await shot(guest, `shop-add-on-${view.name}-${scheme}`);
+    await guest.getByRole('button', { name: 'Eine Vortrag Prophylaxe mehr' }).click();
+    await guest.getByRole('button', { name: 'Weiter' }).click();
+    await guest.getByLabel('Link Ihrer früheren Bestellung').waitFor();
+    await shot(guest, `checkout-add-on-${view.name}-${scheme}`);
+    await guest.context().close();
+  }
+  await staff.context().close();
+}
+
 await browser.close();
 assert.deepEqual(problems, []);
 console.log('browser e2e: ok');
