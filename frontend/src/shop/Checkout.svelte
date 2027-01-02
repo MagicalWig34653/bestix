@@ -16,7 +16,7 @@
   let { id, base }: { id: number; base: string } = $props();
 
   async function load() {
-    const event = await api<ShopEvent>(`/shop/events/${id}`);
+    const event = await api<ShopEvent>(`/shop/events/${id}?code=${cart.codes[id] ?? ''}`);
     chooseEvent(event.id);
     // Reloaded or opened directly: the choice comes first.
     if (selected(event).length === 0 || !event.open) location.replace(`#${base}/event/${id}`);
@@ -87,6 +87,7 @@
         city: address ? cart.city : '',
         newsletter: cart.newsletter,
         campaign: campaignFor(id),
+        code: cart.codes[id] ?? '',
         challenge,
         nonce,
       }, buyer.account?.csrf);

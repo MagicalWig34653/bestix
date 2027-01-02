@@ -6,6 +6,7 @@ use crate::auth::{self, brake};
 use crate::crypto::DataKey;
 use crate::customers;
 use crate::error::{Error, Result};
+use crate::events::early_open;
 use crate::events::venue_now;
 use crate::invoices::{self, Invoice};
 use crate::orders::{self, NewOrder};
@@ -77,6 +78,40 @@ pub fn host_name(host: &str) -> String {
 fn url_host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     host_name(rest.split('/').next().unwrap_or_default())
+}
+
+/// What this buyer pays today: the group's price or the early one, whichever is lower.
+macro_rules! price_due {
+    () => {
+        concat!(
+            "LEAST(COALESCE(p.price_cents, t.price_cents), IF(",
+            early_open!("t"),
+            ", t.early_price_cents, COALESCE(p.price_cents, t.price_cents)))"
+        )
+    };
+}
+pub(crate) use price_due;
+
+/// Where the shop shows an event; for a secret one the only way in.
+pub async fn event_link(db: &MySqlPool, public_url: &str, event: u64) -> Result<String> {
+    let (organizer, domain, code): (u64, String, Option<String>) = sqlx::query_as(
+        "SELECT o.id, COALESCE(o.shop_domain, ''), e.access_code FROM events e \
+         JOIN organizers o ON o.id = e.organizer_id WHERE e.id = ?",
+    )
+    .bind(event)
+    .fetch_one(db)
+    .await?;
+    let shop = shop_url(public_url, organizer, &domain);
+    let hash = if shop.contains("#/") { "/" } else { "#/" };
+    let code = code.map(|c| format!("?code={c}")).unwrap_or_default();
+    Ok(format!("{shop}{hash}event/{event}{code}"))
+}
+
+/// An event as the administration and assistants read it.
+pub async fn event_view(db: &MySqlPool, public_url: &str, actor: &Actor, id: u64) -> Result<Value> {
+    let mut event = json!(crate::events::get(db, actor, id).await?);
+    event["shop_link"] = json!(event_link(db, public_url, id).await?);
+    Ok(event)
 }
 
 pub fn shop_url(public_url: &str, organizer: u64, domain: &str) -> String {
@@ -445,17 +480,20 @@ struct Ticket {
     /// None: no limit.
     remaining: Option<u64>,
     description: String,
+    /// Set while the price is the early one: its last day.
+    early_until: Option<String>,
 }
 
 /// `customer`: the signed-in buyer, whose group's prices apply.
 async fn tickets(db: &MySqlPool, event: u64, customer: Option<u64>) -> Result<Vec<Ticket>> {
-    sqlx::query(
-        "SELECT t.id, t.name, COALESCE(p.price_cents, t.price_cents), q.capacity, q.used, t.description, \
-         t.price_cents FROM ticket_types t JOIN quotas q ON q.id = t.quota_id \
+    sqlx::query(concat!(
+        "SELECT t.id, t.name, ", price_due!(), ", q.capacity, q.used, t.description, \
+         t.price_cents, IF(", early_open!("t"), " AND t.early_price_cents = ", price_due!(),
+         ", DATE_FORMAT(t.early_until, '%Y-%m-%d'), NULL) FROM ticket_types t JOIN quotas q ON q.id = t.quota_id \
          LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
          AND p.group_id = (SELECT group_id FROM customers WHERE id = ?) \
          WHERE t.event_id = ? ORDER BY t.position, t.id",
-    )
+    ))
     .bind(customer.unwrap_or_default())
     .bind(event)
     .fetch_all(db)
@@ -471,11 +509,14 @@ async fn tickets(db: &MySqlPool, event: u64, customer: Option<u64>) -> Result<Ve
             remaining: capacity.map(|c| u64::from(c.saturating_sub(used))),
             description: r.try_get(5)?,
             regular_cents: r.try_get(6)?,
+            early_until: r.try_get(7)?,
         })
     })
     .collect()
 }
 
+/// A published event that has not started yet, reached with its code if it is secret; anything else does not
+/// exist for buyers.
 struct OnSale {
     organizer: u64,
     name: String,
@@ -490,14 +531,15 @@ struct OnSale {
     punch: String,
 }
 
-/// A published event that has not started yet; anything else does not exist for buyers.
-async fn on_sale(db: &MySqlPool, id: u64, only: Option<u64>) -> Result<OnSale> {
+async fn on_sale(db: &MySqlPool, id: u64, only: Option<u64>, code: &str) -> Result<OnSale> {
     let r = sqlx::query(concat!(
         "SELECT organizer_id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, \
-         description, COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch FROM events WHERE id = ? AND status = 'published' AND starts_at > ",
+         description, COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch FROM events WHERE id = ? AND (access_code IS NULL OR access_code = BINARY ?) AND status = 'published' \
+         AND starts_at > ",
         venue_now!()
     ))
     .bind(id)
+    .bind(code)
     .fetch_optional(db)
     .await?
     .ok_or(Error::NotFound)?;
@@ -535,7 +577,7 @@ pub async fn front(db: &MySqlPool, id: u64, customer: Option<u64>) -> Result<Val
     let organizer = organizer(db, id).await?;
     let rows = sqlx::query(concat!(
         "SELECT id, name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, paper, punch FROM events \
-         WHERE organizer_id = ? AND status = 'published' AND starts_at > ",
+         WHERE organizer_id = ? AND access_code IS NULL AND status = 'published' AND starts_at > ",
         venue_now!(),
         " ORDER BY starts_at, id"
     ))
@@ -561,8 +603,13 @@ pub async fn front(db: &MySqlPool, id: u64, customer: Option<u64>) -> Result<Val
 }
 
 /// The organizer of an event on sale, to know whose account applies.
-pub async fn organizer_of(db: &MySqlPool, event: u64, only: Option<u64>) -> Result<u64> {
-    Ok(on_sale(db, event, only).await?.organizer)
+pub async fn organizer_of(
+    db: &MySqlPool,
+    event: u64,
+    only: Option<u64>,
+    code: &str,
+) -> Result<u64> {
+    Ok(on_sale(db, event, only, code).await?.organizer)
 }
 
 pub async fn event(
@@ -570,8 +617,9 @@ pub async fn event(
     id: u64,
     only: Option<u64>,
     customer: Option<u64>,
+    code: &str,
 ) -> Result<Value> {
-    let e = on_sale(db, id, only).await?;
+    let e = on_sale(db, id, only, code).await?;
     let tickets = tickets(db, id, customer).await?;
     let paid = tickets.iter().any(|t| t.price_cents > 0);
     Ok(json!({
@@ -593,6 +641,7 @@ pub async fn event(
             "id": t.id, "name": t.name, "price_cents": t.price_cents, "regular_cents": t.regular_cents,
             "remaining": t.remaining,
             "description": t.description,
+            "early_until": t.early_until,
         })).collect::<Vec<_>>(),
     }))
 }
@@ -707,6 +756,9 @@ pub struct Purchase {
     /// From a campaign link.
     #[serde(default)]
     pub campaign: String,
+    /// Of the link to a secret event.
+    #[serde(default)]
+    pub code: String,
     #[serde(default)]
     pub challenge: String,
     #[serde(default)]
@@ -722,10 +774,14 @@ pub async fn order(
     account: Option<&customers::Session>,
     mut p: Purchase,
 ) -> Result<String> {
-    on_sale(db, p.event_id, only).await.map_err(|e| match e {
-        Error::NotFound => Error::Invalid("Für diese Veranstaltung gibt es gerade keine Karten."),
-        e => e,
-    })?;
+    on_sale(db, p.event_id, only, &p.code)
+        .await
+        .map_err(|e| match e {
+            Error::NotFound => {
+                Error::Invalid("Für diese Veranstaltung gibt es gerade keine Karten.")
+            }
+            e => e,
+        })?;
     // The account decides the address the order goes to, and a company its billing address.
     let company_id = match account {
         Some(account) => {

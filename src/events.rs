@@ -2,12 +2,15 @@
 //! price; publishing makes it available for sale. Published events cannot be changed yet.
 
 use crate::accounts::{Actor, EVENTS_MANAGE, EVENTS_VIEW};
+use crate::auth;
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlConnection, MySqlPool, Row};
 
 const MAX_PRICE_CENTS: u64 = 10_000_000;
 const MAX_CAPACITY: u32 = 100_000;
+/// Long enough that nobody guesses it, short enough for a letter.
+const CODE_LENGTH: usize = 20;
 const PUBLISHED: &str = "Eine veröffentlichte Veranstaltung kann noch nicht geändert werden.";
 
 /// What the clocks at a venue show (Central European Time with summer time) at a time given in UTC, to compare
@@ -42,6 +45,20 @@ macro_rules! venue_now {
     };
 }
 pub(crate) use venue_now;
+
+/// The price of a ticket type (`$t`) that counts today: the early one up to and including its last day.
+macro_rules! early_open {
+    ($t:literal) => {
+        concat!(
+            "(",
+            $t,
+            ".early_until >= DATE(",
+            $crate::events::venue_now!(),
+            "))"
+        )
+    };
+}
+pub(crate) use early_open;
 
 /// Over: after the end, or without one after the day it started. List and single event say the same.
 macro_rules! is_past {
@@ -81,6 +98,10 @@ pub struct EventInput {
     /// Like `paper`, one of `PUNCHES`.
     #[serde(default)]
     pub punch: String,
+    /// Shown only to who has the link; not on the shop's start page.
+    /// Left out, a change keeps it.
+    #[serde(default)]
+    pub secret: Option<bool>,
 }
 
 /// The ticket paper and the punch shapes, the same as in `frontend/src/lib/ticket/design.ts`.
@@ -105,6 +126,11 @@ pub struct TicketTypeInput {
     /// Who the ticket is for or what it includes.
     #[serde(default)]
     pub description: String,
+    /// A lower price up to and including `early_until` (`YYYY-MM-DD` at the venue). Both or neither.
+    #[serde(default)]
+    pub early_price_cents: Option<u64>,
+    #[serde(default)]
+    pub early_until: String,
 }
 
 #[derive(Serialize)]
@@ -118,6 +144,7 @@ pub struct Summary {
     pub status: String,
     /// Over: after the end, or without one after the day it started.
     pub past: bool,
+    pub secret: bool,
     /// Reserved and paid places.
     pub sold: i64,
     /// Places of all quotas; none if one of them is unlimited.
@@ -141,6 +168,7 @@ pub struct Event {
     pub description: String,
     pub ends_at: String,
     pub address: String,
+    pub secret: bool,
     pub ticket_types: Vec<TicketType>,
 }
 
@@ -152,6 +180,9 @@ pub struct TicketType {
     pub capacity: Option<u32>,
     pub sold: u32,
     pub description: String,
+    pub early_price_cents: Option<u64>,
+    /// Empty without an early price.
+    pub early_until: String,
 }
 
 /// A date and time that exists, as the database takes it.
@@ -214,7 +245,15 @@ struct Clean<'a> {
     description: String,
     ends_at: Option<String>,
     address: String,
-    ticket_types: Vec<(&'a str, u64, Option<u32>, String)>,
+    ticket_types: Vec<CleanType<'a>>,
+}
+
+struct CleanType<'a> {
+    name: &'a str,
+    price_cents: u64,
+    capacity: Option<u32>,
+    description: String,
+    early: Option<(u64, String)>,
 }
 
 fn clean(input: &EventInput) -> Result<Clean<'_>> {
@@ -278,12 +317,36 @@ fn clean(input: &EventInput) -> Result<Clean<'_>> {
                 false,
                 "Die Erklärung zur Kartenart ist zu lang (höchstens 200 Zeichen).",
             )?;
-            Ok((name, t.price_cents, t.capacity, description))
+            let early = match (t.early_price_cents, t.early_until.trim()) {
+                (None, "") => None,
+                (Some(price), until) if price < t.price_cents && !until.is_empty() => {
+                    let until = start_time(&format!("{until}T00:00"))
+                        .map_err(|_| Error::Invalid("Bitte geben Sie an, bis wann der Frühbucherpreis gilt."))?;
+                    if until[..10] > starts_at[..10] {
+                        return Err(Error::Invalid(
+                            "Der Frühbucherpreis endet spätestens am Tag der Veranstaltung.",
+                        ));
+                    }
+                    Some((price, until[..10].to_string()))
+                }
+                _ => {
+                    return Err(Error::Invalid(
+                        "Zum Frühbucherpreis gehören ein Preis unter dem regulären und der letzte Tag.",
+                    ))
+                }
+            };
+            Ok(CleanType {
+                name,
+                price_cents: t.price_cents,
+                capacity: t.capacity,
+                description,
+                early,
+            })
         })
         .collect::<Result<Vec<_>>>()?;
     // Buyers tell ticket types apart by their name, so case alone is no difference.
     let mut names = std::collections::HashMap::new();
-    for (i, (name, ..)) in ticket_types.iter().enumerate() {
+    for (i, CleanType { name, .. }) in ticket_types.iter().enumerate() {
         if let Some(first) = names.insert(name.to_lowercase(), i) {
             return Err(Error::Field {
                 field: format!("ticket_types.{i}.name").into(),
@@ -354,7 +417,8 @@ pub async fn save(
             sqlx::query(
                 "UPDATE events SET name = ?, starts_at = ?, location = ?, max_per_order = ?, summary = ?, \
                  description = ?, ends_at = ?, address = ?, paper = COALESCE(NULLIF(?, ''), paper), \
-                 punch = COALESCE(NULLIF(?, ''), punch) WHERE id = ?",
+                 punch = COALESCE(NULLIF(?, ''), punch), access_code = CASE ? WHEN TRUE THEN COALESCE(access_code, ?) WHEN FALSE THEN NULL ELSE access_code END \
+                 WHERE id = ?",
             )
                 .bind(event.name)
                 .bind(&event.starts_at)
@@ -366,6 +430,8 @@ pub async fn save(
                 .bind(&event.address)
                 .bind(&input.paper)
                 .bind(&input.punch)
+                .bind(input.secret)
+                .bind(&auth::secret()[..CODE_LENGTH])
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -418,7 +484,7 @@ pub async fn save(
             };
             let id = sqlx::query(
                 "INSERT INTO events (organizer_id, name, starts_at, location, max_per_order, summary, \
-                 description, ends_at, address, paper, punch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 description, ends_at, address, paper, punch, access_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(organizer_id)
             .bind(event.name)
@@ -431,6 +497,7 @@ pub async fn save(
             .bind(&event.address)
             .bind(next(&input.paper, &PAPERS))
             .bind(next(&input.punch, &PUNCHES))
+            .bind(input.secret.unwrap_or(false).then(|| auth::secret()[..CODE_LENGTH].to_string()))
             .execute(&mut *tx)
             .await?
             .last_insert_id();
@@ -443,23 +510,25 @@ pub async fn save(
 }
 
 async fn write_ticket_types(c: &mut MySqlConnection, event: u64, input: &Clean<'_>) -> Result<()> {
-    for (position, (name, price, capacity, description)) in input.ticket_types.iter().enumerate() {
+    for (position, t) in input.ticket_types.iter().enumerate() {
         let quota = sqlx::query("INSERT INTO quotas (event_id, capacity) VALUES (?, ?)")
             .bind(event)
-            .bind(capacity)
+            .bind(t.capacity)
             .execute(&mut *c)
             .await?
             .last_insert_id();
         sqlx::query(
-            "INSERT INTO ticket_types (event_id, quota_id, name, price_cents, position, description) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO ticket_types (event_id, quota_id, name, price_cents, position, description, \
+             early_price_cents, early_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(event)
         .bind(quota)
-        .bind(name)
-        .bind(price)
+        .bind(t.name)
+        .bind(t.price_cents)
         .bind(position as u32)
-        .bind(description)
+        .bind(&t.description)
+        .bind(t.early.as_ref().map(|(price, _)| price))
+        .bind(t.early.as_ref().map(|(_, until)| until))
         .execute(&mut *c)
         .await?;
     }
@@ -504,7 +573,7 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
          CAST(COALESCE(SUM(q.used), 0) AS SIGNED), \
          IF(COUNT(*) = COUNT(q.capacity), CAST(SUM(q.capacity) AS SIGNED), NULL), e.paper, e.punch, ",
         is_past!(),
-        " AS past \
+        " AS past, e.access_code IS NOT NULL \
          FROM events e LEFT JOIN quotas q ON q.event_id = e.id WHERE e.organizer_id = ? \
          GROUP BY e.id ORDER BY past, IF(past, NULL, e.starts_at), e.starts_at DESC, e.id",
     ))
@@ -528,6 +597,7 @@ pub async fn list(db: &MySqlPool, actor: &Actor, organizer_id: u64) -> Result<Ve
             paper: r.try_get(7)?,
             punch: r.try_get(8)?,
             past: r.try_get::<i64, _>(9)? != 0,
+            secret: r.try_get::<i64, _>(10)? != 0,
         });
     }
     Ok(out)
@@ -540,13 +610,14 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
         "SELECT name, DATE_FORMAT(starts_at, '%Y-%m-%dT%H:%i'), location, max_per_order, summary, description, \
          COALESCE(DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i'), ''), address, paper, punch, ",
         is_past!(),
-        " FROM events e WHERE id = ?",
+        ", access_code IS NOT NULL FROM events e WHERE id = ?",
     ))
     .bind(id)
     .fetch_one(&mut *c)
     .await?;
     let types = sqlx::query(
-        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used, t.description FROM ticket_types t \
+        "SELECT t.id, t.name, t.price_cents, q.capacity, q.used, t.description, t.early_price_cents, \
+         COALESCE(DATE_FORMAT(t.early_until, '%Y-%m-%d'), '') FROM ticket_types t \
          JOIN quotas q ON q.id = t.quota_id WHERE t.event_id = ? ORDER BY t.position, t.id",
     )
     .bind(id)
@@ -567,6 +638,7 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
         paper: row.try_get(8)?,
         punch: row.try_get(9)?,
         past: row.try_get::<i64, _>(10)? != 0,
+        secret: row.try_get::<i64, _>(11)? != 0,
         ticket_types: types
             .into_iter()
             .map(|r| {
@@ -577,6 +649,8 @@ pub async fn get(db: &MySqlPool, actor: &Actor, id: u64) -> Result<Event> {
                     capacity: r.try_get(3)?,
                     sold: r.try_get(4)?,
                     description: r.try_get(5)?,
+                    early_price_cents: r.try_get(6)?,
+                    early_until: r.try_get(7)?,
                 })
             })
             .collect::<std::result::Result<_, sqlx::Error>>()?,

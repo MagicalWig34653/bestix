@@ -4,7 +4,7 @@
   import Load from '$lib/app/Load.svelte';
   import { app } from '$lib/app/state.svelte';
   import { buyer } from '$lib/shop/account.svelte';
-  import { cameThrough, type Front } from '$lib/shop/shop.svelte';
+  import { cameThrough, cart, type Front } from '$lib/shop/shop.svelte';
   import AccountPage from './account/AccountPage.svelte';
   import CheckoutPage from './Checkout.svelte';
   import EventPage from './EventPage.svelte';
@@ -26,8 +26,11 @@
   const accountPath = $derived(path === '/account' || path.startsWith('/account/') ? path : '');
 
   $effect.pre(() => {
-    const code = new URLSearchParams(app.route.split('?')[1] ?? '').get('k');
-    if (code && eventId) cameThrough(eventId, code);
+    const query = new URLSearchParams(app.route.split('?')[1] ?? '');
+    const campaign = query.get('k');
+    if (campaign && eventId) cameThrough(eventId, campaign);
+    const code = query.get('code');
+    if (code && eventId) cart.codes[eventId] = code;
   });
 
   // Who is signed in is asked first, so every page shows the right prices and name. A failed question leaves a guest.

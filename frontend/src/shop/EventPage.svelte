@@ -3,7 +3,7 @@
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { Skeleton } from '$lib/components/ui/skeleton';
-  import { api, eventTime, formatPrice, formatStart } from '$lib/api';
+  import { api, eventTime, formatDay, formatPrice, formatStart } from '$lib/api';
   import Load from '$lib/app/Load.svelte';
   import Notice from '$lib/app/Notice.svelte';
   import { buyer } from '$lib/shop/account.svelte';
@@ -18,7 +18,7 @@
   let { id, base }: { id: number; base: string } = $props();
 
   async function load() {
-    const event = await api<ShopEvent>(`/shop/events/${id}`);
+    const event = await api<ShopEvent>(`/shop/events/${id}?code=${cart.codes[id] ?? ''}`);
     chooseEvent(event.id);
     // Places may have gone since the buyer chose.
     for (const t of event.ticket_types) {
@@ -110,7 +110,10 @@
                   <p class="m-0 text-sm">
                     <b>{formatPrice(t.price_cents)}</b>
                     {#if t.price_cents !== t.regular_cents}
-                      <span class="text-muted-foreground">Ihr Preis, sonst {formatPrice(t.regular_cents)}</span>
+                      <span class="text-muted-foreground">
+                        {t.early_until ? `Frühbucher bis ${formatDay(t.early_until)}, danach` : 'Ihr Preis, sonst'}
+                        {formatPrice(t.regular_cents)}
+                      </span>
                     {/if}
                     <span class="text-muted-foreground">
                       {#if t.remaining === 0}· ausverkauft{:else if t.remaining !== null && t.remaining <= 20}· noch {t.remaining} {t.remaining === 1 ? 'Platz' : 'Plätze'}{/if}

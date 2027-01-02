@@ -6,9 +6,10 @@ use crate::accounts::{Actor, ORDERS_VIEW, PAYMENTS_MANAGE};
 use crate::auth;
 use crate::crypto::DataKey;
 use crate::error::{Error, Result};
-use crate::events::{venue_now, venue_time};
+use crate::events::{early_open, venue_now, venue_time};
 use crate::invoices::{self, Details, Line, Seller};
 use crate::mails;
+use crate::shop::price_due;
 use serde::Serialize;
 use sqlx::pool::PoolConnection;
 use sqlx::{Connection, MySql, MySqlConnection, MySqlPool, Row};
@@ -179,12 +180,14 @@ async fn try_place(db: &MySqlPool, key: &DataKey, new: &NewOrder) -> Result<Plac
     let mut ids = Vec::new();
     let mut places: BTreeMap<u64, u64> = BTreeMap::new();
     for (&ticket, &quantity) in &wanted {
-        let row = sqlx::query(
-            "SELECT t.quota_id, t.name, COALESCE(p.price_cents, t.price_cents), t.tax_rate_bp FROM ticket_types t \
+        let row = sqlx::query(concat!(
+            "SELECT t.quota_id, t.name, ",
+            price_due!(),
+            ", t.tax_rate_bp FROM ticket_types t \
              LEFT JOIN group_prices p ON p.ticket_type_id = t.id \
              AND p.group_id = (SELECT group_id FROM customers WHERE id = ? AND organizer_id = ?) \
              WHERE t.id = ? AND t.event_id = ?",
-        )
+        ))
         .bind(new.account.map_or(0, |a| a.customer_id))
         .bind(organizer)
         .bind(ticket)

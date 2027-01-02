@@ -30,7 +30,7 @@
                 <h2 class="m-0 text-lg leading-tight break-words sm:text-2xl">{event.name}</h2>
                 <p class="m-0 mt-1 text-sm">{formatStart(event.starts_at)}</p>
                 <p class="m-0 text-sm text-muted-foreground">{event.location}</p>
-                {#if onSale}<p class="m-0 text-sm font-semibold">Veröffentlicht</p>{/if}
+                {#if onSale}<p class="m-0 text-sm font-semibold">Veröffentlicht{event.secret ? ' · geheim' : ''}</p>{/if}
               </div>
             </div>
           {/snippet}

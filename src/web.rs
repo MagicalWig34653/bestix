@@ -170,12 +170,24 @@ async fn shop_front(State(app): Shared, headers: HeaderMap, Query(q): Query<Shop
     Ok(Json(front))
 }
 
-async fn shop_event(State(app): Shared, headers: HeaderMap, Path(id): Path<u64>) -> Answer {
+/// The code of the link to a secret event.
+#[derive(Deserialize)]
+struct WithCode {
+    #[serde(default)]
+    code: String,
+}
+
+async fn shop_event(
+    State(app): Shared,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Query(q): Query<WithCode>,
+) -> Answer {
     let own = shop::of_host(&app.db, host(&headers)).await?;
-    let organizer = shop::organizer_of(&app.db, id, own).await?;
+    let organizer = shop::organizer_of(&app.db, id, own, &q.code).await?;
     let customer = buyer_of(&app, &headers, organizer).await?;
     Ok(Json(
-        shop::event(&app.db, id, own, customer.map(|c| c.id)).await?,
+        shop::event(&app.db, id, own, customer.map(|c| c.id), &q.code).await?,
     ))
 }
 
@@ -193,7 +205,7 @@ async fn shop_order(
     let own = shop::of_host(&app.db, host(&headers)).await?;
     let account = match body.signed_in {
         true => {
-            let organizer = shop::organizer_of(&app.db, body.event_id, own).await?;
+            let organizer = shop::organizer_of(&app.db, body.event_id, own, &body.code).await?;
             let session = buyer_of(&app, &headers, organizer)
                 .await?
                 .ok_or(Error::NotSignedIn)?;
@@ -706,7 +718,8 @@ async fn event_create(State(app): Shared, s: Signed, Json(b): Json<EventBody>) -
 }
 
 async fn event_read(State(app): Shared, s: Signed, Path(id): Path<u64>) -> Answer {
-    Ok(Json(json!(events::get(&app.db, &s.actor, id).await?)))
+    let url = &app.config.public_url;
+    Ok(Json(shop::event_view(&app.db, url, &s.actor, id).await?))
 }
 
 async fn event_update(

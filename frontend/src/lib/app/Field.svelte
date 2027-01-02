@@ -13,7 +13,7 @@
     id,
     ...rest
   }: { label: string; value?: string; help?: string; error?: string; id: string } & Omit<HTMLInputAttributes, 'value' | 'files' | 'type'> & {
-      type?: 'text' | 'email' | 'password' | 'datetime-local';
+      type?: 'text' | 'email' | 'password' | 'date' | 'datetime-local';
     } = $props();
 </script>
 

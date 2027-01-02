@@ -555,3 +555,13 @@ wiederholen oder neu bei 1 beginnen. Ausnahme von „Oberfläche und MCP“ wie 
 (2026-12-22), weil der Auftrag ohne Oberfläche ist; ein Feld in den Einstellungen und das MCP-Werkzeug gehören
 zusammen in eine Folgekarte. Das Zahlungsziel auf Rechnung und Mail ist der Tag nach deutscher Zeit wie auf der
 Bestellseite.
+
+## 2027-01-02 · Geheime Veranstaltungen über einen Link mit Code
+Grund: Die Vorgabe lässt Link oder Code zu; ein Link braucht keine zweite Eingabe. Der Code (20 Zeichen) steht in
+`events.access_code`, liegt offen (die Verwaltung muss den Link zeigen) und bleibt beim erneuten Speichern gleich.
+Ohne Code fehlt die Veranstaltung in der Shop-Übersicht, die Seite gibt es nicht und es gibt keine Bestellung.
+
+## 2027-01-02 · Preisstufen als ein Frühbucherpreis je Kartenart
+Grund: „je Kartenart ein Zeitraum mit eigenem Preis“ reicht für den Bedarf; eine Stufentabelle käme erst mit einer
+zweiten Stufe. Er gilt bis einschließlich zum genannten Tag am Veranstaltungsort. Hat eine Kundengruppe einen
+Preis, gilt der niedrigere der beiden.
